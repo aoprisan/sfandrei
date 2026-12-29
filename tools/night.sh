@@ -1,18 +1,19 @@
 #!/bin/sh
 # One night with everything that can go wrong, against a Mosquitto of our own on 127.0.0.1. It is the demo and
 # the test: it stops with an error as soon as something is not as it should be.
-# Needs openssl, mosquitto, its clients and nats-server, which may be elsewhere: NATS_SERVER=/path/to/it. QUIET=1 shows only the headings.
+# Needs curl, openssl, mosquitto, its clients and nats-server, which may be elsewhere: NATS_SERVER=/path/to/it. QUIET=1 shows only the headings.
 set -eu
 cd "$(dirname "$0")/.."
 port=${PORT:-18984}
 nats_port=$((port + 1000))
 sites_port=$((port + 2000))
+page=http://127.0.0.1:$((port + 3000))
 room() { echo "tls://$1:$1-secret@localhost:$nats_port"; }
 export DESK_PASSWORD=desk-secret OPERATOR_PASSWORD=operator-secret VIEWER_PASSWORD=viewer-secret
 work=$(mktemp -d)
-broker="" nats="" app="" world="" ear="" show=""
+broker="" nats="" app="" panel="" world="" ear="" show=""
 stop() {
-    for p in $app; do kill "$p" 2>/dev/null || :; wait "$p" 2>/dev/null || :; done
+    for p in $app $panel; do kill "$p" 2>/dev/null || :; wait "$p" 2>/dev/null || :; done
     for p in $world $ear $show $nats $broker; do kill "$p" 2>/dev/null || :; done
     rm -rf "$work"
 }
@@ -35,13 +36,17 @@ start_nats() { "${NATS_SERVER:-nats-server}" -c tools/nats.conf -a 127.0.0.1 -p 
 # $1 asks or answers, and has to be told $2.
 ask() { who=$1; want=$2; shift 2; got=$(NATS_URL=$(room "$who") "$work/sfandrei" ask "$@" 2>&1) || :; note "$who, ask $*: $(echo "$got" | tr '\n' ' ')"; case "$got" in *"$want"*) ;; *) fail "$who, ask $*: no '$want' but: $got";; esac; }
 start_ear() { mosquitto_sub -h localhost -p "$port" --cafile "$work/ca.pem" -u tester -P tester-secret -t 'andrei/+/+' -t andrei/watch -t andrei/act -v >> "$work/seen" & ear=$!; }
+# Asks the page for $1, with its key and whatever else curl is told.
+get() { path=$1; shift; curl -s --noproxy '*' -H "Authorization: Bearer $key" "$@" "$page$path"; }
+# The same, but only the number of the answer.
+code() { get "$@" -o /dev/null -w '%{http_code}'; }
 lives() { count "$work/log" "draculea: $1, life"; }
 
 # The sample configuration, with our folder and ports, and with an account for this script.
 { sed -e "s|room/|$work/|" -e "s|tools/mosquitto.acl|$work/acl|" -e "s|tools/sites.acl|$work/sites.acl|" -e "s|8883|$port|" -e "s|8884|$sites_port|" tools/mosquitto.conf; echo "user $(id -un)"; } > "$work/conf"
 { cat tools/mosquitto.acl; printf '\nuser tester\ntopic readwrite #\nuser sfandrei\ntopic read andrei/+/haunt\n'; } > "$work/acl"
 cp tools/sites.acl "$work/sites.acl"
-for who in sfandrei tester; do echo "$who:$who-secret"; done > "$work/passwords"
+for who in sfandrei panel tester; do echo "$who:$who-secret"; done > "$work/passwords"
 for who in world north-meter north-battery; do echo "$who:$who-secret"; done > "$work/sites"
 chmod 600 "$work/acl" "$work/sites.acl" "$work/passwords" "$work/sites"
 mosquitto_passwd -U "$work/passwords"
@@ -89,14 +94,26 @@ until_in "$work/log" "watch, life 2 is over: Death.Silent"
 until_in "$work/log" "watch: connected" 3
 [ "$(grep -c "draculea: act, life" "$work/log")" = 1 ] || fail "act should not have noticed any of this"
 
-title "Yes for north. The order goes out, and act hangs before it can write that down"
-say -t andrei/north/approval -m "{\"run\":\"$run\",\"yes\":true}"
+title "The control room's page looks over MQTT, and shows itself to nobody without its key"
+MQTT_USER=panel MQTT_PASSWORD=panel-secret NATS_URL=$(room operator) PANEL_PORT=${page##*:} "$work/sfandrei" panel "mqtts://localhost:$port" north south east 2> "$work/panel" & panel=$!
+until_in "$work/panel" "panel: open $page/#"
+key=$(sed -n 's/.*#//p' "$work/panel")
+n=0; until get /api/state | grep -q '"room":"".*"stage":"asking".*"stage":"asking"'; do n=$((n + 1)); [ $n -lt 200 ] || fail "the page does not see the questions: $(get /api/state)"; sleep 0.05; done
+get / | grep -q '<title>sfandrei control room' || fail "no page"
+[ "$(key=wrong code /api/state)$(key=wrong code /api/answer -d x)$(code / -H 'Host: elsewhere.example')$(code /api/answer -d x)" = 401401421400 ] || fail "the page lets anybody in"
+# With the page's account at the MQTT server nobody can answer.
+say_as panel "$port" -t andrei/south/approval -m "{\"run\":\"$other\",\"yes\":true}"
+
+title "Yes for north, on the page. The order goes out, and act hangs before it can write that down"
+[ "$(code /api/answer -d "{\"id\":\"n1\",\"site\":\"north\",\"word\":\"yes\",\"run\":\"$run\",\"since\":0}")" = 202 ] || fail "the page does not take the yes"
 until_in "$work/world" "battery north: order 1"
 until_in "$work/log" "act, life 1 is over: Death.Silent"
 until_in "$work/log" "strigoi: $run rises again"
 until_in "$work/log" "act: $run: settled"
 note "the battery's own report settled the doubt: $(kept andrei/north/battery)"
 [ "$(count "$work/world" "battery north")" = 1 ] || fail "the battery was told twice"
+
+until get /api/state | grep -q '"id":"n1","site":"north","run":"'"$run"'","since":0,"state":"ok"'; do n=$((n + 1)); [ $n -lt 400 ] || fail "the page does not say what became of the yes: $(get /api/state)"; sleep 0.05; done
 
 title "The control room's server dies, and nobody else notices. The desk waits for it"
 until_in "$work/log" "vircolac: the control room is there"
@@ -164,8 +181,11 @@ until_in "$work/seen" '"silent":["load","temperature","cloud"]'
 note "transilvania: $(kept andrei/east/forecast)"
 
 title "Morning"
-kill -TERM "$app"; code=0; wait "$app" || code=$?; app=""
-[ $code = 0 ] || fail "exit code $code"
+kill -TERM "$app"; end=0; wait "$app" || end=$?; app=""
+[ $end = 0 ] || fail "exit code $end"
+kill -TERM "$panel"; end=0; wait "$panel" || end=$?; panel=""
+[ $end = 0 ] || fail "exit code $end of the page"
+grep -qF -- "-secret" "$work/panel" && fail "a password in the log of the page"
 [ "$(kept andrei/watch)" = offline ] && [ "$(kept andrei/act)" = offline ] || fail "no goodbye"
 sleep 0.2
 printf '\nnight: ok. Three ghosts, one order in doubt, and the battery was told once.\n'

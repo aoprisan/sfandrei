@@ -1,4 +1,4 @@
-# What sfandrei may say and hear, all sons with one account. Whatever is not here is forbidden, but Mosquitto does not
+# What sfandrei may say and hear, all sons with one account, and what its page may hear. Whatever is not here is forbidden, but Mosquitto does not
 # tell: it says yes to the sender and drops the message. After a change try both what has to work and what must not.
 user sfandrei
 topic read andrei/+/load
@@ -15,6 +15,17 @@ topic write andrei/+/discharge
 topic write andrei/watch
 topic readwrite andrei/act
 topic write andrei/desk
+
+# The control room's page, `sfandrei panel`. It only looks: it answers over NATS.
+user panel
+topic read andrei/+/load
+topic read andrei/+/temperature
+topic read andrei/+/cloud
+topic read andrei/+/forecast
+topic read andrei/+/activation
+topic read andrei/watch
+topic read andrei/act
+topic read andrei/desk
 
 # Operators use NATS. Without NATS they need an account here:
 #user operator

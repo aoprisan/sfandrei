@@ -18,6 +18,8 @@ The name: the night of *Sfântul Andrei*, 30 November, is when the strigoi walk 
 
 **[A picture book of the seven libraries](https://aoprisan.github.io/sfandrei/)** shows what each can do, how they fit together and where they overlap. It is one [file](docs/index.html) that needs nothing else, so it also works offline.
 
+![The control room's page: two sites wait for an answer](docs/panel.png)
+
 ## How it fits together
 
 ```text
@@ -69,13 +71,15 @@ If there is no desk, NATS says so at once. If `desk` or the server dies or hangs
 | `andrei.SITE.approval`, `andrei.SITE.verdict` | the same as over MQTT |
 | `andrei.SITE.activation` | not a request: each new activation, for whoever listens |
 
+**`sfandrei panel ADDRESS SITE...` shows all of it as a page** for the browser on the same machine: the load of the last ten minutes, the forecast against the limit, what is asked, and the buttons to answer. Open the link that it prints. It looks over MQTT and answers over NATS, so it can do only what its two accounts may ([ADR 0007](docs/adr/0007-the-page.md)).
+
 `sfandrei ask SITE [yes|no|happened|nothing]` does it from a shell, with `NATS_URL` in the environment. It asks first, so nobody has to copy the name of a run.
 
 ## Try it
 
 ```sh
 just setup      # install Blood 0.0.25
-just night      # needs openssl, mosquitto, its clients and nats-server
+just night      # needs curl, openssl, mosquitto, its clients and nats-server
 just storm      # the same, and Python 3 on Linux
 ```
 
@@ -83,7 +87,7 @@ just storm      # the same, and Python 3 on Linux
 
 1. The forecast crosses the limit, and two sites ask for their battery.
 2. An actor crashes, the process traps, and an actor hangs. Three deaths, and each time somebody else notices.
-3. The operator says yes. The order goes out, and `act` hangs before it can write that down. Its next life does not guess: it finds the battery's report. The battery is told once.
+3. The operator says yes on the page, which shows itself to nobody without its key. The order goes out, and `act` hangs before it can write that down. Its next life does not guess: it finds the battery's report. The battery is told once.
 4. The control room's NATS server dies and comes back, and only `desk` cares. Somebody who may only look tries to answer, and a stranger tries to look; both fail. Over MQTT a meter and a battery try to say yes, to give orders and to throw `act` out, all in vain. Then the operator says no at the other site over NATS, and the reservation is given back.
 5. The broker is killed and forgets everything. It is told again.
 6. The meters go silent. The model goes on with less, and its band gets wider.
@@ -95,7 +99,7 @@ By hand:
 ```sh
 blood pkg fetch && blood build sfandrei.main -o sfandrei
 mosquitto -p 1883 &
-./sfandrei world 127.0.0.1:1883 north=430 east=300 &     # pretend meters and batteries
+./sfandrei world 127.0.0.1:1883 north=430 east=300~25 &  # pretend meters and batteries; ~25 goes up and down
 HOUR=12 WINDOW_MS=1000 ./sfandrei 127.0.0.1:1883 journal north east
 mosquitto_sub -t 'andrei/+/activation' -v                  # in a second terminal
 ```
@@ -105,14 +109,15 @@ With a control room, too:
 ```sh
 nats-server -a 127.0.0.1 &
 NATS_URL=nats://127.0.0.1 HOUR=12 WINDOW_MS=1000 ./sfandrei 127.0.0.1:1883 journal north east
-NATS_URL=nats://127.0.0.1 ./sfandrei ask north yes         # in a second terminal
+NATS_URL=nats://127.0.0.1 ./sfandrei panel 127.0.0.1:1883 north east   # in a second terminal, then open the link
+NATS_URL=nats://127.0.0.1 ./sfandrei ask north yes                     # or in a third
 ```
 
 That lets anybody on this machine decide. With TLS and accounts on both servers, where `viewer` may only look:
 
 ```sh
 mkdir room && tools/certs.sh room                          # or certificates of your own
-(umask 077; echo sfandrei:s1 > room/passwords; echo world:w1 > room/sites)
+(umask 077; printf 'sfandrei:s1\npanel:p1\n' > room/passwords; echo world:w1 > room/sites)
 mosquitto_passwd -U room/passwords; mosquitto_passwd -U room/sites
 export NATS_CERT=room/cert.pem NATS_KEY=room/key.pem DESK_PASSWORD=d1 OPERATOR_PASSWORD=o1 VIEWER_PASSWORD=v1
 nats-server -c tools/nats.conf -a 127.0.0.1 &
@@ -122,6 +127,13 @@ MQTT_USER=world MQTT_PASSWORD=w1 ./sfandrei world mqtts://localhost:8884 north=4
 export MQTT_USER=sfandrei MQTT_PASSWORD=s1 NATS_URL=tls://desk:d1@localhost
 HOUR=12 WINDOW_MS=1000 ./sfandrei mqtts://localhost:8883 journal north east
 NATS_CA=room/ca.pem NATS_URL=tls://operator:o1@localhost ./sfandrei ask north yes   # in a second terminal
+```
+
+The page then needs both logins:
+
+```sh
+export NATS_CA=room/ca.pem MQTT_CA=room/ca.pem MQTT_USER=panel MQTT_PASSWORD=p1
+NATS_URL=tls://operator:o1@localhost ./sfandrei panel mqtts://localhost:8883 north east
 ```
 
 sfandrei uses port 8883, and the meters and batteries use 8884, each with an account of its own. `tools/nats.conf`, `tools/mosquitto.acl` and `tools/sites.acl` say who may do what. Try them after every change, because Mosquitto accepts a forbidden message and drops it without a word.
@@ -140,13 +152,14 @@ Settings come from the environment:
 | `MQTT_CA` | none | a file with the certificate authorities to trust, instead of this machine's |
 | `NATS_URL` | none | the control room's server, such as `tls://user:password@host`; without it there is no `desk`. A password needs `tls://`, unless the server is on this machine |
 | `NATS_CA` | none | a file with the certificate authorities to trust, instead of this machine's |
+| `PANEL_PORT`, `UI` | 8080, `ui` | for `panel`: the port on 127.0.0.1, and the folder with the page |
 | `HAUNTED` | none | with `1`, `andrei/SITE/haunt` takes `crash`, `trap` or `hang`, and `act` hangs after every order |
 
 To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle journal --run north-499590`. `act` holds the journal only for moments. Should the two meet, `act` starts over.
 
 ## What is checked
 
-- 36 tests: the messages, where a password may go, what the desk passes on and what it refuses, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
+- 44 tests: the messages, what the page shows and to whom, where a password may go, what the desk passes on and what it refuses, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
 - The forecast against 100 answers of XGBoost itself, to the last bit.
 - `just night`: the whole program against a real Mosquitto and a real NATS server. CI runs it as well.
 - `just storm`: 45 seconds in CI, an hour every night. Three faults came to light while it was written, and each has a test now: a verdict that came late settled the next doubt and had a battery told twice; nobody heard how a run ended if `act` died right then; and with some hundreds of old runs in the journal, `act` took so long to start that its father killed it every time. strigoi 0.5 can tell about all runs in one go, so that start is now about 130 times as fast.
@@ -164,6 +177,7 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 - **If one son dies too often, all go**, with exit code 1. Something outside, such as systemd, has to take it from there.
 - **News over NATS can be missed.** Core NATS keeps nothing for whoever is away. They can ask.
 - **`act` forgets an ended run after a day.** Whoever wants to keep the chronicle has to copy it.
+- **Whoever has the link to the page can answer** with its login until it ends, and so can every program of the same user.
 - One thread for each site, so at most 20 sites.
 
 ## Development

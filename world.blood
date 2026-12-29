@@ -4,7 +4,7 @@ namespace sfandrei
 
 const METER: u64 = 250000000
 
-/// `sites` are names with a load in kW, such as `north=430`.
+/// `sites` are names with a load in kW, such as `north=430`, or `north=430~15` for one that goes 15 up and down.
 pub fn world(server: Server, sites: Vec<str>, signals: std.sys.SignalWatcher) -> u8
     needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, skeyti.Store, std.sys.Fs, std.sys.TlsRoots, std.sys.Random }
 {
@@ -13,7 +13,7 @@ pub fn world(server: Server, sites: Vec<str>, signals: std.sys.SignalWatcher) ->
     let filters: Vec<skeyti.Subscription> = []
     for text in sites {
         let parts = text.split("=")
-        if parts.len() != 2 || !is_site_name(parts[0]) || parse_milli(std.bytes.of_str(parts[1])).is_none() { complain("world", "$text is not like north=430"); return 2 }
+        if parts.len() != 2 || !is_site_name(parts[0]) || load_at(parts[1], 0).is_none() { complain("world", "$text is not like north=430"); return 2 }
         names.push(parts[0].clone())
         loads.push(parts[1].clone())
         filters.push(skeyti.Subscription { filter: topic_of(parts[0], "discharge"), qos: 2 })
@@ -25,7 +25,7 @@ pub fn world(server: Server, sites: Vec<str>, signals: std.sys.SignalWatcher) ->
         if w.is_online() && now() >= due {
             due = now() + METER
             for i in 0..names.len() {
-                for (leaf, text) in [("load", loads[i].clone()), ("temperature", "4.5"), ("cloud", "0.4")] { w.reading(topic_of(names[i], leaf), text) }
+                for (leaf, text) in [("load", load_at(loads[i], now()) ?? ""), ("temperature", "4.5"), ("cloud", "0.4")] { w.reading(topic_of(names[i], leaf), text) }
             }
         }
         w.turn()
@@ -47,4 +47,20 @@ pub fn world(server: Server, sites: Vec<str>, signals: std.sys.SignalWatcher) ->
 /// Publishes a reading, which nobody misses if it is lost.
 priv fn Wire.reading(mut w: Wire, topic: str, text: str) {
     let _ = try w.client.publish(skeyti.Message { topic: topic.clone(), payload: std.bytes.of_str(text) })
+}
+
+/// What the meter of `430~15` shows at a time: a slow wave of a minute and a half. Without the `~` it is always the same.
+pub fn load_at(text: str, at: u64) -> Option<str> {
+    let parts = text.split("~")
+    if parts.len() > 2 { return .None }
+    let .Some(middle) = parse_milli(std.bytes.of_str(parts[0])) else { return .None }
+    if parts.len() == 1 { return .Some(parts[0].clone()) }
+    let .Some(width) = parse_milli(std.bytes.of_str(parts[1])) else { return .None }
+    if width < 0 || width > middle { return .None }
+    // From -90 up to 90 and back, in quarters of a second.
+    let quarter = (at / (SECOND / 4) % 360).to_i64()
+    let step = if quarter < 180 { quarter - 90 } else { 270 - quarter }
+    let milli = middle + width * step / 90
+    let rest = "${1000 + milli % 1000}"
+    .Some("${milli / 1000}.${rest[1..4]}")
 }

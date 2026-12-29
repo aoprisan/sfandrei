@@ -9,6 +9,7 @@ priv const USAGE: str = """
 usage: sfandrei ADDRESS JOURNAL SITE...
        sfandrei world ADDRESS SITE=KW...   pretend meters and batteries
        sfandrei ask SITE [yes|no|happened|nothing]   the control room
+       sfandrei panel ADDRESS SITE...      the same as a page for the browser
 
 ADDRESS is like 127.0.0.1:1883 or, with TLS, mqtts://broker.example:8883, JOURNAL a folder of its own. The README lists the settings.
 `ask` needs NATS_URL in the environment.
@@ -18,7 +19,7 @@ priv fn is_answer(s: str) -> bool { s == "yes" || s == "no" || s == "happened" |
 
 pub fn main() -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.TlsRoots, skeyti.Store } {
     let a = std.os.args()
-    let role = if a.len() > 0 && (a[0] == "watch" || a[0] == "act" || a[0] == "desk" || a[0] == "world" || a[0] == "ask") { a[0].clone() } else { "" }
+    let role = if a.len() > 0 && (a[0] == "watch" || a[0] == "act" || a[0] == "desk" || a[0] == "world" || a[0] == "ask" || a[0] == "panel") { a[0].clone() } else { "" }
     let args = if role.is_empty() { a.clone() } else { a.slice(1, a.len()) }
     // Before any thread starts, so that all of them leave these signals to us.
     let signals = std.sys.Signals.open([.Int, .Term]) catch { std.sys.IoError { kind, .. } => { complain("sfandrei", kind.message()); return FAILED } }
@@ -28,6 +29,7 @@ pub fn main() -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Cloc
             return match read_server(args[0]) { .Ok(server) => world(server, args.slice(1, args.len()), signals), .Err(why) => { complain("world", why); 2 } }
         }
         if role == "ask" && (args.len() == 1 || args.len() == 2 && is_answer(args[1])) { return ask(args) }
+        if role == "panel" && args.len() >= 2 { return panel(args, signals) }
         let s = match read_settings(args) {
             .Ok(s) => s,
             .Err(why) => { complain("sfandrei", "$why\n$USAGE"); return 2 },
