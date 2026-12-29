@@ -1,0 +1,242 @@
+/// What goes over MQTT, as values. Everything here is pure.
+///
+/// ```text
+/// meters    andrei/SITE/load         431.5     kW
+///           andrei/SITE/temperature  4.5       degrees Celsius
+///           andrei/SITE/cloud        0.4       0 clear, 1 covered
+/// watch     andrei/SITE/forecast     {"hour":18,"low":380,"mid":402,"high":431,"limit":400,"silent":[]}         retained
+///           andrei/SITE/need         {"run":"north-498321","kw":31}, or {"run":"","kw":0} for none             retained
+/// operator  andrei/SITE/approval     {"run":"north-498321","yes":true}
+///           andrei/SITE/verdict      {"run":"north-498321","happened":true}
+/// act       andrei/SITE/activation   {"run":"north-498321","kw":31,"stage":"asking","ask":"..."}                retained
+///           andrei/SITE/reservation  {"run":"north-498321","kw":31,"state":"held"}  the grid's                 retained
+///           andrei/SITE/discharge    {"run":"north-498321","kw":31}                 the battery's: an order, so never retained
+/// battery   andrei/SITE/battery      {"run":"north-498321","kw":31}                 what it did                retained
+/// both      andrei/watch, andrei/act online | offline                                                          retained
+/// ```
+///
+/// Readings are whole thousandths, `milli`, and never floating point.
+namespace sfandrei
+
+pub const ROOT: str = "andrei"
+
+/// What a meter measures, in the order of the model's columns but for the load.
+@derive(Copy, Eq, Hash, Show)
+pub enum Kind { Load, Temperature, Cloud }
+
+pub const KINDS: u64 = 3
+
+pub fn Kind.place(k: Kind) -> u64 { match k { .Load => 0, .Temperature => 1, .Cloud => 2 } }
+pub fn Kind.at(place: u64) -> Kind { if place == 0 { .Load } else if place == 1 { .Temperature } else { .Cloud } }
+pub fn Kind.word(k: Kind) -> str { match k { .Load => "load", .Temperature => "temperature", .Cloud => "cloud" } }
+
+priv fn Kind.fits(k: Kind, milli: i64) -> bool {
+    match k {
+        .Load => milli >= 0 && milli <= 100000000,
+        .Temperature => milli >= -60000 && milli <= 60000,
+        .Cloud => milli >= 0 && milli <= 1000,
+    }
+}
+
+/// Three ways to die, to see who notices. Only taken when `HAUNTED` is set.
+@derive(Copy, Eq, Show)
+pub enum Haunt {
+    /// The actor gives up: leikari starts it over.
+    Crash,
+    /// The process dies: draculea starts it over.
+    Trap,
+    /// The actor never returns: leikari sees it, stops the beats, and draculea kills the process.
+    Hang,
+}
+
+/// Something for a site's actor. Sites go by their place in the list of names.
+@derive(Copy, Eq, Show)
+pub enum Inbound {
+    Reading { site: u64, kind: Kind, milli: i64 },
+    Haunted { site: u64, how: Haunt },
+}
+
+/// Why a message was not taken.
+@derive(Copy, Eq, Show)
+pub enum Refusal {
+    /// Not one of the topics above, or not a site of ours.
+    UnknownTopic,
+    NotANumber,
+    OutOfRange,
+    /// Not the JSON we expect, or a run that is not one of this site's.
+    Unreadable,
+    /// Retained, although it is a reading, an answer or an order. Nobody knows how old it is.
+    Retained,
+}
+
+/// The site and the last level of `topic`.
+priv fn address(names: Vec<str>, topic: str) -> Option<(u64, str)> {
+    let parts = topic.split("/")
+    if parts.len() != 3 || parts[0] != ROOT { return .None }
+    let .Some(site) = names.find_index { n => n == parts[1] } else { return .None }
+    .Some((site, parts[2].clone()))
+}
+
+pub fn topic_of(site: str, leaf: str) -> str { "$ROOT/$site/$leaf" }
+
+/// Reads a message for `watch`. The topic and the payload are from the network: anything can be in them.
+pub fn decode_reading(names: Vec<str>, m: skeyti.Message) -> Result<Inbound, Refusal> {
+    let .Some((site, leaf)) = address(names, m.topic) else { return .Err(.UnknownTopic) }
+    if m.retain { return .Err(.Retained) }
+    if leaf == "haunt" {
+        let how = match std.text.from_utf8_slice(m.payload) catch { _ => "" } {
+            "crash" => Haunt.Crash,
+            "trap" => Haunt.Trap,
+            "hang" => Haunt.Hang,
+            _ => return .Err(.Unreadable),
+        }
+        return .Ok(.Haunted { site, how })
+    }
+    let kind = match leaf { "load" => Kind.Load, "temperature" => Kind.Temperature, "cloud" => Kind.Cloud, _ => return .Err(.UnknownTopic) }
+    let .Some(milli) = parse_milli(m.payload) else { return .Err(.NotANumber) }
+    if !kind.fits(milli) { return .Err(.OutOfRange) }
+    .Ok(.Reading { site, kind, milli })
+}
+
+/// The battery is needed, or not if `kw` is 0. The same need has the same `run`, however often it is said.
+@derive(Eq, Show, std.Json)
+pub struct Need { pub run: str, pub kw: u64 }
+
+@derive(Eq, Show, std.Json)
+pub struct Approval { pub run: str, pub yes: bool }
+
+/// What a person found out about an order in doubt.
+@derive(Eq, Show, std.Json)
+pub struct Verdict { pub run: str, pub happened: bool }
+
+/// An order to the battery, and its report of what it did.
+@derive(Eq, Show, std.Json)
+pub struct Order { pub run: str, pub kw: u64 }
+
+@derive(Eq, Show, std.Json)
+pub struct Reservation { pub run: str, pub kw: u64, pub state: str }
+
+@derive(Eq, Show, std.Json)
+pub struct Activation { pub run: str, pub kw: u64, pub stage: str, pub ask: str }
+
+/// Something for `act`.
+@derive(Eq, Show)
+pub enum Request {
+    Needed { need: Need },
+    Approved { approval: Approval },
+    Judged { verdict: Verdict },
+    Reported { report: Order },
+}
+
+/// Reads a message for `act`. A need and a report are states and may be retained. An answer may not.
+pub fn decode_request(names: Vec<str>, m: skeyti.Message) -> Result<Request, Refusal> {
+    let .Some((site, leaf)) = address(names, m.topic) else { return .Err(.UnknownTopic) }
+    let name = names[site].clone()
+    match leaf {
+        "need" => {
+            let need = std.json.decode_bytes<Need>(m.payload) catch { _ => return .Err(.Unreadable) }
+            if need.kw > 0 && slot_of(name, need.run).is_none() { return .Err(.Unreadable) }
+            .Ok(.Needed(move need))
+        },
+        "battery" => {
+            let report = std.json.decode_bytes<Order>(m.payload) catch { _ => return .Err(.Unreadable) }
+            if slot_of(name, report.run).is_none() { return .Err(.Unreadable) }
+            .Ok(.Reported(move report))
+        },
+        "approval" => {
+            if m.retain { return .Err(.Retained) }
+            let approval = std.json.decode_bytes<Approval>(m.payload) catch { _ => return .Err(.Unreadable) }
+            if slot_of(name, approval.run).is_none() { return .Err(.Unreadable) }
+            .Ok(.Approved(move approval))
+        },
+        "verdict" => {
+            if m.retain { return .Err(.Retained) }
+            let verdict = std.json.decode_bytes<Verdict>(m.payload) catch { _ => return .Err(.Unreadable) }
+            if slot_of(name, verdict.run).is_none() { return .Err(.Unreadable) }
+            .Ok(.Judged(move verdict))
+        },
+        _ => .Err(.UnknownTopic),
+    }
+}
+
+/// The run for `site` in hour number `slot` since 1970. It is made from what is needed and not from when
+/// that was noticed, so a program that starts over says the same thing again.
+pub fn run_of(site: str, slot: u64) -> str { "$site-$slot" }
+
+/// The hour in a run's name, if it is a run of `site`.
+pub fn slot_of(site: str, run: str) -> Option<u64> {
+    if !run.starts_with("$site-") { return .None }
+    let rest = run[site.len() + 1..run.len()].clone()
+    if rest.is_empty() || rest.len() > 9 || rest.byte(0) == '0' { return .None }
+    for i in 0..rest.len() { if !is_digit(rest.byte(i)) { return .None } }
+    try { .Some(std.num.parse_u64(rest)?) } catch { _ => .None }
+}
+
+/// The place of the site that `run` belongs to.
+pub fn site_of(names: Vec<str>, run: str) -> Option<u64> { names.find_index { n => slot_of(n, run).is_some() } }
+
+/// `21.5` as 21500: up to six digits, then up to three more after a dot. No spaces, no exponent.
+pub fn parse_milli(text: [u8]) -> Option<i64> {
+    let negative = text.len() > 0 && text[0] == '-'
+    let at: u64 = if negative { 1 } else { 0 }
+    let whole: u64 = 0
+    let fraction: u64 = 0
+    let n: i64 = 0
+    while at < text.len() && is_digit(text[at]) && whole < 6 {
+        n = n * 10 + digit(text[at])
+        whole += 1
+        at += 1
+    }
+    if whole == 0 { return .None }
+    if at < text.len() && text[at] == '.' {
+        at += 1
+        while at < text.len() && is_digit(text[at]) && fraction < 3 {
+            n = n * 10 + digit(text[at])
+            fraction += 1
+            at += 1
+        }
+        if fraction == 0 { return .None }
+    }
+    if at != text.len() { return .None }
+    for _ in fraction..3 { n = n * 10 }
+    .Some(if negative { -n } else { n })
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+priv fn digit(b: u8) -> i64 { (b - '0').to_i64() }
+
+/// Whether `name` can be a level of a topic: letters, digits, `-` and `_`.
+pub fn is_site_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !(is_digit(b) || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '-' || b == '_') { return false }
+    }
+    true
+}
+
+/// One message to publish that holds the whole state of its topic, never a change of one.
+@derive(Eq, Hash, Show)
+pub struct Outgoing { pub topic: str, pub payload: str }
+
+@derive(std.Json)
+priv struct Forecast { hour: u64, low: i64, mid: i64, high: i64, limit: i64, silent: Vec<str> }
+
+/// What a site's actor says, as a message.
+pub fn encode(names: Vec<str>, r: Report) -> Outgoing {
+    let name = names[r.site].clone()
+    match r.body {
+        .Forecast(o) => {
+            let silent: Vec<str> = []
+            for i in 0..KINDS { if o.silent[i] { silent.push(Kind.at(i).word()) } }
+            Outgoing {
+                topic: topic_of(name, "forecast"),
+                payload: std.json.encode(Forecast { hour: o.hour, low: o.low, mid: o.mid, high: o.high, limit: o.limit, silent }),
+            }
+        },
+        .Need { slot, kw } => {
+            let need = if kw == 0 { Need { run: "", kw: 0 } } else { Need { run: run_of(name, slot), kw } }
+            Outgoing { topic: topic_of(name, "need"), payload: std.json.encode(need) }
+        },
+    }
+}

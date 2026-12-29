@@ -1,0 +1,66 @@
+/// The first son: listens to the meters, and says what the next hour will bring. It remembers nothing.
+namespace sfandrei
+
+/// The exit code of a son that wants another life.
+const FAILED: u8 = 1
+
+/// Between the network and the plant. Answers the exit code.
+priv fn run_watch(p: Plant, s: Settings, mut w: Wire, signals: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals, skeyti.Store }
+{
+    // A message the plant had no room for. No other is handed on until it has.
+    let held: Option<Inbound> = .None
+    let asked = false
+    loop {
+        // Only for a plant in which everybody gets through the work (ADR 0003).
+        if p.is_well() { draculea.beat() }
+        // Always first: this keeps the plant from standing still while we wait for room in it.
+        loop {
+            match move p.take() {
+                .Message(m) => w.state(move m),
+                .Nothing => break,
+                .End => {
+                    if !asked { complain("watch", "leikari gave up on the sites") }
+                    return if asked { 0 } else { FAILED }
+                },
+            }
+        }
+        while p.next_crash() is .Some(c) { complain("watch", "leikari: the actor of ${s.names[c.path[0]]} crashed (${c.reason}): ${c.verdict}") }
+        if !asked && is_asked(signals) { asked = true; p.finish() }
+        if w.is_stopped() { complain("watch", "gave up on the server"); return FAILED }
+        if held is .Some(m) {
+            if !p.offer(m) { std.sys.Clock.sleep(std.time.nanos(MS)); continue }
+            held = .None
+        }
+        if w.take() is .Some(h) {
+            w.confirm(h)
+            if !asked {
+                match decode_reading(s.names, h.message) {
+                    .Ok(m) => if s.haunted || !(m is .Haunted { .. }) { held = .Some(m) },
+                    // The payload is anybody's, and stays out of the log.
+                    .Err(why) => complain("watch", "ignored a message for ${h.message.topic}: $why"),
+                }
+            }
+        } else {
+            w.turn()
+        }
+    }
+}
+
+pub fn watch(s: Settings, signals: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, std.sys.Fs, std.tasks.Tasks, skeyti.Store }
+{
+    draculea.beat()
+    let raw = std.sys.Fs.read(s.model) catch { std.sys.IoError { kind, .. } => { complain("watch", "${s.model}: ${kind.message()}"); return FAILED } }
+    let model = load_model(raw) catch { BadModel { why } => { complain("watch", "${s.model}: $why"); return FAILED } }
+    let filters: Vec<skeyti.Subscription> = []
+    for n in s.names {
+        // A lost reading is replaced by the next one.
+        for k in [Kind.Load, Kind.Temperature, Kind.Cloud] { filters.push(skeyti.Subscription { filter: topic_of(n, k.word()), qos: 0 }) }
+        if s.haunted { filters.push(skeyti.Subscription { filter: topic_of(n, "haunt"), qos: 0 }) }
+    }
+    let w = Wire.open(s.server, "watch", move filters) catch { _ => { complain("watch", "cannot start"); return FAILED } }
+    let (code, _) = with_plant(s, model) { p => run_watch(p, s, mut w, signals) }
+    w.close()
+    code
+}

@@ -1,0 +1,152 @@
+/// An activation without a network, on a disk in memory. Every test counts what the battery heard.
+namespace sfandrei.tests
+
+const RUN: str = "north-7"
+
+fn settings() -> sfandrei.Settings {
+    sfandrei.Settings { server: "", journal: "/j", names: ["north"], limits: sfandrei.Limits {} }
+}
+
+/// What went out, in order.
+struct Field { log: Vec<str> = [], next: sfandrei.Sent = .Done }
+
+fn Field.hear(mut f: Field, d: sfandrei.Deed) -> sfandrei.Sent {
+    match d {
+        .Reserve { kw, state } => { f.log.push("$state $kw"); .Done },
+        .Discharge(kw) => { if f.next != .Never { f.log.push("discharge $kw") }; f.next },
+    }
+}
+
+fn look(mut f: Field, word: sfandrei.Word) -> str needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    sfandrei.visit(RUN, settings(), word, { d => f.hear(d) })?.stage
+}
+
+fn need() -> sfandrei.Need { sfandrei.Need { run: RUN, kw: 30 } }
+
+test "yes: reserved, discharged once, and settled with what the battery gave" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        let f = Field {}
+        sfandrei.admit("/j", need())?
+        assert look(mut f, sfandrei.Word {})? == "asking"
+        assert look(mut f, sfandrei.Word {})? == "asking"
+        assert look(mut f, sfandrei.Word { yes: .Some(true) })? == "discharging"
+        assert look(mut f, sfandrei.Word { given: .Some(28) })? == "settled"
+        assert f.log == ["held 30", "discharge 30", "settled 28"]
+        // The need is retained, so it comes again and again.
+        sfandrei.admit("/j", sfandrei.Need { run: RUN, kw: 99 })?
+        assert sfandrei.open_runs("/j", ["north"])?.is_empty()
+    }
+}
+
+test "no: what was reserved is given back" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        let f = Field {}
+        sfandrei.admit("/j", need())?
+        assert look(mut f, sfandrei.Word { yes: .Some(false) })? == "asking"
+        assert look(mut f, sfandrei.Word { yes: .Some(false) })? == "called off"
+        assert f.log == ["held 30", "released 30"]
+        assert sfandrei.open_runs("/j", ["north"])?.is_empty()
+    }
+}
+
+/// Brings a run to an order of which nobody knows whether it went out.
+fn lose(mut f: Field) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    sfandrei.admit("/j", need())?
+    let _ = look(mut f, sfandrei.Word {})?
+    f.next = .Unknown
+    let stage = look(mut f, sfandrei.Word { yes: .Some(true) })?
+    assert stage == "in doubt"
+    f.next = .Done
+}
+
+test "an order in doubt is never repeated by itself" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        let f = Field {}
+        lose(mut f)?
+        for _ in 0..5u64 { assert look(mut f, sfandrei.Word {})? == "in doubt" }
+        assert f.log == ["held 30", "discharge 30"]
+        assert sfandrei.open_runs("/j", ["north"])? == [RUN]
+    }
+}
+
+test "the battery's report ends the doubt" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        let f = Field {}
+        lose(mut f)?
+        assert look(mut f, sfandrei.Word { given: .Some(30) })? == "discharging"
+        assert look(mut f, sfandrei.Word { given: .Some(30) })? == "settled"
+        assert f.log == ["held 30", "discharge 30", "settled 30"]
+    }
+}
+
+test "a person can say that it did not happen, and then it does" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        let f = Field {}
+        lose(mut f)?
+        assert look(mut f, sfandrei.Word { happened: .Some(false) })? == "discharging"
+        assert f.log == ["held 30", "discharge 30", "discharge 30"]
+    }
+}
+
+test "a person can say that it happened, and then it does not again" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        let f = Field {}
+        lose(mut f)?
+        assert look(mut f, sfandrei.Word { happened: .Some(true) })? == "discharging"
+        assert f.log == ["held 30", "discharge 30"]
+    }
+}
+
+test "an order that surely never left is no doubt" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        let f = Field { next: .Never }
+        sfandrei.admit("/j", need())?
+        let _ = look(mut f, sfandrei.Word {})?
+        assert look(mut f, sfandrei.Word { yes: .Some(true) })? == "waiting for the network"
+        f.next = .Done
+        assert look(mut f, sfandrei.Word {})? == "discharging"
+        assert f.log == ["held 30", "discharge 30"]
+    }
+}
+
+test "no answer in time is a no, and no report in time is nothing delivered" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        let f = Field {}
+        let s = settings()
+        s.approval = 1
+        sfandrei.admit("/j", need())?
+        assert sfandrei.visit(RUN, s, sfandrei.Word {}, { d => f.hear(d) })?.stage == "called off"
+        let t = settings()
+        t.delivery = 1
+        let other = "north-8"
+        sfandrei.admit("/j", sfandrei.Need { run: other.clone(), kw: 30 })?
+        assert sfandrei.visit(other, t, sfandrei.Word {}, { d => f.hear(d) })?.stage == "asking"
+        assert sfandrei.visit(other, t, sfandrei.Word { yes: .Some(true) }, { d => f.hear(d) })?.stage == "settled"
+        assert f.log[f.log.len() - 1] == "settled 0"
+    }
+}
+
+/// Each deed of an activation in turn is carried out, but nobody learns that it was. To strigoi that is the same as a
+/// kill before the result is on disk.
+test "whatever is cut off, the battery hears at most one order" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        for cut in 0..4u64 {
+            let run = "north-${100 + cut}"
+            let log: Vec<str> = []
+            sfandrei.admit("/j", sfandrei.Need { run: run.clone(), kw: 30 })?
+            let calls: u64 = 0
+            for _ in 0..12u64 {
+                let word = sfandrei.Word { yes: .Some(true), given: if log.contains("discharge") { .Some(30) } else { .None } }
+                let _ = sfandrei.visit(run, settings(), word, { d =>
+                    log.push(match d { .Reserve { state, .. } => state.clone(), .Discharge(_) => "discharge" })
+                    calls += 1
+                    if calls == cut + 1 { sfandrei.Sent.Unknown } else { sfandrei.Sent.Done }
+                })?
+            }
+            let orders = log.filter { x => x == "discharge" }
+            assert orders.len() == 1
+            assert log[log.len() - 1] == "settled"
+        }
+        assert sfandrei.open_runs("/j", ["north"])?.is_empty()
+    }
+}

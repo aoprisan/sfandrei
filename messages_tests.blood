@@ -1,0 +1,51 @@
+namespace sfandrei.tests
+
+fn names() -> Vec<str> { ["north", "south-2"] }
+
+fn from(topic: str, payload: str, retain: bool) -> skeyti.Message {
+    skeyti.Message { topic: topic.clone(), payload: std.bytes.of_str(payload), retain }
+}
+
+test "a reading becomes thousandths" {
+    assert sfandrei.decode_reading(names(), from("andrei/south-2/load", "431.5", false)) == .Ok(.Reading { site: 1, kind: .Load, milli: 431500 })
+    assert sfandrei.decode_reading(names(), from("andrei/north/temperature", "-4.25", false)) == .Ok(.Reading { site: 0, kind: .Temperature, milli: -4250 })
+}
+
+test "whatever makes no sense is refused by name" {
+    assert sfandrei.decode_reading(names(), from("andrei/west/load", "1", false)) == .Err(.UnknownTopic)
+    assert sfandrei.decode_reading(names(), from("andrei/north/load/x", "1", false)) == .Err(.UnknownTopic)
+    assert sfandrei.decode_reading(names(), from("andrei/north/load", "NaN", false)) == .Err(.NotANumber)
+    assert sfandrei.decode_reading(names(), from("andrei/north/load", "-1", false)) == .Err(.OutOfRange)
+    assert sfandrei.decode_reading(names(), from("andrei/north/cloud", "1.1", false)) == .Err(.OutOfRange)
+    // Measured nobody knows when.
+    assert sfandrei.decode_reading(names(), from("andrei/north/load", "431.5", true)) == .Err(.Retained)
+}
+
+test "an answer may not be retained, or it would come again for ever" {
+    let yes = "{\"run\":\"north-7\",\"yes\":true}"
+    assert sfandrei.decode_request(names(), from("andrei/north/approval", yes, false)) == .Ok(.Approved(sfandrei.Approval { run: "north-7", yes: true }))
+    assert sfandrei.decode_request(names(), from("andrei/north/approval", yes, true)) == .Err(.Retained)
+}
+
+test "a run belongs to its site" {
+    // Otherwise whoever may write to one site's topics could move the battery of another.
+    assert sfandrei.decode_request(names(), from("andrei/north/need", "{\"run\":\"south-2-7\",\"kw\":9}", true)) == .Err(.Unreadable)
+    assert sfandrei.decode_request(names(), from("andrei/north/need", "{\"run\":\"north-7\",\"kw\":9}", true)).is_ok()
+    assert sfandrei.decode_request(names(), from("andrei/north/need", "{\"run\":\"\",\"kw\":0}", true)).is_ok()
+    assert sfandrei.slot_of("south", "south-2-7") == .None
+    assert sfandrei.site_of(names(), "south-2-7") == .Some(1)
+    assert sfandrei.slot_of("north", "north-007") == .None
+}
+
+test "any bytes at all are read without a trap" {
+    verify.property(seed: 1, trials: 500) { mut t =>
+        let n = t.uint_span(0, 24)
+        let raw: Vec<u8> = [t.draw<u8>() for _ in 0..n]
+        for leaf in ["load", "haunt", "need", "approval", "verdict", "battery"] {
+            let m = skeyti.Message { topic: "andrei/north/$leaf", payload: raw.clone() }
+            let _ = sfandrei.decode_reading(names(), m)
+            let _ = sfandrei.decode_request(names(), m)
+        }
+        true
+    }
+}

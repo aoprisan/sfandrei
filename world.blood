@@ -1,0 +1,50 @@
+/// Everything outside, for the demo and the tests: the meters of each site, and a battery that obeys every
+/// order without asking whether it had it before.
+namespace sfandrei
+
+const METER: u64 = 250000000
+
+/// `sites` are names with a load in kW, such as `north=430`.
+pub fn world(server: str, sites: Vec<str>, signals: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, skeyti.Store }
+{
+    let names: Vec<str> = []
+    let loads: Vec<str> = []
+    let filters: Vec<skeyti.Subscription> = []
+    for text in sites {
+        let parts = text.split("=")
+        if parts.len() != 2 || !is_site_name(parts[0]) || parse_milli(std.bytes.of_str(parts[1])).is_none() { complain("world", "$text is not like north=430"); return 2 }
+        names.push(parts[0].clone())
+        loads.push(parts[1].clone())
+        filters.push(skeyti.Subscription { filter: topic_of(parts[0], "discharge"), qos: 2 })
+    }
+    let w = Wire.open(server, "world", move filters) catch { _ => { complain("world", "cannot start"); return FAILED } }
+    let orders: u64 = 0
+    let due: u64 = 0
+    while !w.is_stopped() && !is_asked(signals) {
+        if w.is_online() && now() >= due {
+            due = now() + METER
+            for i in 0..names.len() {
+                for (leaf, text) in [("load", loads[i].clone()), ("temperature", "4.5"), ("cloud", "0.4")] { w.reading(topic_of(names[i], leaf), text) }
+            }
+        }
+        w.turn()
+        while w.take() is .Some(h) {
+            let parts = h.message.topic.split("/")
+            let order: Option<Order> = try { .Some(std.json.decode_bytes<Order>(h.message.payload)?) } catch { _ => .None }
+            if order is .Some(o) && parts.len() == 3 {
+                orders += 1
+                complain("world", "battery ${parts[1]}: order $orders, ${o.kw} kW for ${o.run}")
+                w.state(Outgoing { topic: topic_of(parts[1], "battery"), payload: std.json.encode(o) })
+            }
+            w.confirm(h)
+        }
+    }
+    w.close()
+    0
+}
+
+/// Publishes a reading, which nobody misses if it is lost.
+priv fn Wire.reading(mut w: Wire, topic: str, text: str) {
+    let _ = try w.client.publish(skeyti.Message { topic: topic.clone(), payload: std.bytes.of_str(text) })
+}

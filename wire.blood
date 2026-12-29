@@ -1,0 +1,143 @@
+/// The MQTT client with an outbox. Both sons have one, and so has the pretend world.
+namespace sfandrei
+
+/// How long one turn may take when nothing arrives.
+const TURN: u64 = 20 * MS
+
+/// How long the last states may take to reach the server when we are asked to stop.
+const LAST_WORDS: u64 = 3 * SECOND
+
+/// A message, and what to give back once it has been dealt with.
+pub struct Heard { pub message: skeyti.Message, pub receipt: Option<skeyti.Receipt> }
+
+/// What became of an order.
+@derive(Copy, Eq, Show)
+pub enum Sent {
+    /// The server has it.
+    Done,
+    /// Nobody can tell.
+    Unknown,
+    /// It never left this process.
+    Never,
+}
+
+pub linear struct Wire {
+    priv client: skeyti.Client,
+    priv outbox: Outbox,
+    priv filters: Vec<skeyti.Subscription>,
+    priv heard: Vec<Heard>,
+    /// The order that [[Wire.deliver]] waits for, and its outcome.
+    priv order: Option<(u64, Option<Sent>)>,
+    priv who: str,
+}
+
+/// `who` is `watch`, `act` or `world`. The server says `offline` for it when it vanishes.
+///
+/// No `FileStore`: skeyti would send an open order again after a restart, behind strigoi's back. Whether an
+/// order goes out twice is for the journal alone to decide (ADR 0002).
+pub fn Wire.open(server: str, who: str, move filters: Vec<skeyti.Subscription>) -> Wire
+    needs { std.sys.Poll, std.sys.Clock, std.sys.Env, skeyti.Store } fails { skeyti.EncodeError, skeyti.RestoreError, std.Malformed, std.sys.IoError }
+{
+    let password: Option<Vec<u8>> = if std.sys.Env.var("MQTT_PASSWORD") is .Some(p) { .Some(std.bytes.of_str(p)) } else { .None }
+    let status = "$ROOT/$who"
+    let will = skeyti.Will { topic: status.clone(), payload: std.bytes.of_str("offline"), qos: 1, retain: true }
+    let session = skeyti.Options {
+        connect: skeyti.Connect { client_id: "sfandrei-$who", keep_alive: 10, will: .Some(will), username: std.sys.Env.var("MQTT_USER"), password },
+        will_on_leaving: true,
+        confirm: true,
+    }
+    let backoff = skeyti.Backoff { first: SECOND / 5, max: 5 * SECOND }
+    let client = skeyti.Client.new(skeyti.Place.parse(server)?, skeyti.ClientOptions { session, backoff })?
+    let outbox = Outbox.new()
+    outbox.put(Outgoing { topic: status, payload: "online" })
+    Wire { client, outbox, filters, heard: [], order: .None, who: who.clone() }
+}
+
+/// Publishes a state, now or once there is a connection. A newer one for the same topic replaces it.
+pub fn Wire.state(mut w: Wire, move m: Outgoing) { w.outbox.put_new(move m) }
+
+pub fn Wire.is_online(w: Wire) -> bool { w.client.is_online() }
+/// Whether the server refuses us for good.
+pub fn Wire.is_stopped(w: Wire) -> bool { w.client.is_stopped() }
+
+/// The oldest message that has come and not been taken.
+pub fn Wire.take(mut w: Wire) -> Option<Heard> { if w.heard.is_empty() { .None } else { try { .Some(w.heard.remove(0)?) } catch { _ => .None } } }
+
+/// Tells the server that a message is dealt with. Until then it would come again to our next life.
+pub fn Wire.confirm(mut w: Wire, h: Heard) { if h.receipt is .Some(r) { let _ = w.client.confirm(r) } }
+
+/// Lets the client work until something happens, but not for longer than [[TURN]].
+pub fn Wire.turn(mut w: Wire) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, skeyti.Store } {
+    while w.outbox.next() is .Some(slot) {
+        let m = w.outbox.message(slot)
+        let ticket = try {
+            w.client.publish(skeyti.Message { topic: m.topic, payload: std.bytes.of_str(m.payload), qos: 1, retain: true })?
+        } catch {
+            // The queue is full. The message stays due.
+            _ => break,
+        }
+        w.outbox.sent(slot, ticket.number())
+    }
+    match move w.client.next(TURN) {
+        .Some(.Connected(_)) => {
+            complain(w.who, "connected")
+            if !w.filters.is_empty() {
+                try { let _ = w.client.subscribe(w.filters)? } catch {
+                    skeyti.RequestError.Offline => (),
+                    e => complain(w.who, "cannot subscribe: $e"),
+                }
+            }
+            w.outbox.repeat_all()
+        },
+        .Some(.Disconnected(why)) => complain(w.who, "disconnected: $why"),
+        .Some(.Subscribed { grants, .. }) => {
+            if (grants.find_index { g => !(g is .Granted(_)) }).is_some() { complain(w.who, "the server refused a subscription") }
+        },
+        .Some(.Published { ticket, outcome }) => {
+            if w.order is .Some((number, _)) && number == ticket.number() {
+                let sent = match outcome { .Acknowledged => Sent.Done, .NotSent => Sent.Never, _ => Sent.Unknown }
+                w.order = .Some((number, .Some(sent)))
+            } else {
+                w.outbox.ended(ticket.number(), outcome is .Acknowledged)
+            }
+        },
+        .Some(.Received { message, receipt, .. }) => w.heard.push(Heard { message: message.clone(), receipt }),
+        _ => (),
+    }
+}
+
+/// Publishes a message that is an order and not a state, once, and waits for its outcome. Beats while it
+/// waits: the turns are the work. Whatever else arrives meanwhile is kept for [[Wire.take]].
+pub fn Wire.deliver(mut w: Wire, topic: str, payload: str) -> Sent
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, skeyti.Store }
+{
+    let message = skeyti.Message { topic: topic.clone(), payload: std.bytes.of_str(payload), qos: 2 }
+    let ticket = try { w.client.publish(message)? } catch { _ => return .Never }
+    w.order = .Some((ticket.number(), .None))
+    loop {
+        draculea.beat()
+        w.turn()
+        if w.order is .Some((_, .Some(sent))) { w.order = .None; return sent }
+        // The server refuses us for good. Closing the client would tell the outcome, but that is too late here.
+        if w.client.is_stopped() { w.order = .None; return .Unknown }
+    }
+}
+
+/// Publishes a state and waits until the server has it.
+pub fn Wire.state_now(mut w: Wire, move m: Outgoing) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, skeyti.Store } {
+    w.outbox.put_new(move m)
+    while !w.outbox.is_settled() && !w.client.is_stopped() { draculea.beat(); w.turn() }
+}
+
+/// Waits a little for the server to have the last states, and says goodbye.
+pub fn Wire.close(move w: Wire) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, skeyti.Store } {
+    let end = now() + LAST_WORDS
+    while !w.outbox.is_settled() && !w.client.is_stopped() && now() < end { draculea.beat(); w.turn() }
+    let Wire { client, .. } = move w
+    let _ = client.close()
+}
+
+/// Whether we were asked to stop. If that cannot be found out, the answer is yes.
+pub fn is_asked(signals: std.sys.SignalWatcher) -> bool needs { std.sys.Signals } {
+    try { std.sys.Signals.try_recv(signals)?.is_some() } catch { _ => true }
+}

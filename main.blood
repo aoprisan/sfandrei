@@ -1,0 +1,31 @@
+/// sfandrei ADDRESS JOURNAL SITE...
+///
+/// Forecasts the load of every site and calls its battery before the grid connection is full. This process
+/// is the father of two sons, which it starts as `sfandrei watch ...` and `sfandrei act ...`.
+namespace sfandrei
+
+priv const USAGE: str = """
+usage: sfandrei ADDRESS JOURNAL SITE...
+       sfandrei world ADDRESS SITE=KW...   pretend meters and batteries
+
+ADDRESS is like 127.0.0.1:1883 or broker.example:1883, JOURNAL a folder of its own. The README lists the settings.
+"""
+
+pub fn main() -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.sys.Fs, skeyti.Store } {
+    let a = std.os.args()
+    let role = if a.len() > 0 && (a[0] == "watch" || a[0] == "act" || a[0] == "world") { a[0].clone() } else { "" }
+    let args = if role.is_empty() { a.clone() } else { a.slice(1, a.len()) }
+    // Before any thread starts, so that all of them leave these signals to us.
+    let signals = std.sys.Signals.open([.Int, .Term]) catch { std.sys.IoError { kind, .. } => { complain("sfandrei", kind.message()); return FAILED } }
+    defer std.sys.SignalWatcher.close(move signals) ?? ()
+    provide { std.tasks.PoolTasks } {
+        if role == "world" && args.len() >= 2 { return world(args[0], args.slice(1, args.len()), signals) }
+        let s = match read_settings(args) {
+            .Ok(s) => s,
+            .Err(why) => { complain("sfandrei", "$why\n$USAGE"); return 2 },
+        }
+        if role == "watch" { draculea.heir { => watch(s, signals) } }
+        if role == "act" { draculea.heir { => act(s, signals) } }
+        father(args, s, signals)
+    }
+}

@@ -1,0 +1,135 @@
+/// What one site knows and expects. An actor owns each `Site` (plant.blood), but nothing here knows about
+/// threads, mailboxes or clocks: the time is an argument.
+namespace sfandrei
+
+/// Less than this is not worth an activation.
+pub const LEAST_KW: i64 = 5
+
+/// What an actor is told.
+@derive(Copy, Eq, Show)
+pub enum SiteMsg {
+    /// The average of one window, from kvisl.
+    Average { site: u64, kind: Kind, milli: i64 },
+    /// A meter has said nothing for too long.
+    Silent { site: u64, kind: Kind },
+    /// Time has passed.
+    Tick,
+    Haunted { how: Haunt },
+}
+
+pub fn SiteMsg.site(m: SiteMsg) -> u64 {
+    match m { .Average { site, .. } => site, .Silent { site, .. } => site, _ => 0 }
+}
+
+/// What the meters say. `.None` before a meter's first word and once it has gone silent.
+@derive(Copy, Eq, Show)
+pub struct Site {
+    pub load: Option<i64> = .None,
+    pub temperature: Option<i64> = .None,
+    pub cloud: Option<i64> = .None,
+    /// The hour for which the battery is needed, and how much. It stands for the whole hour: a forecast
+    /// that wavers around the limit must not call the battery off and on again.
+    pub needed: Option<(u64, u64)> = .None,
+}
+
+pub fn Site.handle(mut s: Site, m: SiteMsg) {
+    match m {
+        .Average { kind, milli, .. } => s.set(kind, .Some(milli)),
+        .Silent { kind, .. } => s.set(kind, .None),
+        _ => (),
+    }
+}
+
+priv fn Site.set(mut s: Site, kind: Kind, milli: Option<i64>) {
+    match kind { .Load => { s.load = milli }, .Temperature => { s.temperature = milli }, .Cloud => { s.cloud = milli } }
+}
+
+/// The hour that is running, counted from 1970, and what the model calls it.
+@derive(Copy, Eq, Show)
+pub struct Moment { pub slot: u64, pub hour: u64, pub weekday: u64 }
+
+/// `seconds` since 1970, already in local time. `fixed` replaces the hour of the day, for a demo.
+pub fn moment(seconds: u64, fixed: Option<u64>) -> Moment {
+    let slot = seconds / 3600
+    // 1970 began on a Thursday. The model's week begins on a Monday.
+    Moment { slot, hour: fixed ?? slot % 24, weekday: (slot / 24 + 3) % 7 }
+}
+
+/// The hour after `m`. With a fixed hour that stays where it is.
+pub fn Moment.next(m: Moment, fixed: Option<u64>) -> Moment { moment((m.slot + 1) * 3600, fixed) }
+
+/// A site's limits, in kW.
+@derive(Copy, Eq, Show)
+pub struct Limits {
+    /// What the grid connection may carry.
+    pub grid: i64 = 400,
+    /// What the battery can give.
+    pub battery: i64 = 100,
+}
+
+/// The forecast for the next hour, in kW.
+@derive(Copy, Eq, Show)
+pub struct Outlook { pub slot: u64, pub hour: u64, pub low: i64, pub mid: i64, pub high: i64, pub limit: i64, pub silent: [bool; 3] }
+
+/// Asks the model about the next hour, and shifts its answer by how wrong it is about this one. A silent
+/// thermometer or cloud sensor is a missing value: the model was trained with those, and its band gets
+/// wider. A silent load meter means that there is nothing to shift by.
+///
+/// `.None` only if the model does not take our four columns, and [[load_model]] refuses such a one.
+pub fn Site.outlook(s: Site, model: transilvania.BandForest, now: Moment, fixed: Option<u64>, limits: Limits) -> Option<Outlook> {
+    let next = now.next(fixed)
+    let here = s.ask(model, now)?
+    let then = s.ask(model, next)?
+    let shift = if s.load is .Some(milli) { milli.to_f64() / 1000.0 - here.mid } else { 0.0 }
+    .Some(Outlook {
+        slot: next.slot, hour: next.hour,
+        low: whole(then.low + shift), mid: whole(then.mid + shift), high: whole(then.high + shift),
+        limit: limits.grid,
+        silent: [s.load.is_none(), s.temperature.is_none(), s.cloud.is_none()],
+    })
+}
+
+priv fn Site.ask(s: Site, model: transilvania.BandForest, at: Moment) -> Option<transilvania.Band> {
+    let row: Vec<f32> = [at.hour.to_f32(), at.weekday.to_f32(), column(s.temperature), column(s.cloud)]
+    try { .Some(model.predict(row)?) } catch { _ => .None }
+}
+
+priv fn column(milli: Option<i64>) -> f32 { if milli is .Some(m) { (m.to_f64() / 1000.0).to_f32() } else { std.f32.NAN } }
+
+/// To the nearest whole number.
+priv fn whole(x: f64) -> i64 { std.f64.floor(x + 0.5).to_i64() }
+
+/// Decides whether the battery is needed. The high end of the band counts, not the middle: one hour in ten
+/// is above it, while half of all hours are above the middle.
+pub fn Site.decide(mut s: Site, o: Outlook, limits: Limits) {
+    if s.needed is .Some((slot, _)) && slot == o.slot { return }
+    let over = o.high - o.limit
+    s.needed = if over < LEAST_KW { .None } else { .Some((o.slot, std.num.min(over, limits.battery).to_u64())) }
+}
+
+/// Something the world should know about a site.
+@derive(Copy, Eq, Show)
+pub enum Body {
+    Forecast { outlook: Outlook },
+    /// `kw` is 0 if there is no need.
+    Need { slot: u64, kw: u64 },
+}
+
+@derive(Copy, Eq, Show)
+pub struct Report { pub site: u64, pub body: Body }
+
+/// The columns that the model has to have.
+const COLUMNS: [str; 4] = ["hour", "weekday", "temperature", "cloud"]
+
+@derive(Eq, Show)
+pub struct BadModel { pub why: str }
+
+/// Reads the model, and refuses one that was trained on something else.
+pub fn load_model(raw: [u8]) -> transilvania.BandForest fails { BadModel } {
+    let model = transilvania.load_xgboost_band(raw) catch { why => fail BadModel { why: "$why" } }
+    let names = model.names()
+    let fits = names.len() == 4
+    if fits { for i in 0..4u64 { if names[i] != COLUMNS[i] { fits = false } } }
+    if !fits { fail BadModel { why: "its columns are not hour, weekday, temperature and cloud" } }
+    model
+}

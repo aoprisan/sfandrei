@@ -1,0 +1,56 @@
+/// The threads of `watch` without a network: a script in place of the edge.
+namespace sfandrei.tests
+
+fn quick(names: Vec<str>) -> sfandrei.Settings {
+    sfandrei.Settings { server: "", journal: "", names: names.clone(), limits: sfandrei.Limits {}, window: 40 * sfandrei.MS, patience: 300 * sfandrei.MS, hour: .Some(12) }
+}
+
+/// Feeds site 0 and waits until the plant says something for `topic` that contains `text`, for ten seconds at most.
+fn until(p: sfandrei.Plant, load: Option<i64>, topic: str, text: str) -> bool needs { std.sys.Clock } {
+    let end = sfandrei.now() + 10 * sfandrei.SECOND
+    while sfandrei.now() < end {
+        if load is .Some(milli) { let _ = p.offer(.Reading { site: 0, kind: .Load, milli }) }
+        match move p.take() {
+            .Message(m) => if m.topic == topic && m.payload.contains(text) { return true },
+            .Nothing => std.sys.Clock.sleep(std.time.millis(2)),
+            .End => return false,
+        }
+    }
+    false
+}
+
+test "a high load calls the battery, and silence is noticed" {
+    provide { std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.SystemFs } {
+        let m = model()?
+        let (ok, _) = sfandrei.with_plant(quick(["north", "south"]), m) { p =>
+            until(p, .Some(500000), "andrei/north/need", "\"run\":\"north-") && until(p, .None, "andrei/north/forecast", "\"silent\":[\"load\"")
+        }
+        assert ok
+    }
+}
+
+test "a crash is leikari's business, and the actor comes back" {
+    provide { std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.SystemFs } {
+        let m = model()?
+        let (ok, exits) = sfandrei.with_plant(quick(["north"]), m) { p =>
+            let before = until(p, .Some(500000), "andrei/north/need", "north-")
+            // With no reading on its way any more, nothing but the crash can take the need back within its hour.
+            let calm = before && until(p, .None, "andrei/north/forecast", "\"silent\":[\"load\"")
+            calm && p.offer(.Haunted { site: 0, how: .Crash }) && until(p, .None, "andrei/north/need", "\"kw\":0") && until(p, .Some(500000), "andrei/north/need", "north-") && p.is_well()
+        }
+        assert ok
+        // Closed or shut down: both happen at the end, and either may be first.
+        assert "$exits".contains("restarts: 1")
+    }
+}
+
+test "more crashes than leikari allows end the plant" {
+    provide { std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.SystemFs } {
+        let m = model()?
+        let (ended, _) = sfandrei.with_plant(quick(["north"]), m) { p =>
+            for _ in 0..4u64 { let _ = p.offer(.Haunted { site: 0, how: .Crash }) }
+            !until(p, .None, "nothing", "")
+        }
+        assert ended
+    }
+}
