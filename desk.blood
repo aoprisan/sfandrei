@@ -144,10 +144,26 @@ priv fn serve(client: vircolac.nats.Client, mut w: Wire, mut b: Board, signals: 
 }
 
 pub fn desk(s: Settings, signals: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, std.sys.Random, std.sys.Fs, std.sys.TlsRoots, std.tasks.Tasks, skeyti.Store }
+{
+    draculea.beat()
+    let room = s.room ?? { complain("desk", "no NATS_URL"); return FAILED }
+    if !room.tls { return provide { vircolac.Transport.Tcp } { work(s, room.url, signals) } }
+    let said = false
+    loop {
+        draculea.beat()
+        // The father has read the file once, so somebody is about to replace it. That is no reason to die.
+        let found: Option<tls.TrustStore> = try { .Some(room.trusted()?) } catch { e => { if !said { complain("desk", "no certificates to trust: $e") }; said = true; .None } }
+        if move found is .Some(roots) { return provide { vircolac.Transport.Tcp, vircolac.tls.Tls(roots) } { work(s, room.url, signals) } }
+        if is_asked(signals) { return 0 }
+        std.sys.Clock.sleep(std.time.millis(500))
+    }
+}
+
+priv fn work(s: Settings, url: str, signals: std.sys.SignalWatcher) -> u8
     needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, std.sys.Random, std.tasks.Tasks, skeyti.Store, vircolac.Transport }
 {
     draculea.beat()
-    let url = s.nats ?? { complain("desk", "no NATS_URL"); return FAILED }
     let all: Vec<skeyti.Subscription> = [skeyti.Subscription { filter: "$ROOT/act", qos: 1 }]
     for n in s.names { all.push(skeyti.Subscription { filter: topic_of(n, "activation"), qos: 1 }) }
     let w = Wire.open(s.server, "desk", move all) catch { _ => { complain("desk", "cannot start"); return FAILED } }
@@ -155,6 +171,8 @@ pub fn desk(s: Settings, signals: std.sys.SignalWatcher) -> u8
     // Shorter than the father's patience, because opening does not beat.
     let options = vircolac.nats.Options {
         name: "sfandrei desk", echo: false,
+        // Only the servers that we were told, so that nobody can send us to one of their own.
+        discover: false,
         connect_timeout: std.time.millis(500), close_timeout: std.time.millis(500),
         keep_alive: vircolac.KeepAlive { every: std.time.seconds(5) },
     }
@@ -187,28 +205,40 @@ pub fn desk(s: Settings, signals: std.sys.SignalWatcher) -> u8
     if asked { 0 } else { FAILED }
 }
 
-/// The control room itself, as a command: `sfandrei ask NATS_URL SITE [yes|no|happened|nothing]`. It asks first and answers
+/// The control room itself, as a command: `sfandrei ask SITE [yes|no|happened|nothing]`. It asks first and answers
 /// what it was told, so nobody has to copy the name of a run or of a doubt.
-pub fn ask(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Random, std.tasks.Tasks, vircolac.Transport } {
-    let client = vircolac.nats.Client.open(args[0], vircolac.nats.Options { name: "sfandrei ask" }) catch { e => { complain("ask", "$e"); return FAILED } }
+pub fn ask(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.sys.TlsRoots, std.tasks.Tasks } {
+    let room = match read_room() {
+        .Ok(.Some(r)) => r.clone(),
+        .Ok(.None) => { complain("ask", "no NATS_URL"); return 2 },
+        .Err(why) => { complain("ask", why); return 2 },
+    }
+    if !room.tls { return provide { vircolac.Transport.Tcp } { talk(room.url, args) } }
+    let roots = room.trusted() catch { e => { complain("ask", "no certificates to trust: $e"); return FAILED } }
+    provide { vircolac.Transport.Tcp, vircolac.tls.Tls(roots) } { talk(room.url, args) }
+}
+
+priv fn talk(url: str, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Random, std.tasks.Tasks, vircolac.Transport } {
+    let client = vircolac.nats.Client.open(url, vircolac.nats.Options { name: "sfandrei ask", discover: false }) catch { e => { complain("ask", "$e"); return FAILED } }
     defer vircolac.nats.Client.release(move client)
     scope {
         let io = fork { client.run() }
         defer client.close(move io)
         let r = try {
-            let first = put(client, args[1], "ask", "")?
+            let first = put(client, args[0], "ask", "")?
             let run = first.now.run.clone()
-            let word = if args.len() > 2 { args[2].clone() } else { "" }
+            let word = if args.len() > 1 { args[1].clone() } else { "" }
             if !first.ok || word.is_empty() { first }
-            else if word == "yes" || word == "no" { put(client, args[1], "approval", std.json.encode(Approval { run, yes: word == "yes" }))? }
-            else { put(client, args[1], "verdict", std.json.encode(Verdict { run, since: first.now.since, happened: word == "happened" }))? }
+            else if word == "yes" || word == "no" { put(client, args[0], "approval", std.json.encode(Approval { run, yes: word == "yes" }))? }
+            else { put(client, args[0], "verdict", std.json.encode(Verdict { run, since: first.now.since, happened: word == "happened" }))? }
         } catch {
             vircolac.nats.Error.NoResponders => { complain("ask", "nobody is at the desk"); return FAILED },
-            e => { complain("ask", "$e"); return FAILED },
+            // The server does not answer what it does not allow. It only complains.
+            e => { complain("ask", if client.last_error() is .Some(why) { "the server says: $why" } else { "$e" }); return FAILED },
         }
         let n = r.now
         let head = if r.ok { "ok" } else { "refused: ${r.why}" }
-        let who = if n.run.is_empty() { args[1].clone() } else { n.run.clone() }
+        let who = if n.run.is_empty() { args[0].clone() } else { n.run.clone() }
         let more = if n.ask.is_empty() { "" } else { ": ${n.ask}" }
         let _ = try std.sys.Stdio.write_out("$head\n$who: ${n.stage}$more\n")
         if r.ok { 0 } else { FAILED }

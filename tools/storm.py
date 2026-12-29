@@ -14,11 +14,11 @@ in the calm only NATS. Meanwhile it kills, stops and haunts the sons, the father
 - the father has more file descriptors or memory than after the warm-up
 
 The seed fixes what the storm decides to do, but not how fast the programs are: the same seed gives a similar
-storm, not the same one. Needs mosquitto, its clients, nats-server (or NATS_SERVER=/path/to/it), and /proc. With BINARY it takes that program and builds
+storm, not the same one. Needs openssl, mosquitto, its clients, nats-server (or NATS_SERVER=/path/to/it), and /proc. With BINARY it takes that program and builds
 none, PORT is the server's, NATS_PORT that of the
 other one, and KEEP is a file for the log.
 """
-import json, os, random, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+import json, os, random, re, shutil, signal, socket, ssl, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SECONDS = int(sys.argv[1]) if len(sys.argv) > 1 else 45
@@ -186,11 +186,19 @@ class Line:
 
 
 class Room:
-    """The control room: a NATS server, and an operator who asks and waits for the answer."""
+    """The control room: a NATS server with TLS and accounts, and an operator who asks and waits for the answer."""
+
+    def __init__(self):
+        subprocess.run([os.path.join(HERE, "tools", "certs.sh"), work], check=True)
+        self.ca = os.path.join(work, "ca.pem")
+        self.trust = ssl.create_default_context(cafile=self.ca)
+        self.env = dict(os.environ, NATS_CERT=os.path.join(work, "cert.pem"), NATS_KEY=os.path.join(work, "key.pem"),
+                        DESK_PASSWORD="desk-secret", OPERATOR_PASSWORD="operator-secret", VIEWER_PASSWORD="viewer-secret")
 
     def start(self):
         out = open(os.path.join(work, "nats"), "a")
-        self.process = subprocess.Popen([os.environ.get("NATS_SERVER", "nats-server"), "-a", "127.0.0.1", "-p", str(NATS_PORT)], stdout=out, stderr=out)
+        self.process = subprocess.Popen([os.environ.get("NATS_SERVER", "nats-server"), "-c", os.path.join(HERE, "tools", "nats.conf"),
+                                         "-a", "127.0.0.1", "-p", str(NATS_PORT)], stdout=out, stderr=out, env=self.env)
 
     def put(self, topic, payload):
         threading.Thread(target=self.wait, args=(topic.replace("/", "."), json.dumps(payload).encode()), daemon=True).start()
@@ -204,9 +212,13 @@ class Room:
                 problem("the desk answered %s" % e)
 
     def request(self, subject, body):
-        with socket.create_connection(("127.0.0.1", NATS_PORT), 2) as s:
-            s.settimeout(2.5)
-            s.sendall(b'CONNECT {"verbose":false,"headers":true,"no_responders":true}\r\nSUB _INBOX.x.%d 1\r\nPUB %s _INBOX.x.%d %d\r\n%s\r\n'
+        with socket.create_connection(("127.0.0.1", NATS_PORT), 2) as plain:
+            plain.settimeout(2.5)
+            # What the server says of itself comes before TLS begins, up to the end of the line and no further.
+            while plain.recv(1) not in (b"\n", b""):
+                pass
+            s = self.trust.wrap_socket(plain, server_hostname="localhost")
+            s.sendall(b'CONNECT {"user":"operator","pass":"operator-secret","verbose":false,"headers":true,"no_responders":true}\r\nSUB _INBOX.x.%d 1\r\nPUB %s _INBOX.x.%d %d\r\n%s\r\n'
                       % (id(s), subject.encode(), id(s), len(body), body))
             f = s.makefile("rb")
             while True:
@@ -219,6 +231,8 @@ class Room:
                     text = f.read(int(head.split()[-1]))
                     answer = json.loads(text)
                     return "ok" if answer["ok"] else "refused, " + answer["why"]
+                if head.startswith(b"-ERR"):
+                    raise ValueError(head)
                 if head.startswith(b"PING"):
                     s.sendall(b"PONG\r\n")
 
@@ -391,7 +405,7 @@ class Father:
     def start(self):
         env = dict(os.environ, HOUR="12", LIMIT_KW="100000", WINDOW_MS="400", PATIENCE_MS="2500", SILENCE_MS="1500",
                    APPROVAL_MS=str(int(APPROVAL * 1000)), DELIVERY_MS=str(int(DELIVERY * 1000)),
-                   NATS_URL="nats://127.0.0.1:%d" % NATS_PORT)
+                   NATS_URL="tls://desk:desk-secret@localhost:%d" % NATS_PORT, NATS_CA=room.ca)
         env.pop("HAUNTED", None)
         # Then `act` hangs after every order, so all of them end up in doubt.
         self.haunted = stormy and dice.random() < 0.4

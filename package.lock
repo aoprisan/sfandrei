@@ -125,5 +125,16 @@ Lock {
       deps: ["vircolac"]
       caps: [.Clock, .Net, .Random, .Scheduler]
     }
+    LockedDep {
+      name: "vircolac.tls"
+      url: "https://github.com/aoprisan/vircolac.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.0"
+      commit: "fce913bbd86a14b1225cba6cf2172c4e610b173b"
+      hash: "blake3:6befc699c356dc75dc85fa7f8f2ef15a1b1335aad5c4b5e44a4683073bf73664"
+      path: "tls"
+      deps: ["tls", "vircolac"]
+      caps: [.Clock, .Fs, .Net, .Random, .Scheduler]
+    }
   ]
 }

@@ -30,8 +30,8 @@ pub struct Settings {
     /// Pretend that it is always this hour of the day.
     pub hour: Option<u64> = .None,
     pub haunted: bool = false,
-    /// Where the NATS server of the control room is, as vircolac takes it. Without one there is no `desk`.
-    pub nats: Option<str> = .None,
+    /// The way to the control room. Without one there is no `desk`.
+    pub room: Option<Room> = .None,
 }
 
 /// The time that readings are stamped with and silences are measured on.
@@ -68,11 +68,7 @@ pub fn read_settings(a: [str]) -> Result<Settings, str> needs { std.sys.Env } {
     let hour = number("HOUR", -1, -1, 23, mut wrong)
     if hour >= 0 { s.hour = .Some(hour.to_u64()) }
     s.haunted = std.sys.Env.var("HAUNTED") == .Some("1")
-    if std.sys.Env.var("NATS_URL") is .Some(url) && !url.is_empty() {
-        // It may hold a password, so it is not repeated.
-        if (try vircolac.Servers.parse(url, vircolac.Scheme { plain: "nats", tls: "tls", port: 4222 })).is_err() { return .Err("NATS_URL is no address") }
-        s.nats = .Some(url)
-    }
+    match read_room() { .Ok(r) => { s.room = r.clone() }, .Err(why) => return .Err(why.clone()) }
     if wrong is .Some(name) { return .Err("$name makes no sense") }
     if s.patience <= s.window { return .Err("PATIENCE_MS has to be more than WINDOW_MS") }
     .Ok(s)

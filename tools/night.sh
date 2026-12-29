@@ -1,12 +1,13 @@
 #!/bin/sh
 # One night with everything that can go wrong, against a Mosquitto of our own on 127.0.0.1. It is the demo and
 # the test: it stops with an error as soon as something is not as it should be.
-# Needs mosquitto, its clients and nats-server, which may be elsewhere: NATS_SERVER=/path/to/it. QUIET=1 shows only the headings.
+# Needs openssl, mosquitto, its clients and nats-server, which may be elsewhere: NATS_SERVER=/path/to/it. QUIET=1 shows only the headings.
 set -eu
 cd "$(dirname "$0")/.."
 port=${PORT:-18984}
 nats_port=$((port + 1000))
-room="nats://127.0.0.1:$nats_port"
+room() { echo "tls://$1:$1-secret@localhost:$nats_port"; }
+export DESK_PASSWORD=desk-secret OPERATOR_PASSWORD=operator-secret VIEWER_PASSWORD=viewer-secret
 work=$(mktemp -d)
 broker="" nats="" app="" world="" ear="" show=""
 stop() {
@@ -27,15 +28,17 @@ until_in() { n=0; until [ "$(count "$1" "$2")" -ge "${3:-1}" ]; do n=$((n + 1));
 say() { mosquitto_pub -h 127.0.0.1 -p "$port" -q 1 "$@"; }
 kept() { mosquitto_sub -h 127.0.0.1 -p "$port" -t "$1" -C 1 -W 5; }
 start_broker() { mosquitto -c "$work/conf" >> "$work/broker" 2>&1 & broker=$!; n=0; until say -t ready -m 1 2>/dev/null; do n=$((n + 1)); [ $n -lt 100 ] || fail "no broker"; sleep 0.05; done; }
-start_nats() { "${NATS_SERVER:-nats-server}" -a 127.0.0.1 -p "$nats_port" >> "$work/nats" 2>&1 & nats=$!; }
-# The control room asks or answers, and has to be told $1.
-room() { want=$1; shift; got=$("$work/sfandrei" ask "$room" "$@" 2>&1) || :; note "ask $*: $(echo "$got" | tr '\n' ' ')"; case "$got" in *"$want"*) ;; *) fail "ask $*: no '$want' but: $got";; esac; }
+start_nats() { "${NATS_SERVER:-nats-server}" -c tools/nats.conf -a 127.0.0.1 -p "$nats_port" >> "$work/nats" 2>&1 & nats=$!; }
+# $1 asks or answers, and has to be told $2.
+ask() { who=$1; want=$2; shift 2; got=$(NATS_URL=$(room "$who") "$work/sfandrei" ask "$@" 2>&1) || :; note "$who, ask $*: $(echo "$got" | tr '\n' ' ')"; case "$got" in *"$want"*) ;; *) fail "$who, ask $*: no '$want' but: $got";; esac; }
 start_ear() { mosquitto_sub -h 127.0.0.1 -p "$port" -t 'andrei/+/+' -t andrei/watch -t andrei/act -v >> "$work/seen" & ear=$!; }
 lives() { count "$work/log" "draculea: $1, life"; }
 
 printf 'listener %s 127.0.0.1\nallow_anonymous true\npersistence false\n' "$port" > "$work/conf"
 : > "$work/log"; : > "$work/seen"; : > "$work/world"; : > "$work/nats"
 command -v "${NATS_SERVER:-nats-server}" > /dev/null || fail "no nats-server"
+tools/certs.sh "$work"
+export NATS_CA="$work/ca.pem" NATS_CERT="$work/cert.pem" NATS_KEY="$work/key.pem"
 # A run belongs to an hour. One that ends in the middle of this script would confuse only the script.
 [ "$(date +%M)" != 59 ] || { echo "night: waiting for the full hour"; sleep $((61 - $(date +%S | sed 's/^0//'))); }
 blood build sfandrei.main -o "$work/sfandrei" > /dev/null || fail "build"
@@ -45,7 +48,7 @@ start_ear
 start_nats
 
 title "The meters speak, and the forecast crosses the limit"
-export HAUNTED=1 HOUR=12 WINDOW_MS=400 PATIENCE_MS=2500 SILENCE_MS=2000 LIMIT_KW=400 NATS_URL="$room"
+export HAUNTED=1 HOUR=12 WINDOW_MS=400 PATIENCE_MS=2500 SILENCE_MS=2000 LIMIT_KW=400 NATS_URL="$(room desk)"
 "$work/sfandrei" world "127.0.0.1:$port" north=430 south=440 east=300 2> "$work/world" & world=$!
 "$work/sfandrei" "127.0.0.1:$port" "$work/journal" north south east 2> "$work/log" & app=$!
 until_in "$work/seen" 'andrei/north/activation {"run":"north-' 
@@ -86,16 +89,23 @@ note "the battery's own report settled the doubt: $(kept andrei/north/battery)"
 title "The control room's server dies, and nobody else notices. The desk waits for it"
 until_in "$work/log" "vircolac: the control room is there"
 kill -KILL "$nats"; wait "$nats" 2>/dev/null || :
-room "refused" south
+ask operator "Connection refused" south
 start_nats
-n=0; until "$work/sfandrei" ask "$room" south > /dev/null 2>&1; do n=$((n + 1)); [ $n -lt 40 ] || fail "the desk did not come back"; sleep 0.5; done
+n=0; until NATS_URL=$(room operator) "$work/sfandrei" ask south > /dev/null 2>&1; do n=$((n + 1)); [ $n -lt 40 ] || fail "the desk did not come back"; sleep 0.5; done
 [ "$(lives desk)" = 1 ] || fail "the desk should have lived on"
 
+title "Whoever may only look cannot answer, and a stranger cannot even look"
+ask viewer "$other: asking" south
+ask viewer "Permissions Violation" south yes
+ask stranger "Authorization Violation" south
+[ "$(count "$work/log" "act: $other: discharging")" = 0 ] || fail "the viewer was obeyed"
+grep -qF -- "-secret" "$work/log" && fail "a password in the log"
+
 title "No for south, over NATS: what was reserved is given back"
-room "$other: asking" south
-room "refused: nobody asks that now" north yes
-room "refused: that is not in doubt now" south happened
-room "ok" south no
+ask operator "$other: asking" south
+ask operator "refused: nobody asks that now" north yes
+ask operator "refused: that is not in doubt now" south happened
+ask operator "ok" south no
 until_in "$work/log" "act: $other: called off"
 until_in "$work/seen" "andrei/south/reservation {\"run\":\"$other\",\"kw\":$(kept andrei/south/activation | sed 's/.*"kw":\([0-9]*\).*/\1/'),\"state\":\"released\"}"
 [ "$(count "$work/world" "battery south")" = 0 ] || fail "the battery of south was told"
