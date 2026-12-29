@@ -8,7 +8,9 @@
 - **No password without TLS**, except to a server on this machine. The program refuses to start instead.
 - **The NATS address, which holds the password, is in the environment**, not in the arguments, which everybody on a machine can read. It is never printed.
 - **The servers decide who may do what.** With the accounts in `tools/nats.conf` only `desk` hears requests and answers them, `operator` may approve, `viewer` may only ask. `desk` cannot tell who asked. Checking that there as well would need a second list of people.
-- **Over MQTT only sfandrei can approve and order**, by the rules in `tools/mosquitto.acl`. Each site has an account that speaks for that site alone.
+- **Over MQTT only sfandrei can approve and order**, by the rules in `tools/mosquitto.acl` and `tools/sites.acl`.
+- **Two MQTT doors.** sfandrei has a port of its own, the meters and batteries have another, and a login for one opens nothing at the other. MQTT throws a client out when another comes with the same client id, so with one door a device could keep `act` off the server. At the door of the sites the id is the name of the account, whatever the client says.
+- **Every device has an account of its own.** That follows from the ids, because two devices with one account would throw each other out. It also keeps a meter from saying what the battery did.
 - **One MQTT account for all sons.** They have the same user and the environment of their father, so three passwords would protect nothing.
 - **Only the servers we were told.** `desk` does not follow a server's hints to others.
 - **The certificates are checked before the father starts his sons.** If the file is missing later, a son waits for it, because dying again and again would take the others along.
@@ -16,8 +18,9 @@
 **What is left.**
 
 - **Mosquitto does not tell when it forbids something.** It says yes to the sender and drops the message. If the rules forbid the order itself, `act` takes it for sent, hears nothing from the battery, and writes down that nothing was delivered. So try the rules after every change.
-- A site's account can take the client id of a son and so throw it off the server, again and again. It can approve nothing that way, but it can keep us from working.
-- A site can lie about itself: its load, and what its battery did.
+- An account at the door of the sites must not be called like a son, such as `sfandrei-act`. It would have that client id.
+- A device can lie about itself: a meter about the load, a battery about what it did.
+- Nothing limits how much a device sends.
 - TLS is Blood's own and unaudited.
 - Two operators share one account, so nobody can say later which one said yes.
 

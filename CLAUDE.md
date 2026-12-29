@@ -14,7 +14,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - `plant.blood`: the threads of `watch`. `watch.blood`: its edge.
 - `act.blood`: the activation as a strigoi run, and the loop around it.
 - `desk.blood`: the control room over NATS, and the `ask` command. `Board` in it is pure.
-- `server.blood`, `room.blood`: the way to the MQTT and to the NATS server, and whom to trust. `tools/mosquitto.acl`, `tools/nats.conf`: their accounts. A new topic needs a line in the first, or Mosquitto drops it without a word. `tools/certs.sh`: certificates for trying out.
+- `server.blood`, `room.blood`: the way to the MQTT and to the NATS server, and whom to trust. `tools/mosquitto.acl` (sfandrei), `tools/sites.acl` (meters and batteries), `tools/nats.conf`: their accounts. A new topic needs a line in the first two, or Mosquitto drops it without a word. `tools/certs.sh`: certificates for trying out.
 - `wire.blood`: the MQTT client with an outbox, for all sons. `father.blood`: draculea. `world.blood`: pretend meters and batteries.
 - `model/`: `load.json` and `cases.txt` are made by `train.py`. Never edit them by hand.
 - `tools/night.sh`: the demo and the end-to-end test. `tools/storm.py`: random deaths, short in CI and an hour every night.

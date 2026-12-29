@@ -82,7 +82,7 @@ class Broker:
         self.conf = os.path.join(work, "conf")
         with open(self.conf, "w") as f:
             # The sample's accounts, without TLS: that ends at `Line`, which has to see what it cuts.
-            f.write("listener %s 127.0.0.1\nallow_anonymous false\npassword_file %s\nacl_file %s\nset_tcp_nodelay true\npersistence false\nuser %s\n"
+            f.write("per_listener_settings true\nlistener %s 127.0.0.1\nallow_anonymous false\npassword_file %s\nacl_file %s\nset_tcp_nodelay true\npersistence false\nuser %s\n"
                     % (PORT, os.path.join(work, "passwords"), os.path.join(work, "acl"), getpass.getuser()))
         acl, passwords = os.path.join(work, "acl"), os.path.join(work, "passwords")
         with open(acl, "w") as f:

@@ -1,0 +1,19 @@
+# What the meters and batteries may say and hear. Every device has an account of its own, because the name of the
+# account is its client id: two devices with one account would throw each other out. Never call one `sfandrei-...`.
+user north-meter
+topic write andrei/north/load
+topic write andrei/north/temperature
+topic write andrei/north/cloud
+
+user north-battery
+topic read andrei/north/discharge
+topic write andrei/north/battery
+
+# The pretend meters and batteries of all sites, for trying out. Leave it out where the sites are real.
+user world
+topic write andrei/world
+topic write andrei/+/load
+topic write andrei/+/temperature
+topic write andrei/+/cloud
+topic write andrei/+/battery
+topic read andrei/+/discharge
