@@ -19,6 +19,7 @@ shareable service Pass {
     fn stage(id: str, course: u64, stage: str, at: i64)
     fn served(id: str, at: i64)
     fn call_off(id: str, at: i64)
+    fn move_to(id: str, course: u64, start: i64)
     fn again(id: str, course: u64, job: str, tries: u64)
     fn answer(job: str, a: Answer) -> Result<(), str>
     fn answer_to(job: str) -> Option<Answer>
@@ -44,6 +45,7 @@ layer Pass.Counter: Pass {
     fn open(p: Plan) { std.sync.Shared.with_mutex(board, { mut b => b.open(p) }) }
     fn stage(id: str, course: u64, stage: str, at: i64) { std.sync.Shared.with_mutex(board, { mut b => b.stage(id, course, stage, at) }) }
     fn served(id: str, at: i64) { std.sync.Shared.with_mutex(board, { mut b => b.served(id, at) }) }
+    fn move_to(id: str, course: u64, start: i64) { std.sync.Shared.with_mutex(board, { mut b => b.move_to(id, course, start) }) }
     fn call_off(id: str, at: i64) { std.sync.Shared.with_mutex(board, { mut b => b.call_off(id, at) }) }
     fn again(id: str, course: u64, job: str, tries: u64) { std.sync.Shared.with_mutex(board, { mut b => b.again(id, course, job, tries) }) }
     fn answer(job: str, a: Answer) -> Result<(), str> { std.sync.Shared.with_mutex(board, { mut b => b.answer(job, a) }) }
@@ -84,12 +86,14 @@ fn live(journal: str, id: str, first: Option<Plan>) -> bool needs { Pass, strigo
         let job = job_of(c, stands[t.course].tries)
         match t.what {
             .Start => {
+                if stands[t.course].tries > 1 { Pass.move_to(id, t.course, t.at) }
                 let at = try {
                     strigoi.step(mut l, "start $job", .Once) { => begin(id, t.course, c.station, job)? }?
                 } catch {
                     NoWord {} => { std.sys.Stdio.eprintln("$id: no word about ${c.dish}"); return false },
                     e => fail e,
                 }
+                stands[t.course].begun = at
                 Pass.stage(id, t.course, "cooking", at)
             },
             .Done => Pass.stage(id, t.course, "done", t.at),
@@ -167,11 +171,13 @@ fn wait_turn(p: Plan, stands: [Stand], mut shown: Vec<str>) -> Turn needs { Pass
             words.push(Pass.word(p.courses[i].station, job))
             answers.push(Pass.answer_to(job))
         }
-        if next_turn(stands, words, answers, now) is .Some(t) { return t }
+        if next_turn(p, stands, words, answers, now) is .Some(t) { return t }
+        let d = due(p, stands, words, now)
         for i in 0..stands.len() {
+            if stands[i].phase == .Waits { Pass.move_to(p.order.id, i, d.at - p.courses[i].takes) }
             let stage = match stands[i].phase {
                 .Done => continue,
-                .Waits => if words[i] == .Away && now >= stands[i].start { "away" } else { "waits" },
+                .Waits => if words[i] == .Away && now >= p.courses[i].start { "away" } else if d.held { "held" } else { "waits" },
                 // A station that was off has forgotten the dish, and whoever stands there finds it cold.
                 .Cooks => if words[i] == .Unknown { "lost" } else if words[i] == .Away { "away" } else { "cooking" },
             }

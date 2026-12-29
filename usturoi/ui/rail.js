@@ -21,6 +21,7 @@ const cards = new Map()
 function words(b, t, at) {
   switch (b.stage) {
     case 'waits': return [at < b.start ? `starts in ${secs(b.start - at)}` : 'starts now', false]
+    case 'held': return ['held back', false]
     case 'starts': return ['told the station', false]
     case 'cooking': return [`cooks, ${secs((b.began || b.start) + b.takes - at)} to go`, false]
     case 'answered': return ['told the kitchen', false]

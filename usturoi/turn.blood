@@ -22,9 +22,10 @@ pub struct Turn { pub what: What, pub course: u64, pub at: i64 }
 @derive(Copy, Eq, Show)
 pub enum Phase { Waits, Cooks, Done }
 
-/// How far a dish is. `tries` counts how often it was cooked, this time included.
+/// How far a dish is. `tries` counts how often it was cooked, this time included, and `begun` is when it
+/// last started.
 @derive(Copy, Eq, Show)
-pub struct Stand { pub phase: Phase = .Waits, pub tries: u64 = 1, pub start: i64 }
+pub struct Stand { pub phase: Phase = .Waits, pub tries: u64 = 1, pub begun: i64 = 0 }
 
 /// The job for the `tries`-th time: `owl-1/2-steak`, then `owl-1/2.2-steak`. A station must not take the second for a repeat.
 pub fn job_of(c: Course, tries: u64) -> str {
@@ -45,10 +46,36 @@ pub fn course_of(p: Plan, job: str) -> Option<(u64, u64)> {
     .Some((i, tries))
 }
 
-pub fn stands_of(p: Plan) -> Vec<Stand> { [Stand { start: c.start } for c in p.courses] }
+pub fn stands_of(p: Plan) -> Vec<Stand> { [Stand {} for _c in p.courses] }
+
+/// When the order can be ready, as far as the dishes tell at `now`, and never before the plan. `held` says that nobody knows,
+/// because a dish that was started is lost or its station is silent. Then the time is the earliest one if it has to be cooked again.
+@derive(Copy, Eq, Show)
+pub struct Due { pub at: i64, pub held: bool }
+
+pub fn due(p: Plan, stands: [Stand], words: [Word], now: i64) -> Due {
+    let d = Due { at: p.ready, held: false }
+    for i in 0..stands.len() {
+        let takes = p.courses[i].takes
+        let end = match stands[i].phase {
+            .Done => continue,
+            .Waits => now + takes,
+            .Cooks => match words[i] {
+                .Done => now,
+                // It may take longer than the model said.
+                .Cooking => if stands[i].begun + takes > now { stands[i].begun + takes } else { now },
+                .Unknown | .Away => { d.held = true; now + takes },
+            },
+        }
+        if end > d.at { d.at = end }
+    }
+    d
+}
 
 /// The next turn, or `None` if there is only waiting. `words` and `answers` have one entry for each dish.
-pub fn next_turn(stands: [Stand], words: [Word], answers: [Option<Answer>], now: i64) -> Option<Turn> {
+///
+/// A dish starts when it would end together with the slowest one. So if one is late, those that did not start yet are, too.
+pub fn next_turn(p: Plan, stands: [Stand], words: [Word], answers: [Option<Answer>], now: i64) -> Option<Turn> {
     for i in 0..stands.len() { if answers[i] == .Some(.Off) { return .Some(Turn { what: .Off, course: i, at: now }) } }
     for i in 0..stands.len() {
         if stands[i].phase != .Cooks { continue }
@@ -61,18 +88,20 @@ pub fn next_turn(stands: [Stand], words: [Word], answers: [Option<Answer>], now:
             _ => (),
         }
     }
+    let d = due(p, stands, words, now)
+    if d.held { return .None }
     for i in 0..stands.len() {
         // Without its station a dish waits. There is nothing to write down yet, and so nothing to doubt.
-        if stands[i].phase == .Waits && now >= stands[i].start && words[i] != .Away { return .Some(Turn { what: .Start, course: i, at: now }) }
+        if stands[i].phase == .Waits && now >= d.at - p.courses[i].takes && words[i] != .Away { return .Some(Turn { what: .Start, course: i, at: now }) }
     }
     .None
 }
 
 pub fn apply(mut stands: Vec<Stand>, t: Turn) {
     match t.what {
-        .Start => stands[t.course].phase = .Cooks,
+        .Start => stands[t.course] = Stand { phase: .Cooks, tries: stands[t.course].tries, begun: t.at },
         .Done | .Ready => stands[t.course].phase = .Done,
-        .Again => stands[t.course] = Stand { tries: stands[t.course].tries + 1, start: t.at },
+        .Again => stands[t.course] = Stand { tries: stands[t.course].tries + 1 },
         .Off => (),
     }
 }

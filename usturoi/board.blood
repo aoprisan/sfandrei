@@ -8,7 +8,7 @@ pub struct Heat { pub alive: bool = false, pub celsius: f64 = 0.0, pub since: i6
 @derive(Eq, Show)
 pub struct Job { pub name: str, pub done: bool }
 
-/// How a dish stands: `waits`, `starts`, `cooking`, `done`. Or `away` (its station is gone), `in doubt` (nobody knows whether it
+/// How a dish stands: `waits`, `held` (until somebody knows about another dish), `starts`, `cooking`, `done`. Or `away` (its station is gone), `in doubt` (nobody knows whether it
 /// was started), `lost` (its station was off meanwhile), `answered` (a person said what to do) and `called off`.
 @derive(Eq, Show, std.Json)
 pub struct Bar { pub dish: str, pub job: str, pub tries: u64 = 1, pub station: str, pub start: i64, pub takes: i64, pub stage: str, pub began: i64 = 0, pub ended: i64 = 0 }
@@ -78,6 +78,12 @@ pub fn Board.stage(mut b: Board, id: str, course: u64, stage: str, at: i64) {
 
 pub fn Board.served(mut b: Board, id: str, at: i64) {
     if b.tickets.find_index({ x => x.id == id }) is .Some(i) { b.tickets[i].served = at / MS }
+}
+
+/// A dish that waits starts at another time than planned.
+pub fn Board.move_to(mut b: Board, id: str, course: u64, start: i64) {
+    let .Some(i) = b.tickets.find_index({ x => x.id == id }) else { return }
+    if course < b.tickets[i].bars.len() { b.tickets[i].bars[course].start = start / MS }
 }
 
 /// The order is called off. What was not done never will be.
