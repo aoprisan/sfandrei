@@ -227,8 +227,8 @@ pub fn is_site_name(name: str) -> bool {
 @derive(Eq, Hash, Show)
 pub struct Outgoing { pub topic: str, pub payload: str }
 
-@derive(std.Json)
-priv struct Forecast { hour: u64, low: i64, mid: i64, high: i64, limit: i64, silent: Vec<str> }
+@derive(Eq, Show, std.Json)
+pub struct Forecast { pub hour: u64, pub low: i64, pub mid: i64, pub high: i64, pub limit: i64, pub silent: Vec<str> }
 
 /// What a site's actor says, as a message.
 pub fn encode(names: Vec<str>, r: Report) -> Outgoing {

@@ -31,6 +31,13 @@ pub linear struct Wire {
     priv who: str,
 }
 
+/// Who we are to the MQTT server.
+pub struct Login { priv user: Option<str>, priv password: Option<str> }
+
+/// From the environment, where the other users of this machine cannot see it. Only for the main thread: the environment
+/// belongs to the whole process.
+pub fn Login.read() -> Login needs { std.sys.Env } { Login { user: std.sys.Env.var("MQTT_USER"), password: std.sys.Env.var("MQTT_PASSWORD") } }
+
 /// `who` is `watch`, `act` or `world`. The server says `offline` for it when it vanishes.
 ///
 /// If the file with the certificates is gone, this waits for it. The father has read it once, so somebody is about
@@ -41,12 +48,27 @@ pub linear struct Wire {
 pub fn Wire.open(server: Server, who: str, move filters: Vec<skeyti.Subscription>) -> Wire
     needs { std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.TlsRoots, std.sys.Random, skeyti.Store } fails { skeyti.EncodeError, skeyti.RestoreError, std.Malformed, std.sys.IoError }
 {
-    let password: Option<Vec<u8>> = if std.sys.Env.var("MQTT_PASSWORD") is .Some(p) { .Some(std.bytes.of_str(p)) } else { .None }
+    Wire.start(server, who, "sfandrei-$who", true, Login.read(), move filters)?
+}
+
+/// Like [[Wire.open]] for somebody who only listens. The server hears no status, and there may be several, so each has
+/// an id of its own: MQTT throws a client out when another one comes with the same.
+pub fn Wire.overhear(server: Server, who: str, login: Login, move filters: Vec<skeyti.Subscription>) -> Wire
+    needs { std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.TlsRoots, std.sys.Random, skeyti.Store } fails { skeyti.EncodeError, skeyti.RestoreError, std.Malformed, std.sys.IoError, std.os.Errno }
+{
+    let mark = std.enc.hex_str(std.sys.Random.bytes(6)?)
+    Wire.start(server, who, "sfandrei-$who-$mark", false, login, move filters)?
+}
+
+priv fn Wire.start(server: Server, who: str, id: str, speaks: bool, login: Login, move filters: Vec<skeyti.Subscription>) -> Wire
+    needs { std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.TlsRoots, std.sys.Random, skeyti.Store } fails { skeyti.EncodeError, skeyti.RestoreError, std.Malformed, std.sys.IoError }
+{
+    let password: Option<Vec<u8>> = if login.password is .Some(p) { .Some(std.bytes.of_str(p)) } else { .None }
     let status = "$ROOT/$who"
-    let will = skeyti.Will { topic: status.clone(), payload: std.bytes.of_str("offline"), qos: 1, retain: true }
+    let will: Option<skeyti.Will> = if speaks { .Some(skeyti.Will { topic: status.clone(), payload: std.bytes.of_str("offline"), qos: 1, retain: true }) } else { .None }
     let session = skeyti.Options {
-        connect: skeyti.Connect { client_id: "sfandrei-$who", keep_alive: 10, will: .Some(will), username: std.sys.Env.var("MQTT_USER"), password },
-        will_on_leaving: true,
+        connect: skeyti.Connect { client_id: id.clone(), keep_alive: 10, will, username: login.user.clone(), password },
+        will_on_leaving: speaks,
         confirm: true,
     }
     let backoff = skeyti.Backoff { first: SECOND / 5, max: 5 * SECOND }
@@ -65,7 +87,7 @@ pub fn Wire.open(server: Server, who: str, move filters: Vec<skeyti.Subscription
     }
     let client = skeyti.Client.new(skeyti.Place.parse(server.address)?, skeyti.ClientOptions { session, backoff, tls: move tls })?
     let outbox = Outbox.new()
-    outbox.put(Outgoing { topic: status, payload: "online" })
+    if speaks { outbox.put(Outgoing { topic: status, payload: "online" }) }
     Wire { client, outbox, filters, heard: [], order: .None, who: who.clone() }
 }
 

@@ -1,0 +1,216 @@
+/// What the control room's page shows, and which answers it has given. Pure: the time is an argument. The threads and
+/// the network are in serve.blood.
+namespace sfandrei
+
+/// One point of the load in this many nanoseconds, and how many are kept: ten minutes.
+const POINT: u64 = 2 * SECOND
+const POINTS: u64 = 300
+const EVENTS: u64 = 60
+const ANSWERS: u64 = 20
+
+/// A site as the page gets it. Loads are in thousandths of a kW, as in messages.blood.
+@derive(std.Json)
+pub struct Tile {
+    pub name: str,
+    pub load: Option<i64>,
+    pub temperature: Option<i64>,
+    pub cloud: Option<i64>,
+    /// Milliseconds since the last load.
+    pub age: u64,
+    pub forecast: Option<Forecast>,
+    pub now: Activation,
+    /// Milliseconds since the stage changed while we looked. 0 if it has not.
+    pub since: u64,
+    /// The last ten minutes. A meter that was silent leaves a hole.
+    pub points: Vec<Point>,
+}
+
+@derive(Copy, std.Json)
+pub struct Point { pub ago: u64, pub load: i64 }
+
+/// Something that happened, `ago` milliseconds ago.
+@derive(Eq, Show, std.Json)
+pub struct Happening { pub ago: u64, pub site: str, pub text: str }
+
+/// An answer that was given on the page.
+@derive(Eq, Show, std.Json)
+pub struct Wish {
+    /// From the page, so that it finds its own again.
+    pub id: str,
+    pub site: str,
+    /// `yes`, `no`, `happened` or `nothing`.
+    pub word: str,
+    /// The run and the doubt that the operator saw. What stands now may be another one, and nobody has said yes to that.
+    pub run: str,
+    pub since: i64,
+}
+
+/// What became of a [[Wish]]. `state` is `sending`, `ok`, `refused` or `unknown`. It says which question was answered:
+/// a yes that was passed on is no answer to the doubt that came of it.
+@derive(Eq, Show, std.Json)
+pub struct Outcome { pub id: str, pub site: str, pub run: str, pub since: i64, pub state: str, pub why: str }
+
+priv fn Outcome.of(w: Wish, state: str, why: str) -> Outcome {
+    Outcome { id: w.id.clone(), site: w.site.clone(), run: w.run.clone(), since: w.since, state: state.clone(), why: why.clone() }
+}
+
+@derive(std.Json)
+pub struct Page {
+    pub watch: str,
+    pub act: str,
+    pub desk: str,
+    pub mqtt: bool,
+    /// Empty if there is a way to the desk, and otherwise why not.
+    pub room: str,
+    pub sites: Vec<Tile>,
+    pub events: Vec<Happening>,
+    pub answers: Vec<Outcome>,
+}
+
+priv struct Seen {
+    load: Option<i64> = .None,
+    temperature: Option<i64> = .None,
+    cloud: Option<i64> = .None,
+    loaded: u64 = 0,
+    forecast: Option<Forecast> = .None,
+    now: Option<Activation> = .None,
+    changed: u64 = 0,
+    points: Vec<(u64, i64)> = [],
+}
+
+pub struct Panel {
+    priv names: Vec<str>,
+    priv seen: Vec<Seen>,
+    priv sons: Vec<str>,
+    pub mqtt: bool,
+    pub room: str,
+    priv events: Vec<(u64, str, str)>,
+    priv wishes: Vec<Wish>,
+    priv outcomes: Vec<Outcome>,
+}
+
+const SHOWN: [str; 3] = ["watch", "act", "desk"]
+
+pub fn Panel.new(names: Vec<str>) -> Panel {
+    Panel { names: names.clone(), seen: [Seen {} for _ in 0..names.len()], sons: ["", "", ""], mqtt: false, room: "no NATS_URL, so this page can only look", events: [], wishes: [], outcomes: [] }
+}
+
+priv fn Panel.tell(mut p: Panel, at: u64, site: str, text: str) {
+    p.events.push((at, site.clone(), text.clone()))
+    if p.events.len() > EVENTS { let _ = try p.events.remove(0) }
+}
+
+/// Whether the MQTT server is there. While it is away, nobody can say how the sons are.
+pub fn Panel.online(mut p: Panel, is: bool, at: u64) {
+    if p.mqtt == is { return }
+    p.mqtt = is
+    if !is { p.sons = ["", "", ""] }
+    p.tell(at, "", if is { "The MQTT server is there" } else { "The MQTT server is away" })
+}
+
+pub fn Panel.reach(mut p: Panel, why: str, at: u64) {
+    if p.room == why { return }
+    p.room = why.clone()
+    p.tell(at, "", if why.is_empty() { "The way to the desk is open" } else { "No way to the desk: $why" })
+}
+
+/// Takes a message from MQTT. What makes no sense is left out.
+pub fn Panel.note(mut p: Panel, m: skeyti.Message, at: u64) {
+    for i in 0..SHOWN.len() {
+        if m.topic != "$ROOT/${SHOWN[i]}" { continue }
+        let word = if m.payload == std.bytes.of_str("online") { "online" } else { "offline" }
+        if p.sons[i] == word { return }
+        // The first word is how things stand, and no news.
+        if !p.sons[i].is_empty() || word == "offline" { p.tell(at, "", if word == "online" { "${SHOWN[i]} is back" } else { "${SHOWN[i]} is gone" }) }
+        p.sons[i] = word
+        return
+    }
+    let .Some((site, leaf)) = address(p.names, m.topic) else { return }
+    match leaf {
+        "forecast" => {
+            let f: Option<Forecast> = try { .Some(std.json.decode_bytes<Forecast>(m.payload)?) } catch { _ => .None }
+            if f is .Some(_) { p.seen[site].forecast = f }
+        },
+        "activation" => {
+            let a = std.json.decode_bytes<Activation>(m.payload) catch { _ => return }
+            if slot_of(p.names[site], a.run).is_none() || p.seen[site].now == .Some(a.clone()) { return }
+            let same = p.seen[site].now is .Some(old) && old.run == a.run && old.stage == a.stage
+            if !same {
+                // The first one is retained: it is from before we looked, and no news.
+                if !m.retain { p.seen[site].changed = at }
+                if !m.retain || p.seen[site].now.is_some() { p.tell(at, p.names[site].clone(), if a.kw == 0 { a.stage.clone() } else { "${a.stage}, ${a.kw} kW" }) }
+            }
+            p.seen[site].now = .Some(move a)
+        },
+        _ => if decode_reading(p.names, m) is .Ok(.Reading { kind, milli, .. }) { p.measure(site, kind, milli, at) },
+    }
+}
+
+priv fn Panel.measure(mut p: Panel, site: u64, kind: Kind, milli: i64, at: u64) {
+    match kind {
+        .Temperature => { p.seen[site].temperature = .Some(milli) },
+        .Cloud => { p.seen[site].cloud = .Some(milli) },
+        .Load => {
+            p.seen[site].load = .Some(milli)
+            p.seen[site].loaded = at
+            let old = p.seen[site].points.len()
+            if old == 0 || at >= p.seen[site].points[old - 1].0 + POINT {
+                p.seen[site].points.push((at, milli))
+                if p.seen[site].points.len() > POINTS { let _ = try p.seen[site].points.remove(0) }
+            }
+        },
+    }
+}
+
+/// Puts an answer on its way. `.Err` if it makes no sense, or if the same one is there already.
+pub fn Panel.wish(mut p: Panel, w: Wish) -> Result<(), str> {
+    if w.id.is_empty() || w.id.len() > 40 { return .Err("no id") }
+    if !p.names.contains(w.site) || slot_of(w.site, w.run).is_none() { return .Err("no such site or run") }
+    if w.word != "yes" && w.word != "no" && w.word != "happened" && w.word != "nothing" { return .Err("no such answer") }
+    if !p.room.is_empty() { return .Err("no way to the desk: ${p.room}") }
+    for o in p.outcomes {
+        if o.id == w.id { return .Err("this one is known") }
+        if o.site == w.site && o.state == "sending" { return .Err("an answer is on its way already") }
+    }
+    p.wishes.push(w.clone())
+    p.outcomes.push(Outcome.of(w, "sending", ""))
+    if p.outcomes.len() > ANSWERS { let _ = try p.outcomes.remove(0) }
+    .Ok(())
+}
+
+/// The next answer to send. It is ours from here on.
+pub fn Panel.next(mut p: Panel) -> Option<Wish> { if p.wishes.is_empty() { .None } else { try { .Some(p.wishes.remove(0)?) } catch { _ => .None } } }
+
+/// `state` is `ok`, `refused` or `unknown`.
+pub fn Panel.became(mut p: Panel, w: Wish, state: str, why: str, at: u64) {
+    for i in 0..p.outcomes.len() {
+        if p.outcomes[i].id == w.id { p.outcomes[i] = Outcome.of(w, state, why) }
+    }
+    let more = if why.is_empty() { "" } else { ": $why" }
+    p.tell(at, w.site, "you said ${w.word}, ${if state == "ok" { "passed on" } else { state.clone() }}$more")
+}
+
+priv fn ago(t: u64, at: u64) -> u64 { if t == 0 || t > at { 0 } else { (at - t) / MS } }
+
+pub fn Panel.page(p: Panel, at: u64) -> Page {
+    let sites: Vec<Tile> = []
+    for i in 0..p.names.len() {
+        let s = p.seen[i]
+        let points: Vec<Point> = []
+        for (t, load) in s.points { if t <= at && at - t <= POINT * POINTS { points.push(Point { ago: ago(t, at), load }) } }
+        let none = Activation { run: "", kw: 0, stage: "", ask: "", since: 0 }
+        sites.push(Tile {
+            name: p.names[i].clone(), load: s.load, temperature: s.temperature, cloud: s.cloud, age: ago(s.loaded, at), forecast: s.forecast.clone(),
+            now: if s.now is .Some(a) { a.clone() } else { none }, since: ago(s.changed, at), points,
+        })
+    }
+    let events: Vec<Happening> = []
+    for i in 0..p.events.len() {
+        let (t, site, text) = p.events[p.events.len() - 1 - i].clone()
+        events.push(Happening { ago: ago(t, at), site, text })
+    }
+    Page {
+        watch: p.sons[0].clone(), act: p.sons[1].clone(), desk: p.sons[2].clone(), mqtt: p.mqtt, room: p.room.clone(),
+        sites, events, answers: p.outcomes.clone(),
+    }
+}

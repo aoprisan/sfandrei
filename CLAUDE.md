@@ -14,6 +14,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - `plant.blood`: the threads of `watch`. `watch.blood`: its edge.
 - `act.blood`: the activation as a strigoi run, and the loop around it.
 - `desk.blood`: the control room over NATS, and the `ask` command. `Board` in it is pure.
+- `panel.blood` (pure): what the page shows and which answers are on their way. `serve.blood`: its threads and its HTTP. `ui/`: the page itself, plain files without a build.
 - `server.blood`, `room.blood`: the way to the MQTT and to the NATS server, and whom to trust. `tools/mosquitto.acl` (sfandrei), `tools/sites.acl` (meters and batteries), `tools/nats.conf`: their accounts. A new topic needs a line in the first two, or Mosquitto drops it without a word. `tools/certs.sh`: certificates for trying out.
 - `wire.blood`: the MQTT client with an outbox, for all sons. `father.blood`: draculea. `world.blood`: pretend meters and batteries.
 - `model/`: `load.json` and `cases.txt` are made by `train.py`. Never edit them by hand.
@@ -27,6 +28,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - **Never settle a doubt from silence.** Only the battery's report or a person may (ADR 0002).
 - **The order never goes over NATS**, and `desk` decides nothing (ADR 0005).
 - **Never print `NATS_URL` or a password**, and send no password without TLS except to this machine (ADR 0006).
+- **The page can do no more than its MQTT and NATS accounts**, listens only on 127.0.0.1 and wants its key (ADR 0007). In `ui/app.js` everything from the network goes in with `textContent`, and nothing is inline, or the `content-security-policy` stops it. After a change look at it in a browser, dark, light and 390 px wide.
 - **No `FileStore`.** skeyti would send an open order again behind strigoi's back.
 - **Beat only from the loop that does the work, and in `watch` only if `Plant.is_well`** (ADR 0003).
 - Confirm a message to the server only after its content is in the journal. The session is clean, so nothing unconfirmed comes back: whatever a new life must hear is retained or asked again.
@@ -44,4 +46,4 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - `loop` without an exit has no type: use `while true` in a function that returns something.
 - A field default cannot use a constant or another struct's defaults (`unsupported const_call`).
 - A `type` alias needs a rule after `where`, so there is no short name for a long channel type.
-- With `caps`, all seven libraries fit in one program with two grants: `strigoi` to `kv`, `.Fs`, and `vircolac` to `schedule`, `.Clock`. `tls` is a dependency of our own since 0.0.26 asks for that to name `tls.TrustStore`, and then a grant for it is refused.
+- With `caps`, all seven libraries fit in one program with three grants: `strigoi` to `kv`, `.Fs`, `vircolac` to `schedule`, `.Clock`, and `http` to `tls.io`, `.Fs` and `.Net`. `tls` is a dependency of our own since 0.0.26 asks for that to name `tls.TrustStore`, and then a grant for it is refused.

@@ -5,6 +5,31 @@
 - For Blood 0.0.26. kvisl and leikari are taken from commits, because they have no release for it yet.
 - **May break:** Blood's `kv` rejects table files that 0.0.25 wrote. Before you upgrade, let `act` finish what is open, and start with an empty journal.
 
+## 0.2.0, 29 December 2026
+
+The control room gets a page. It still needs Blood 0.0.25.
+
+**What is new.**
+
+- `sfandrei panel ADDRESS SITE...` shows the plant in the browser: the load of the last ten minutes, the forecast against the limit, how far each activation is, and buttons to approve, refuse and settle a doubt. It asks once more before it sends an answer, and it says so when it cannot see the plant.
+- The page can do no more than its two accounts: it looks over MQTT and answers over NATS. It listens only on this machine and wants the key from the link that it prints ([ADR 0007](docs/adr/0007-the-page.md)).
+- `sfandrei world` takes `north=430~15` for a load that goes up and down.
+- vircolac 0.4.0 instead of 0.2.1, and Blood's own `http`. The other six libraries are as before.
+
+**Coming from 0.1.0.**
+
+- Topics, messages and the journal are as they were, and nothing changes for whoever does not use the page.
+- With the sample `tools/mosquitto.acl`, the page needs the account `panel`: take the new file, and add a password with `mosquitto_passwd room/passwords panel`.
+- `panel` reads its page from the folder `ui`, so keep that next to the program or name another one with `UI`.
+
+**How it was tested.** 44 tests; the scripted night, which now approves through the page and tries it without the key; the page in Chromium, dark, light and on the width of a phone; and two storms of five minutes with logins on both servers: 218 orders, 118 doubts, and no battery was told twice. The storm does not use the page.
+
+**What is open.**
+
+- Everything from 0.1.0, below.
+- Whoever has the link to the page can answer until it ends, and so can every program of the same user.
+- The history on the page is in memory, so the chart begins again after a restart.
+
 ## 0.1.0, 29 December 2026
 
 The first release. It needs Blood 0.0.25.

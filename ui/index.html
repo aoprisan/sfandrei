@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="dark light">
+<title>sfandrei control room</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <svg class="moon" viewBox="0 0 40 40" aria-hidden="true"><path d="M27 4a16.5 16.5 0 1 0 9 22A14 14 0 0 1 27 4z"/></svg>
+  <h1>sfandrei <span>control room</span></h1>
+  <ul id="sons" aria-label="Programs"></ul>
+</header>
+<main>
+  <p id="alert" class="alert" role="alert" hidden></p>
+  <section class="top">
+    <p id="headline" class="headline" aria-live="polite">Looking for the sites…</p>
+    <p id="sub" class="sub"></p>
+  </section>
+  <section id="sites" class="sites" aria-label="Sites"></section>
+  <section class="log">
+    <h2>What happened</h2>
+    <p id="quiet">Nothing has changed since this program started.</p>
+    <ol id="events"></ol>
+  </section>
+</main>
+<template id="site">
+  <article class="site">
+    <div class="head"><h2></h2><p class="chip"></p></div>
+    <div class="load">
+      <p class="big"><b></b> <span>kW now</span></p>
+      <p class="next"></p>
+    </div>
+    <figure>
+      <svg class="plot" role="img" tabindex="0"></svg>
+      <p class="tip" hidden></p>
+      <figcaption></figcaption>
+    </figure>
+    <ol class="steps"><li>Reserve</li><li>Ask you</li><li>Discharge</li><li>Settle</li></ol>
+    <div class="ask">
+      <p class="what"></p>
+      <div class="buttons"><button type="button" class="main"></button><button type="button" class="other"></button></div>
+      <p class="came" role="status"></p>
+    </div>
+    <details><summary>Load as numbers</summary><table><thead><tr><th>Ago</th><th>Load</th></tr></thead><tbody></tbody></table></details>
+  </article>
+</template>
+<dialog id="sure" aria-labelledby="sure-title">
+  <h2 id="sure-title"></h2>
+  <p id="sure-text"></p>
+  <div class="buttons"><button type="button" id="sure-yes" class="main"></button><button type="button" id="sure-no" class="other">Back</button></div>
+</dialog>
+</body>
+</html>

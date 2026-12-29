@@ -30,7 +30,8 @@ jobs:
       - run: blood pkg fetch
       - run: blood check
       - run: blood test
-      - run: blood test --release
+      # The tests with the tag vm have just run. A release build cannot run them.
+      - run: blood test --release --skip-tag vm
       - name: Install the NATS server
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/nats.tar.gz" "https://github.com/nats-io/nats-server/releases/download/v$NATS_VERSION/nats-server-v$NATS_VERSION-linux-amd64.tar.gz"
