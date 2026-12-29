@@ -157,23 +157,17 @@ pub fn tidy(dir: str) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt }
     let _ = c.autumn(std.time.seconds(KEEP))?
 }
 
-/// Calls `beat` for each run, because opening the journal for all of them can take longer than the father waits.
-pub fn risen(dir: str, names: Vec<str>, beat: () -> ()) -> Risen needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
-    let all = {
-        let c = strigoi.Crypt.open(dir)?
-        defer strigoi.Crypt.seal(move c)?
-        c.runs()?
-    }
+/// Opens the journal once and asks it about every run. Calls `beat` for each, because there may be many.
+pub fn risen(dir: str, names: Vec<str>, beat: () -> ()) -> Risen needs { std.sys.Fs } fails { strigoi.Halt } {
+    let c = strigoi.Crypt.open(dir)?
+    defer strigoi.Crypt.seal(move c)?
     let open: Vec<str> = []
     let newest: Vec<Option<str>> = [Option.None for _ in 0..names.len()]
     let busy: Vec<bool> = [false for _ in 0..names.len()]
-    for run in all {
+    for run in c.runs()? {
         let site = site_of(names, run) ?? { continue }
         beat()
-        let l = strigoi.rise(dir, run)?
-        defer strigoi.Life.rest(move l)?
-        let fate = l.fate()?
-        if fate == .Open || fate == .Abandoned {
+        if c.fate(run)? is .Some(.Open | .Abandoned) {
             open.push(run.clone())
             busy[site] = true
         } else if newest[site] is .Some(other) {

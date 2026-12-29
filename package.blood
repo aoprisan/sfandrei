@@ -8,9 +8,9 @@ Package {
         Dep { name: "skeyti", source: .Git { url: "https://github.com/aoprisan/skeyti.git", tag: "v0.3.0" }, caps: [.Net, .Clock, .Fs, .Random] }
         Dep { name: "kvisl", source: .Git { url: "https://github.com/aoprisan/kvisl.git", tag: "v0.1.0" } }
         Dep { name: "leikari", source: .Git { url: "https://github.com/aoprisan/leikari.git", tag: "v0.1.0" }, caps: [.Clock, .Random, .Scheduler] }
-        Dep { name: "draculea", source: .Git { url: "https://github.com/aoprisan/draculea.git", tag: "v0.1.1" }, caps: [.Clock, .Process, .Scheduler, .Stdio] }
-        Dep { name: "strigoi", source: .Git { url: "https://github.com/aoprisan/strigoi.git", tag: "v0.4.0", path: "lib" }, caps: [.Fs, .Clock, .Random] }
-        Dep { name: "transilvania", source: .Git { url: "https://github.com/aoprisan/transilvania.git", tag: "v0.2.0" } }
+        Dep { name: "draculea", source: .Git { url: "https://github.com/aoprisan/draculea.git", tag: "v0.3.0" }, caps: [.Clock, .Process, .Scheduler, .Stdio] }
+        Dep { name: "strigoi", source: .Git { url: "https://github.com/aoprisan/strigoi.git", tag: "v0.6.0", path: "lib" }, caps: [.Fs, .Clock, .Random] }
+        Dep { name: "transilvania", source: .Git { url: "https://github.com/aoprisan/transilvania.git", tag: "v0.3.0" } }
         // Not tagged yet.
         Dep { name: "vircolac", source: .Git { url: "https://github.com/aoprisan/vircolac.git", rev: "f97fe8c60885fc3e99e4ca542b6259d2c3d9074f", path: "core" }, caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "vircolac.nats", source: .Git { url: "https://github.com/aoprisan/vircolac.git", rev: "f97fe8c60885fc3e99e4ca542b6259d2c3d9074f", path: "nats" }, caps: [.Clock, .Net, .Random, .Scheduler] }
