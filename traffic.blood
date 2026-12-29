@@ -1,0 +1,124 @@
+/// The messages that went by, for the page that draws them, and what the sons say about themselves. Pure: the time is an
+/// argument. Only what somebody just said is a move: a retained message says how things stand, and nobody knows since when.
+namespace sfandrei
+
+/// How many moves are kept, and how often at most each meter gets one. A page that asks twice a second misses none.
+const MOVES: u64 = 400
+const THIN: u64 = SECOND
+
+/// One message on its way, `ago` milliseconds ago. `n` counts them from 1, over all kinds.
+@derive(Eq, Show, std.Json)
+pub struct Move {
+    pub n: u64,
+    pub ago: u64,
+    /// The last part of its topic. Also `online` and `offline` for a son, and `wish`, `ok`, `refused` and `unknown` for
+    /// what this page itself sent to the desk over NATS and what came back.
+    pub kind: str,
+    /// Empty for a son.
+    pub site: str,
+    /// What it said, for a person.
+    pub text: str,
+}
+
+/// What is known about a site beyond its [[Tile]].
+@derive(std.Json)
+pub struct Depth { pub why: Option<Why> = .None, pub chronicle: Option<Chronicle> = .None, pub ledger: Option<Ledger> = .None, pub past: Vec<Past> = [] }
+
+/// Everything that the flow page draws. `page` has no points, to keep it small.
+@derive(std.Json)
+pub struct Flow {
+    pub page: Page,
+    /// The last one there is. The next question asks for what came after it.
+    pub last: u64,
+    pub moves: Vec<Move>,
+    pub watch: Option<WatchVitals>,
+    pub act: Option<ActVitals>,
+    pub desk: Option<DeskVitals>,
+    /// In the order of the sites of `page`.
+    pub depths: Vec<Depth>,
+}
+
+pub struct Traffic {
+    priv last: u64,
+    priv moves: Vec<(u64, Move)>,
+    /// One for each meter of each site.
+    priv thin: Vec<kvisl.Throttle>,
+    priv watch: Option<WatchVitals>,
+    priv act: Option<ActVitals>,
+    priv desk: Option<DeskVitals>,
+    priv depths: Vec<Depth>,
+}
+
+pub fn Traffic.new(sites: u64) -> Traffic {
+    Traffic { last: 0, moves: [], thin: [kvisl.Throttle.new(THIN) for _ in 0..sites * KINDS], watch: .None, act: .None, desk: .None, depths: [Depth {} for _ in 0..sites] }
+}
+
+pub fn Traffic.went(mut t: Traffic, at: u64, kind: str, site: str, text: str) {
+    t.last += 1
+    t.moves.push((at, Move { n: t.last, ago: 0, kind: kind.clone(), site: site.clone(), text: text.clone() }))
+    if t.moves.len() > MOVES { let _ = try t.moves.remove(0) }
+}
+
+/// A son is gone, or nobody can tell: what he said about himself says nothing any more.
+pub fn Traffic.forget(mut t: Traffic, who: str) {
+    match who { "watch" => { t.watch = .None }, "act" => { t.act = .None }, _ => { t.desk = .None } }
+}
+
+/// Earlier runs, from the desk's book.
+pub fn Traffic.recall(mut t: Traffic, site: u64, move past: Vec<Past>) { t.depths[site].past = move past }
+
+/// Takes a message from MQTT. What makes no sense is left out.
+pub fn Traffic.note(mut t: Traffic, names: Vec<str>, m: skeyti.Message, at: u64) {
+    if m.topic == vitals_of("watch") { if (try std.json.decode_bytes<WatchVitals>(m.payload)) is .Ok(v) { t.watch = .Some(v.clone()) }; return }
+    if m.topic == vitals_of("act") { if (try std.json.decode_bytes<ActVitals>(m.payload)) is .Ok(v) { t.act = .Some(v.clone()) }; return }
+    if m.topic == vitals_of("desk") { if (try std.json.decode_bytes<DeskVitals>(m.payload)) is .Ok(v) { t.desk = .Some(v.clone()) }; return }
+    let .Some((site, leaf)) = address(names, m.topic) else { return }
+    match leaf {
+        "why" => { if (try std.json.decode_bytes<Why>(m.payload)) is .Ok(w) { t.depths[site].why = .Some(w) } },
+        "chronicle" => { if (try std.json.decode_bytes<Chronicle>(m.payload)) is .Ok(c) { t.depths[site].chronicle = .Some(c.clone()) } },
+        "ledger" => { if (try std.json.decode_bytes<Ledger>(m.payload)) is .Ok(l) { t.depths[site].ledger = .Some(l.clone()) } },
+        _ => (),
+    }
+    if m.retain { return }
+    if decode_reading(names, m) is .Ok(.Reading { kind, milli, .. }) {
+        let kept = t.thin[site * KINDS + kind.place()].offer(kvisl.Stamped { at, value: milli })
+        if kept is .Some(k) { t.went(at, kind.word(), names[site], reads(kind, k.value)) }
+        return
+    }
+    if say(leaf, m.payload) is .Some(text) { t.went(at, leaf, names[site], text) }
+}
+
+priv fn reads(kind: Kind, milli: i64) -> str {
+    match kind {
+        .Load => "${(milli + 500) / 1000} kW",
+        .Temperature => "${milli / 1000} °C",
+        .Cloud => "${milli / 10} % cloud",
+    }
+}
+
+/// `.None` for a topic that is no news to anybody, and for a payload that is not what this topic has.
+priv fn say(leaf: str, payload: [u8]) -> Option<str> {
+    try {
+        match leaf {
+            "forecast" => { let f = std.json.decode_bytes<Forecast>(payload)?; .Some("${f.low} to ${f.high} kW next hour") },
+            "need" => { let n = std.json.decode_bytes<Need>(payload)?; .Some(if n.kw == 0 { "nothing is missing" } else { "${n.kw} kW too much" }) },
+            "reservation" => { let r = std.json.decode_bytes<Reservation>(payload)?; .Some("${r.kw} kW ${r.state}") },
+            "activation" => { let a = std.json.decode_bytes<Activation>(payload)?; .Some(if a.kw == 0 { a.stage.clone() } else { "${a.stage}, ${a.kw} kW" }) },
+            "discharge" => { let o = std.json.decode_bytes<Order>(payload)?; .Some("discharge ${o.kw} kW") },
+            "battery" => { let o = std.json.decode_bytes<Order>(payload)?; .Some("gave ${o.kw} kW") },
+            "approval" => { let a = std.json.decode_bytes<Approval>(payload)?; .Some(if a.yes { "yes" } else { "no" }) },
+            "verdict" => { let v = std.json.decode_bytes<Verdict>(payload)?; .Some(if v.happened { "it happened" } else { "it did not happen" }) },
+            "ledger" => { let l = std.json.decode_bytes<Ledger>(payload)?; .Some("${l.calls} calls, ${l.kw} kW in all") },
+            "restart" => .Some("start over"),
+            "haunt" => .Some("a ghost"),
+            _ => .None,
+        }
+    } catch { _ => .None }
+}
+
+/// What came after number `after`, with `page`, which has to be from the same time.
+pub fn Traffic.flow(t: Traffic, move page: Page, after: u64, at: u64) -> Flow {
+    let moves: Vec<Move> = []
+    for (when, m) in t.moves { if m.n > after { let one = m.clone(); one.ago = ago(when, at); moves.push(one) } }
+    Flow { page: move page, last: t.last, moves, watch: t.watch.clone(), act: t.act.clone(), desk: t.desk.clone(), depths: t.depths.clone() }
+}

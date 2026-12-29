@@ -1,7 +1,7 @@
 #!/bin/sh
 # One night with everything that can go wrong, against a Mosquitto of our own on 127.0.0.1. It is the demo and
 # the test: it stops with an error as soon as something is not as it should be.
-# Needs curl, openssl, mosquitto, its clients and nats-server, which may be elsewhere: NATS_SERVER=/path/to/it. QUIET=1 shows only the headings.
+# Needs curl, openssl, python3, mosquitto, its clients and nats-server, which may be elsewhere: NATS_SERVER=/path/to/it. QUIET=1 shows only the headings.
 set -eu
 cd "$(dirname "$0")/.."
 port=${PORT:-18984}
@@ -9,8 +9,9 @@ nats_port=$((port + 1000))
 sites_port=$((port + 2000))
 page=http://127.0.0.1:$((port + 3000))
 room() { echo "tls://$1:$1-secret@localhost:$nats_port"; }
-export DESK_PASSWORD=desk-secret OPERATOR_PASSWORD=operator-secret VIEWER_PASSWORD=viewer-secret
+export NATS_STORE="" DESK_PASSWORD=desk-secret OPERATOR_PASSWORD=operator-secret VIEWER_PASSWORD=viewer-secret
 work=$(mktemp -d)
+NATS_STORE="$work/book"
 broker="" nats="" app="" panel="" world="" ear="" show=""
 stop() {
     for p in $app $panel; do kill "$p" 2>/dev/null || :; wait "$p" 2>/dev/null || :; done
@@ -104,6 +105,21 @@ get / | grep -q '<title>sfandrei control room' || fail "no page"
 # With the page's account at the MQTT server nobody can answer.
 say_as panel "$port" -t andrei/south/approval -m "{\"run\":\"$other\",\"yes\":true}"
 
+title "The flow page gets every message once, and what the sons say about themselves"
+get /flow | grep -q '<title>sfandrei flow' || fail "no flow page"
+n=0; until get /api/flow | grep -q '"kind":"load".*"watch":{"lives":{"life":3,"died":"it hung".*"act":{"lives":{"life":1.*"desk":{"lives":.*"usual":277.*"name":"approval","state":"awaiting"'; do n=$((n + 1)); [ $n -lt 200 ] || fail "the flow is not complete: $(get /api/flow)"; sleep 0.05; done
+last=$(get /api/flow | sed 's/.*"last":\([0-9]*\).*/\1/')
+get "/api/flow?after=$last" | grep -q "\"n\":$last," && fail "a message came twice"
+
+title "An admin starts the actor of east over. leikari does it, and counts no crash"
+[ "$(code /api/answer -d '{"id":"r1","site":"east","word":"restart","run":"","since":0}')" = 202 ] || fail "the page does not take the restart"
+until_in "$work/log" "the actor of east starts over"
+[ "$(code /api/answer -d '{"id":"r2","site":"east","word":"burn","run":"","since":0}')" = 409 ] || fail "the page takes anything"
+
+title "Three hundred questions at once. pricolici sends most of them away, and still lets an answer in"
+crowd=$(python3 tools/crowd.py "localhost:$nats_port" operator operator-secret "$work/ca.pem" 300 east) || fail "crowd: $crowd"
+note "$crowd"
+
 title "Yes for north, on the page. The order goes out, and act hangs before it can write that down"
 [ "$(code /api/answer -d "{\"id\":\"n1\",\"site\":\"north\",\"word\":\"yes\",\"run\":\"$run\",\"since\":0}")" = 202 ] || fail "the page does not take the yes"
 until_in "$work/world" "battery north: order 1"
@@ -179,6 +195,11 @@ title "The meters go silent. The model goes on with less, and its band gets wide
 kill "$world"; wait "$world" 2>/dev/null || :; world=""
 until_in "$work/seen" '"silent":["load","temperature","cloud"]'
 note "transilvania: $(kept andrei/east/forecast)"
+
+title "The desk's book has both runs, for whoever comes later"
+n=0; until get /api/flow | grep -q "\"past\":\[{\"run\":\"$run\",\"kw\":[0-9]*,\"stage\":\"settled\".*\"past\":\[{\"run\":\"$other\",\"kw\":0,\"stage\":\"called off\""; do n=$((n + 1)); [ $n -lt 300 ] || fail "nothing in the book: $(cat "$work/panel") $(tail -n 20 "$work/nats") $(get /api/flow | sed 's/.*"depths"//')"; sleep 0.1; done
+kept andrei/north/ledger | grep -q '"calls":1,"refusals":0' || fail "the ledger of north: $(kept andrei/north/ledger)"
+kept andrei/south/ledger | grep -q '"calls":0,"refusals":1' || fail "the ledger of south: $(kept andrei/south/ledger)"
 
 title "Morning"
 kill -TERM "$app"; end=0; wait "$app" || end=$?; app=""

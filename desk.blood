@@ -20,7 +20,7 @@ namespace sfandrei
 const NATS_AGAIN: u64 = 2 * SECOND
 const AT_ONCE: u64 = 16
 /// Room for requests on their way in. More than may ever wait, so that pricolici decides and not a full mailbox.
-const MAILBOX: u64 = 256
+const MAILBOX: u64 = 2048
 
 /// What the control room gets back.
 @derive(Eq, Show, std.Json)
@@ -156,7 +156,24 @@ priv fn DeskVitals.of(move lives: Lives, room: bool, served: u64, s: pricolici.S
 }
 
 /// What a desk keeps over all its connections to the control room.
-priv linear struct Day { reception: Reception<vircolac.nats.Message>, served: u64, born: u64, due: u64 }
+priv linear struct Day { reception: Reception<vircolac.nats.Message>, served: u64, born: u64, due: u64,
+    /// The run of each site that is in the book, when the book may be opened next, and what was wrong with it.
+    written: Vec<str>, book_at: u64, book_said: str,
+}
+
+/// Writes at most one line into the book, so that nobody waits for long.
+priv fn Day.write(mut d: Day, client: vircolac.nats.Client, b: Board) needs { std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    if now() < d.book_at || !(client.status() is .Connected) { return }
+    for i in 0..b.names.len() {
+        let .Some(past) = Past.of(b.now(i)) else { continue }
+        if d.written[i] == past.run { continue }
+        let why = try { write_down(client, b.names[i], past)?; "" } catch { e => "$e" }
+        if why.is_empty() { d.written[i] = past.run.clone() } else { d.book_at = now() + BOOK_AGAIN }
+        if why != d.book_said && !why.is_empty() { complain("desk", "vircolac: no book of earlier runs: $why") }
+        d.book_said = why
+        return
+    }
+}
 
 priv fn Day.tell(mut d: Day, s: Settings, mut w: Wire, room: bool) {
     if now() < d.due { return }
@@ -180,6 +197,7 @@ priv fn serve(client: vircolac.nats.Client, s: Settings, mut d: Day, mut w: Wire
             w.turn()
             news(client, mut w, mut b)
             d.tell(s, mut w, client.status() is .Connected)
+            d.write(client, b)
             // Everybody who has come is let in or sent away before anybody is served, so that a yes behind a hundred
             // questions is not the last one.
             for _ in 0..MAILBOX {
@@ -227,7 +245,7 @@ priv fn work(s: Settings, url: str, signals: std.sys.SignalWatcher) -> u8
     let w = Wire.open(s.server, "desk", move all) catch { _ => { complain("desk", "cannot start"); return FAILED } }
     let b = Board.new(s.names, s.haunted)
     let reception = Reception.new<vircolac.nats.Message>() catch { _ => { complain("desk", "pricolici refuses its settings"); w.close(); return FAILED } }
-    let d = Day { reception: move reception, served: 0, born: now(), due: 0 }
+    let d = Day { reception: move reception, served: 0, born: now(), due: 0, written: ["" for _ in s.names], book_at: 0, book_said: "" }
     // Shorter than the father's patience, because opening does not beat.
     let options = vircolac.nats.Options {
         name: "sfandrei desk", echo: false,
