@@ -7,6 +7,14 @@ fn settings() -> sfandrei.Settings {
     sfandrei.Settings { server: "", journal: "/j", names: ["north"], limits: sfandrei.Limits {} }
 }
 
+/// What a person says who was asked about the order that is in doubt right now.
+fn found(happened: bool) -> sfandrei.Word needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    let f = Field {}
+    let p = sfandrei.visit(RUN, settings(), sfandrei.Word {}, { d => f.hear(d) })?
+    assert p.stage == "in doubt" && p.since != 0
+    sfandrei.Word { verdict: .Some(sfandrei.Verdict { run: RUN, since: p.since, happened }) }
+}
+
 /// What went out, in order.
 struct Field { log: Vec<str> = [], next: sfandrei.Sent = .Done }
 
@@ -34,7 +42,7 @@ test "yes: reserved, discharged once, and settled with what the battery gave" {
         assert f.log == ["held 30", "discharge 30", "settled 28"]
         // The need is retained, so it comes again and again.
         sfandrei.admit("/j", sfandrei.Need { run: RUN, kw: 99 })?
-        assert sfandrei.open_runs("/j", ["north"])?.is_empty()
+        assert sfandrei.risen("/j", ["north"], { => () })?.open.is_empty()
     }
 }
 
@@ -45,7 +53,7 @@ test "no: what was reserved is given back" {
         assert look(mut f, sfandrei.Word { yes: .Some(false) })? == "asking"
         assert look(mut f, sfandrei.Word { yes: .Some(false) })? == "called off"
         assert f.log == ["held 30", "released 30"]
-        assert sfandrei.open_runs("/j", ["north"])?.is_empty()
+        assert sfandrei.risen("/j", ["north"], { => () })?.open.is_empty()
     }
 }
 
@@ -65,7 +73,7 @@ test "an order in doubt is never repeated by itself" {
         lose(mut f)?
         for _ in 0..5u64 { assert look(mut f, sfandrei.Word {})? == "in doubt" }
         assert f.log == ["held 30", "discharge 30"]
-        assert sfandrei.open_runs("/j", ["north"])? == [RUN]
+        assert sfandrei.risen("/j", ["north"], { => () })?.open == [RUN]
     }
 }
 
@@ -83,7 +91,7 @@ test "a person can say that it did not happen, and then it does" {
     provide { std.sys.MemFs, std.sys.Clock.Live } {
         let f = Field {}
         lose(mut f)?
-        assert look(mut f, sfandrei.Word { happened: .Some(false) })? == "discharging"
+        assert look(mut f, found(false)?)? == "discharging"
         assert f.log == ["held 30", "discharge 30", "discharge 30"]
     }
 }
@@ -92,8 +100,63 @@ test "a person can say that it happened, and then it does not again" {
     provide { std.sys.MemFs, std.sys.Clock.Live } {
         let f = Field {}
         lose(mut f)?
-        assert look(mut f, sfandrei.Word { happened: .Some(true) })? == "discharging"
+        assert look(mut f, found(true)?)? == "discharging"
         assert f.log == ["held 30", "discharge 30"]
+    }
+}
+
+test "a verdict is about one doubt, and says nothing about the next one" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        let f = Field {}
+        lose(mut f)?
+        let word = found(false)?
+        f.next = .Unknown
+        assert look(mut f, word)? == "in doubt"
+        f.next = .Done
+        // The same answer once more: a second click, or a slow network.
+        assert look(mut f, word)? == "in doubt"
+        assert f.log == ["held 30", "discharge 30", "discharge 30"]
+        assert look(mut f, found(true)?)? == "discharging"
+    }
+}
+
+test "the next life says how the last run of a site ended, and does nothing else" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        for (run, yes, end) in [("north-9", false, "called off"), ("north-10", true, "settled")] {
+            let f = Field {}
+            sfandrei.admit("/j", sfandrei.Need { run: run.clone(), kw: 30 })?
+            let last = ""
+            for word in [sfandrei.Word {}, sfandrei.Word { yes: .Some(yes) }, sfandrei.Word { given: .Some(28) }] {
+                if last != "called off" { last = sfandrei.visit(run, settings(), word, { d => f.hear(d) })?.stage.clone() }
+            }
+            let back = sfandrei.risen("/j", ["north", "south"], { => () })?
+            assert back.open.is_empty() && back.ended == [run.clone()]
+            let before = f.log.len()
+            let p = sfandrei.visit(run, settings(), sfandrei.Word {}, { d => f.hear(d) })?
+            assert p.stage == end && p.over && f.log.len() == before
+        }
+        sfandrei.admit("/j", sfandrei.Need { run: "north-11", kw: 30 })?
+        assert sfandrei.risen("/j", ["north"], { => () })?.ended.is_empty()
+    }
+}
+
+test "an ended run is kept while its need can come again, and forgotten after a day" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let f = Field {}
+        for run in ["north-9", "north-10"] {
+            sfandrei.admit("/j", sfandrei.Need { run: run.clone(), kw: 30 })?
+            let _ = sfandrei.visit(run, settings(), sfandrei.Word {}, { d => f.hear(d) })?
+        }
+        let _ = sfandrei.visit("north-9", settings(), sfandrei.Word { yes: .Some(false) }, { d => f.hear(d) })?
+        assert sfandrei.visit("north-9", settings(), sfandrei.Word {}, { d => f.hear(d) })?.over
+        for (hours, left) in [(2i64, 2u64), (23, 1)] {
+            std.sys.Clock.TestControl.advance(std.time.seconds(hours * 3600))
+            sfandrei.tidy("/j")?
+            // One beat for each run that is still there. The open one stays, however old it is.
+            let beats: u64 = 0
+            assert sfandrei.risen("/j", ["north"], { => beats += 1 })?.open == ["north-10"]
+            assert beats == left
+        }
     }
 }
 
@@ -147,6 +210,6 @@ test "whatever is cut off, the battery hears at most one order" {
             assert orders.len() == 1
             assert log[log.len() - 1] == "settled"
         }
-        assert sfandrei.open_runs("/j", ["north"])?.is_empty()
+        assert sfandrei.risen("/j", ["north"], { => () })?.open.is_empty()
     }
 }

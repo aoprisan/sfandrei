@@ -11,6 +11,11 @@ namespace sfandrei
 /// How often the open runs are looked at when nothing arrives. Deadlines pass without a message.
 const LOOK_AGAIN: u64 = SECOND / 2
 
+/// How long an ended run is kept, in seconds. Its need can come again until its hour is over, at most two
+/// hours after it was made, and must not start it over. Not much longer than people want to look at it
+/// either: each look at a run reads the whole journal.
+const KEEP: i64 = 86400
+
 /// Something did not work out, and the step stays open.
 @derive(Copy, Eq, Show)
 pub enum Cut {
@@ -24,7 +29,7 @@ pub enum Cut {
 
 /// Where a run is, in words for people.
 @derive(Eq, Show)
-pub struct Progress { pub kw: u64, pub stage: str, pub ask: str = "", pub over: bool = false }
+pub struct Progress { pub kw: u64, pub stage: str, pub ask: str = "", pub since: i64 = 0, pub over: bool = false }
 
 /// What a run does to the world.
 @derive(Eq, Show)
@@ -78,10 +83,10 @@ priv fn told(sent: Sent) fails { Cut } { match sent { .Done => (), .Unknown => f
 
 priv fn later(ns: u64) -> std.time.Timestamp needs { std.sys.Clock } { std.time.Timestamp { ns: std.sys.Clock.wall().ns + ns.to_i64() } }
 
-/// What has been said about a run and not been used yet. Only in memory: an answer comes again if it was not
-/// confirmed, and a report because it is retained.
+/// What has been said about a run and not been used yet. Only in memory: if we die first, the
+/// report comes again because it is retained, and an answer because the question is still there to be asked.
 @derive(Eq, Show)
-pub struct Word { pub yes: Option<bool> = .None, pub happened: Option<bool> = .None, pub given: Option<u64> = .None }
+pub struct Word { pub yes: Option<bool> = .None, pub verdict: Option<Verdict> = .None, pub given: Option<u64> = .None }
 
 /// Tells the journal what the world has said. Each answer counts once, and only if the run asks for it.
 priv fn listen(mut l: strigoi.Life, word: Word) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
@@ -90,14 +95,17 @@ priv fn listen(mut l: strigoi.Life, word: Word) needs { std.sys.Fs, std.sys.Cloc
         if d.name == "delivered" && d.state == .Awaiting && word.given is .Some(kw) { l.answer("delivered", kw)? }
         if d.name == "discharge" && d.state == .Started {
             // In doubt. The battery's own report proves that it heard the order. Its silence proves nothing,
-            // so without one a person has to say.
+            // so without one a person has to say, and only about this very order: a verdict may come late or twice.
             if word.given is .Some(kw) { l.settle("discharge", kw)? }
-            else if word.happened is .Some(happened) {
-                if happened { l.settle("discharge", 0u64)? } else { l.clear("discharge")? }
+            else if word.verdict is .Some(v) && v.since == name_of(d) {
+                if v.happened { l.settle("discharge", 0u64)? } else { l.clear("discharge")? }
             }
         }
     }
 }
+
+/// When the step began, in microseconds. Whole nanoseconds would not survive a reader with 53-bit numbers.
+priv fn name_of(d: strigoi.Deed) -> i64 { if d.began is .Some(t) { t.ns / 1000 } else { 0 } }
 
 /// One look at a run: opens the journal, tells it what is new, goes on, and closes the journal again. In
 /// between, the sexton can have it.
@@ -112,40 +120,71 @@ pub fn visit(run: str, s: Settings, word: Word, carry_out: Deed -> Sent) -> Prog
             Progress { kw: 0, stage: "waiting for the network" }
         },
         // Telling the grid may be repeated. Only the order leaves a doubt.
-        Cut.Lost => if is_open(mut l, "discharge")? { doubt() } else { Progress { kw: 0, stage: "waiting for the network" } },
-        // Killed while it was being admitted. The message was not confirmed, so it comes again.
+        Cut.Lost => if is_open(mut l, "discharge")? { doubt(mut l)? } else { Progress { kw: 0, stage: "waiting for the network" } },
+        // Killed while it was being admitted. The need is retained, so it comes again.
         Cut.Empty => Progress { kw: 0, stage: "forgotten", over: true },
-        strigoi.Halt.InDoubt(_) => doubt(),
+        strigoi.Halt.InDoubt(_) => doubt(mut l)?,
         strigoi.Halt.Store(why) => fail strigoi.Halt.Store(why),
         // The code or the journal is wrong. That needs a person, and must not stop the other sites.
         halt => Progress { kw: 0, stage: "stuck", ask: "$halt. See the sexton." },
     }
 }
 
-priv fn doubt() -> Progress { Progress { kw: 0, stage: "in doubt", ask: "Did the battery get the order?" } }
+priv fn doubt(mut l: strigoi.Life) -> Progress needs { std.sys.Fs } fails { strigoi.Halt } {
+    let since: i64 = 0
+    for d in l.chronicle()? { if d.name == "discharge" { since = name_of(d) } }
+    Progress { kw: 0, stage: "in doubt", ask: "Did the battery get the order?", since }
+}
 
 priv fn is_open(mut l: strigoi.Life, name: str) -> bool needs { std.sys.Fs } fails { strigoi.Halt } {
     (l.steps()?.find_index { t => t.name == name && t.state == .Started }).is_some()
 }
 
-/// The runs that are not over, oldest first.
-pub fn open_runs(dir: str, names: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+/// What a new life has to look at.
+pub struct Risen {
+    /// The runs that are not over, oldest first.
+    pub open: Vec<str>,
+    /// The newest run of every site that has none open. We may have died after its end and before the server
+    /// heard of it, and then the retained activation still asks something. Looking at it once says how it
+    /// ended, and does nothing else.
+    pub ended: Vec<str>,
+}
+
+/// Forgets the runs that ended more than [[KEEP]] ago. A need for an hour that is gone is refused.
+pub fn tidy(dir: str) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    let c = strigoi.Crypt.open(dir)?
+    defer strigoi.Crypt.seal(move c)?
+    let _ = c.autumn(std.time.seconds(KEEP))?
+}
+
+/// Calls `beat` for each run, because opening the journal for all of them can take longer than the father waits.
+pub fn risen(dir: str, names: Vec<str>, beat: () -> ()) -> Risen needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
     let all = {
         let c = strigoi.Crypt.open(dir)?
         defer strigoi.Crypt.seal(move c)?
-        // Their hour is long gone, and a need for an hour that is gone is refused.
-        let _ = c.autumn(std.time.seconds(7 * 86400))?
         c.runs()?
     }
     let open: Vec<str> = []
+    let newest: Vec<Option<str>> = [Option.None for _ in 0..names.len()]
+    let busy: Vec<bool> = [false for _ in 0..names.len()]
     for run in all {
-        if site_of(names, run).is_none() { continue }
+        let site = site_of(names, run) ?? { continue }
+        beat()
         let l = strigoi.rise(dir, run)?
         defer strigoi.Life.rest(move l)?
         let fate = l.fate()?
-        if fate == .Open || fate == .Abandoned { open.push(run.clone()) }
+        if fate == .Open || fate == .Abandoned {
+            open.push(run.clone())
+            busy[site] = true
+        } else if newest[site] is .Some(other) {
+            if (slot_of(names[site], other) ?? 0) < (slot_of(names[site], run) ?? 0) { newest[site] = .Some(run.clone()) }
+        } else {
+            newest[site] = .Some(run.clone())
+        }
     }
-    open
+    let ended: Vec<str> = []
+    for i in 0..names.len() { if !busy[i] && newest[i] is .Some(run) { ended.push(run.clone()) } }
+    Risen { open, ended }
 }
 
 /// What is known about one open run.
@@ -178,7 +217,11 @@ priv fn run_act(s: Settings, mut w: Wire, signals: std.sys.SignalWatcher) -> u8
     fails { strigoi.Halt }
 {
     let cases: Vec<Case> = []
-    for run in open_runs(s.journal, s.names)? {
+    tidy(s.journal)?
+    let tidied = s.local() / 3600
+    let back = risen(s.journal, s.names, { => draculea.beat() })?
+    for run in back.ended { cases.push(Case { run: run.clone(), site: site_of(s.names, run) ?? 0, word: Word {}, shown: .None }) }
+    for run in back.open {
         draculea.beat()
         complain("act", "strigoi: $run rises again")
         cases.push(Case { run: run.clone(), site: site_of(s.names, run) ?? 0, word: Word {}, shown: .None })
@@ -205,12 +248,14 @@ priv fn run_act(s: Settings, mut w: Wire, signals: std.sys.SignalWatcher) -> u8
                     }
                 },
                 .Ok(.Approved(a)) => if cases.find_index({ c => c.run == a.run }) is .Some(i) { cases[i].word.yes = .Some(a.yes) },
-                .Ok(.Judged(v)) => if cases.find_index({ c => c.run == v.run }) is .Some(i) { cases[i].word.happened = .Some(v.happened) },
+                .Ok(.Judged(v)) => if cases.find_index({ c => c.run == v.run }) is .Some(i) { cases[i].word.verdict = .Some(v.clone()) },
                 .Ok(.Reported(r)) => if site_of(s.names, r.run) is .Some(site) { reports[site] = .Some(r.clone()) },
             }
             owed.push(h)
         }
         if now() < due { continue }
+        // Not only at the start: a life can be long, and the journal would grow with it.
+        if s.local() / 3600 != tidied { tidy(s.journal)?; tidied = s.local() / 3600 }
 
         let busy: Vec<bool> = [false for _ in 0..s.names.len()]
         let left: Vec<Case> = []
@@ -222,7 +267,7 @@ priv fn run_act(s: Settings, mut w: Wire, signals: std.sys.SignalWatcher) -> u8
             if reports[c.site] is .Some(r) && r.run == c.run { c.word.given = .Some(r.kw) }
             let p = visit(c.run, s, c.word, { deed => carry(mut w, site, c.run, s.haunted, deed) })?
             c.word = Word {}
-            let shown = Activation { run: c.run.clone(), kw: p.kw, stage: p.stage.clone(), ask: p.ask.clone() }
+            let shown = Activation { run: c.run.clone(), kw: p.kw, stage: p.stage.clone(), ask: p.ask.clone(), since: p.since }
             if c.shown != .Some(shown.clone()) {
                 complain("act", "${c.run}: ${p.stage}${if p.ask.is_empty() { "" } else { ": ${p.ask}" }}")
                 w.state(Outgoing { topic: topic_of(site, "activation"), payload: std.json.encode(shown) })
