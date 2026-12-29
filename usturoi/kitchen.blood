@@ -173,13 +173,33 @@ fn orders(s: Settings, oracle: Oracle) needs { Pass, vircolac.Transport, std.tas
     }
 }
 
-/// The page. It shows and cannot do anything, so it wants no key. It listens on 127.0.0.1 only.
-layer Rails(html: str, css: str, js: str, port: u16, speed: i64): http.App needs { Pass, std.sys.Clock } {
+@derive(Eq, Show, std.Json)
+struct Said { job: str, answer: Answer }
+
+/// The page's key, which only the printed link has. It is kept with the journal, because a page that is open should still be
+/// able to answer after a crash. Only the owner of the files can read it.
+fn key_of(journal: str) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno, std.Malformed } {
+    std.sys.Fs.make_dir_all(journal)?
+    let path = "$journal/page.key"
+    if std.sys.Fs.exists(path)? {
+        let old = std.sys.Fs.read_text(path)?
+        if old.len() == 32 { return old }
+    }
+    let new = std.enc.hex_str(std.sys.Random.bytes(16)?)
+    // Makes it with 0600.
+    std.sys.Fs.write(path, std.bytes.of_str(new))?
+    new
+}
+
+/// The page. Anybody on this machine may look. An answer wants the key: any website that is open in the browser can send
+/// requests here. It listens on 127.0.0.1 only.
+layer Rails(html: str, css: str, js: str, key: str, port: u16, speed: i64): http.App needs { Pass, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 0)?
         b.add(.Get, "/rail.css", 1)?
         b.add(.Get, "/rail.js", 2)?
         b.add(.Get, "/api/rail", 3)?
+        b.add(.Post, "/api/answer", 4)?
     }
     fn handle(mut req: http.Request) -> http.Response {
         // A name that somebody else made lead here has another `Host`.
@@ -190,7 +210,16 @@ layer Rails(html: str, css: str, js: str, port: u16, speed: i64): http.App needs
             0 => dressed(http.Response.text(200, html.clone()), "text/html; charset=utf-8"),
             1 => dressed(http.Response.text(200, css.clone()), "text/css; charset=utf-8"),
             2 => dressed(http.Response.text(200, js.clone()), "text/javascript; charset=utf-8"),
-            _ => dressed(http.Response.json(200, Pass.rail(wall(), speed)), "application/json"),
+            3 => dressed(http.Response.json(200, Pass.rail(wall(), speed)), "application/json"),
+            _ => {
+                let said = req.bearer() ?? ""
+                if !std.crypto.ct_eq(std.bytes.of_str(said), std.bytes.of_str(key)) { return dressed(http.Response.text(401, "open the link that the kitchen printed"), "text/plain") }
+                let s = std.json.decode_bytes<Said>(req.body_bytes()) catch { std.json.Bad { .. } => return dressed(http.Response.text(400, "that is no answer"), "text/plain") }
+                match Pass.answer(s.job, s.answer) {
+                    .Ok(_) => dressed(http.Response.text(202, "{}"), "application/json"),
+                    .Err(why) => dressed(http.Response.text(409, why), "text/plain"),
+                }
+            },
         }
     }
 }
@@ -216,6 +245,7 @@ fn kitchen(s: Settings, signals: std.sys.SignalWatcher) -> u8
         _ => { std.sys.Stdio.eprintln("kitchen: cannot read the page in $ui"); return 2 }
     }
     let port = s.port
+    let key = key_of(s.journal) catch { _ => { std.sys.Stdio.eprintln("kitchen: cannot keep the page's key in ${s.journal}"); return 2 } }
     let listener = http.listen(port) catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("kitchen: port $port: ${kind.message()}"); return 1 } }
     defer std.sys.Net.close(move listener) ?? ()
     provide { Pass.Counter } {
@@ -223,8 +253,8 @@ fn kitchen(s: Settings, signals: std.sys.SignalWatcher) -> u8
             let line = fork { host(s.mqtt) }
             let work = fork { provide { vircolac.Transport.Tcp } { orders(s, oracle) } }
             let old = fork { resume(s.journal) }
-            std.sys.Stdio.eprintln("kitchen: open http://127.0.0.1:$port/")
-            provide { Rails(html, css, js, port, s.speed) } {
+            std.sys.Stdio.eprintln("kitchen: open http://127.0.0.1:$port/#$key")
+            provide { Rails(html, css, js, key, port, s.speed) } {
                 http.serve_on_signals(listener, signals, http.ServeOptions { drain_ms: 300 }, { _ => .Continue }) catch { _ => std.sys.Stdio.eprintln("kitchen: the page is gone") }
             }
             // Orders may sleep for a long time. Their journals are made for a sudden end, so there is no other one.

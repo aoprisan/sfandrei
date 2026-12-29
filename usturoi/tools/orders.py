@@ -77,6 +77,25 @@ class Kitchen:
         assert r.returncode == 0, r.stderr
         return r.stderr.split()[0]
 
+    def answer(self, job, what, key=None):
+        """What the page's buttons do. Gives the HTTP status."""
+        key = key or (self.dir / "journal" / "page.key").read_text()
+        r = urllib.request.Request(f"http://127.0.0.1:{self.page}/api/answer", json.dumps({"job": job, "answer": what}).encode(), {"Authorization": f"Bearer {key}"})
+        try: return urllib.request.urlopen(r, timeout=5).status
+        except urllib.error.HTTPError as e: return e.code
+
+    def bar(self, id, dish): return next((b for b in (self.ticket(id) or {"bars": []})["bars"] if b["dish"] == dish), {"stage": "", "job": ""})
+
+    def lose(self, *dishes):
+        """An order whose first dish is lost, because its station was off."""
+        i = self.order("owl", *dishes)
+        self.until(lambda: self.bar(i, dishes[0])["stage"] == "cooking", "the first dish")
+        self.kill("stations")
+        self.until(lambda: self.bar(i, dishes[0])["stage"] == "away", "a station that is gone")
+        self.stations()
+        self.until(lambda: self.bar(i, dishes[0])["stage"] == "lost", "a lost dish")
+        return i
+
     def raw(self, *texts):
         """Sends anything, as a program that is not ours could."""
         with socket.create_connection(("127.0.0.1", self.nats), 5) as s:
@@ -161,7 +180,11 @@ def in_doubt():
                 k.until(lambda: (k.ticket(i) or {"bars": [{"stage": ""}]})["bars"][0]["stage"] == "in doubt", "the doubt")
                 time.sleep(1.5)
                 assert k.jobs() == [] and "nobody knows whether steak" in k.log("kitchen")
-                settled.append("in doubt when it forgot")
+                job = k.bar(i, "steak")["job"]
+                assert k.answer(job, "Again") == 202
+                k.until(lambda: (k.ticket(i) or {}).get("served"), "the order")
+                assert k.jobs().count(job) == 1
+                settled.append("in doubt when it forgot, until a person said to cook it again")
             else:
                 k.until(lambda: any("steak" in x for x in k.jobs()), "the steak")
                 k.until(lambda: "steak was" in k.log("kitchen"), "the end of the doubt")
@@ -196,11 +219,45 @@ def dead_station():
         return "noticed; the steak counts as lost and is not started again, and the fries waited for their station"
 
 
+def cook_again():
+    with Kitchen("cook_again", 200) as k:
+        i = k.lose("steak", "salad")
+        job = k.bar(i, "steak")["job"]
+        assert k.answer(job, "Again", "0" * 32) == 401 and k.answer("owl-1/1-steak", "Again") == 409 and k.answer(job, "Burn") == 400
+        # Pressed twice, and the kitchen dies right after it.
+        assert k.answer(job, "Again") == 202 and k.answer(job, "Again") == 409
+        k.until(lambda: k.bar(i, "steak")["tries"] == 2 and k.bar(i, "steak")["stage"] == "cooking", "the second steak")
+        k.kill("kitchen")
+        k.kitchen()
+        k.until(lambda: (k.ticket(i) or {}).get("served"), "the order")
+        mode = (k.dir / "journal" / "page.key").stat().st_mode & 0o777
+        steaks = [x for x in k.jobs() if "steak" in x]
+        assert steaks == [job, job.replace("/1-", "/1.2-")] and k.bar(i, "steak")["tries"] == 2 and mode == 0o600, (steaks, oct(mode))
+        return "a lost steak was cooked once more, although the button was pressed twice and the kitchen died after it"
+
+
+def ready_or_off():
+    with Kitchen("ready_or_off", 200) as k:
+        i = k.lose("steak", "salad")
+        assert k.answer(k.bar(i, "steak")["job"], "Ready") == 202
+        k.until(lambda: k.ticket(i)["served"], "the order")
+        assert len(k.jobs()) == 2
+        o = k.lose("pizza", "salad")
+        assert k.answer(k.bar(o, "pizza")["job"], "Off") == 202
+        k.until(lambda: k.ticket(o)["off"], "an order that is called off")
+        k.kill("kitchen")
+        k.kitchen()
+        # Longer than the plan, and than NATS waits before it gives an order to somebody else.
+        time.sleep(11)
+        assert len([x for x in k.jobs() if x.startswith(o)]) <= 1 and k.log("kitchen").count(f"{o}: called off") == 1
+        return "one lost dish was good to serve; the other order was called off, stayed off after a crash, and nothing more was cooked for it"
+
+
 subprocess.run(["blood", "build", "usturoi.main", "-o", PROGRAM], cwd=HERE, check=True, stdout=subprocess.DEVNULL)
 failed = False
 try:
     with concurrent.futures.ThreadPoolExecutor() as pool:
-        for name, job in {f.__name__: pool.submit(f) for f in (on_time, strange, killed, in_doubt, no_word, dead_station)}.items():
+        for name, job in {f.__name__: pool.submit(f) for f in (on_time, strange, killed, in_doubt, no_word, dead_station, cook_again, ready_or_off)}.items():
             try: print(f"ok      {name}: {job.result()}")
             except Exception as e:
                 failed = True

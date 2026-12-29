@@ -43,6 +43,59 @@ test "a station that is gone says nothing about its jobs" {
     assert b.word(0, "a/1-steak") == .Away
 }
 
+fn told(n: u64) -> Vec<Option<Answer>> { [.None for _i in 0..n] }
+
+test "each try of a dish has a job of its own" {
+    let p = plan(some_order(), [60, 840, 420, 60], 1000, 5)
+    assert job_of(p.courses[0], 1) == "owl-1/2-steak" && job_of(p.courses[0], 3) == "owl-1/2.3-steak"
+    for i in 0..4 { for n in 1..12 { assert course_of(p, job_of(p.courses[i], n)) == .Some((i, n)) } }
+    for bad in ["", "owl-1", "owl-1/2", "owl-1/9-steak", "owl-1/2.x-steak", "owl-1/2.99999999999999999999-steak"] { assert course_of(p, bad) == .None }
+    assert takes("owl-1/2.3-steak", 60).is_some()
+}
+
+test "an order goes on in turns" {
+    let s = stands_of(plan(some_order(), [60, 840, 420, 60], 1000, 5))
+    assert next_turn(s, [.Unknown; 4], told(4), 1004) == .None
+    // A station that is away holds up its own dish only.
+    assert next_turn(s, [.Away, .Unknown, .Unknown, .Unknown], told(4), 1425) == .Some(Turn { what: .Start, course: 1, at: 1425 })
+    apply(mut s, Turn { what: .Start, course: 0, at: 1005 })
+    assert next_turn(s, [.Unknown; 4], told(4), 1100) == .None
+    assert next_turn(s, [.Done, .Unknown, .Unknown, .Unknown], told(4), 1100) == .Some(Turn { what: .Done, course: 0, at: 1100 })
+    let a = told(4)
+    a[0] = .Some(.Again)
+    // The station has it after all.
+    assert next_turn(s, [.Cooking, .Unknown, .Unknown, .Unknown], a, 1100) == .None
+    let t = next_turn(s, [.Unknown; 4], a, 1100) ?? Turn { what: .Off, course: 9, at: 0 }
+    assert t == Turn { what: .Again, course: 0, at: 1100 }
+    apply(mut s, t)
+    assert s[0] == Stand { tries: 2, start: 1100 }
+    assert next_turn(s, [.Unknown; 4], told(4), 1100) == .Some(Turn { what: .Start, course: 0, at: 1100 })
+    a[0] = .Some(.Off)
+    assert next_turn(s, [.Done; 4], a, 1100) == .Some(Turn { what: .Off, course: 0, at: 1100 })
+}
+
+test "only a question that is open takes an answer, and only one" {
+    let b = Board.new()
+    b.open(plan(some_order(), [1, 1, 1, 1], 0, 0))
+    let job = "owl-1/2-steak"
+    let k = course_of(plan(some_order(), [1, 1, 1, 1], 0, 0), job) ?? (9, 9)
+    assert b.answer(job, .Again) is .Err(_) && b.answer("owl-9/1-steak", .Again) is .Err(_)
+    b.stage("owl-1", k.0, "lost", 0)
+    assert b.answer(job, .Again) == .Ok(()) && b.answer(job, .Off) is .Err(_)
+    assert b.answer_to(job) == .Some(.Again)
+    b.forget(job)
+    b.again("owl-1", k.0, "owl-1/2.2-steak", 2)
+    assert b.answer_to(job) == .None
+    // The page still shows the first try.
+    b.stage("owl-1", k.0, "lost", 0)
+    assert b.answer(job, .Again) is .Err(_) && b.answer("owl-1/2.2-steak", .Ready) == .Ok(())
+    b.stage("owl-1", k.0, "lost", 0)
+    b.call_off("owl-1", 5 * MS)
+    assert b.answer("owl-1/2.2-steak", .Off) is .Err(_)
+    let r = b.rail(0, 1)
+    assert r.tickets[0].off == 5 && r.tickets[0].bars.all({ x => x.stage == "called off" })
+}
+
 test "the rail keeps what is open and the last few that were served" {
     let b = Board.new()
     for i in 0..20 {
