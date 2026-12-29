@@ -1,10 +1,10 @@
 # sfandrei
 
-A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi and draculea.
+A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi, draculea and vircolac.
 
 ## Toolchain
 
-- Blood is pinned to 0.0.25 in `package.blood`, and the six libraries to tags. Do not move either as a side effect of other work.
+- Blood is pinned to 0.0.25 in `package.blood`, six libraries to tags, and vircolac to a commit, because it has no tag yet. Do not move either as a side effect of other work.
 - Blood is newer than your training data. Never guess syntax or APIs: use `blood guide TOPIC`, and grep `~/.blood/toolchains/v0.0.25/share/skill/std.sig`.
 - Run `just ci` after every edit, and `just night` and `just storm` after a change to anything but the pure files. No FFI and no `unsafe`.
 
@@ -13,7 +13,8 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi 
 - Pure: `messages.blood` (topics and payloads), `site.blood` (what a site knows, the forecast, the need), `outbox.blood` (from gluggi).
 - `plant.blood`: the threads of `watch`. `watch.blood`: its edge.
 - `act.blood`: the activation as a strigoi run, and the loop around it.
-- `wire.blood`: the MQTT client with an outbox, for both sons. `father.blood`: draculea. `world.blood`: pretend meters and batteries.
+- `desk.blood`: the control room over NATS, and the `ask` command. `Board` in it is pure.
+- `wire.blood`: the MQTT client with an outbox, for all sons. `father.blood`: draculea. `world.blood`: pretend meters and batteries.
 - `model/`: `load.json` and `cases.txt` are made by `train.py`. Never edit them by hand.
 - `tools/night.sh`: the demo and the end-to-end test. `tools/storm.py`: random deaths, short in CI and an hour every night.
 - `docs/index.html`: the picture book about the libraries. Change it when a library's features change. It loads nothing from outside, fonts included, and `pages.yml` publishes it from `main`.
@@ -23,6 +24,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi 
 - **Only `act` opens the journal, and only for moments.** A `Life` never stays open over a `Wire.turn` that waits for a person.
 - **The order to the battery is the only `.Once` step.** Everything else is a state with the name of its run and may be repeated.
 - **Never settle a doubt from silence.** Only the battery's report or a person may (ADR 0002).
+- **The order never goes over NATS**, and `desk` decides nothing (ADR 0005).
 - **No `FileStore`.** skeyti would send an open order again behind strigoi's back.
 - **Beat only from the loop that does the work, and in `watch` only if `Plant.is_well`** (ADR 0003).
 - Confirm a message to the server only after its content is in the journal. The session is clean, so nothing unconfirmed comes back: whatever a new life must hear is retained or asked again.
@@ -40,4 +42,4 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi 
 - `loop` without an exit has no type: use `while true` in a function that returns something.
 - A field default cannot use a constant or another struct's defaults (`unsupported const_call`).
 - A `type` alias needs a rule after `where`, so there is no short name for a long channel type.
-- With `caps`, all six libraries fit in one program with two grants: `skeyti` to `tls` and `strigoi` to `kv`, both `.Fs`.
+- With `caps`, all seven libraries fit in one program with three grants: `skeyti` to `tls` and `strigoi` to `kv`, both `.Fs`, and `vircolac` to `schedule`, `.Clock`.

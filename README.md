@@ -1,6 +1,6 @@
 # sfandrei
 
-A sample application for Blood that needs six libraries at once. It forecasts the electricity load of a few sites and calls a site's battery before its grid connection is full, and it goes on doing that while parts of it crash, trap and hang.
+A sample application for Blood that needs seven libraries at once. It forecasts the electricity load of a few sites and calls a site's battery before its grid connection is full, and it goes on doing that while parts of it crash, trap and hang.
 
 **Experimental.** Blood is early pre-alpha, and so are these packages. The model is trained on made-up data. Do not use this to control real equipment.
 
@@ -8,14 +8,15 @@ The name: the night of *Sfântul Andrei*, 30 November, is when the strigoi walk 
 
 | | What it does here |
 |---|---|
-| [skeyti](https://github.com/aoprisan/skeyti) | MQTT: the only way in and out |
+| [skeyti](https://github.com/aoprisan/skeyti) | MQTT: the only way between the processes, the meters and the batteries |
 | [kvisl](https://github.com/aoprisan/kvisl) | streams: an average for each meter, meters that fell silent, changes only |
 | [leikari](https://github.com/aoprisan/leikari) | one supervised actor for each site |
 | [transilvania](https://github.com/aoprisan/transilvania) | the forecast: a low, a middle and a high load for the next hour |
 | [strigoi](https://github.com/aoprisan/strigoi) | the activation: a journal of steps that outlives the process |
-| [draculea](https://github.com/aoprisan/draculea) | a father that kills and restarts the two processes |
+| [draculea](https://github.com/aoprisan/draculea) | a father that kills and restarts the processes |
+| [vircolac](https://github.com/aoprisan/vircolac) | NATS: the control room asks, and gets an answer or knows that it got none |
 
-**[A picture book of the six libraries](https://aoprisan.github.io/sfandrei/)** shows what each can do, how they fit together and where they overlap. It is one [file](docs/index.html) that needs nothing else, so it also works offline.
+**[A picture book of the seven libraries](https://aoprisan.github.io/sfandrei/)** shows what each can do, how they fit together and where they overlap. It is one [file](docs/index.html) that needs nothing else, so it also works offline.
 
 ## How it fits together
 
@@ -26,13 +27,17 @@ sfandrei (father)                                           draculea
  │          skeyti  and silences  each site                   only
  │                  kvisl         leikari      transilvania   kvisl
  │
- └─ act     need ─▶ reserve ─▶ approval? ─▶ discharge ─▶ delivered? ─▶ settle
-                    strigoi, and skeyti for every arrow to the outside
+ ├─ act     need ─▶ reserve ─▶ approval? ─▶ discharge ─▶ delivered? ─▶ settle
+ │                  strigoi, and skeyti for every arrow to the outside
+ │
+ └─ desk    question ◀─▶ how things stand,       only with NATS_URL
+            vircolac     or why not
 ```
 
 - **`watch` remembers nothing.** It may die at any time: a few seconds later it knows everything again.
 - **`act` remembers everything**, on disk. It may die at any time as well: it goes on where it was.
-- **They only talk over MQTT**, so neither can take the other down with it.
+- **`desk` decides nothing.** It passes answers on to `act`, and says so if that is not possible.
+- **They only talk over MQTT**, so none can take another down with it.
 - **A need has a name made from its site and its hour**, such as `north-499590`. However often it is said, it is one run.
 
 ## Topics
@@ -50,13 +55,27 @@ Under `andrei/`. Readings are plain numbers, the rest is JSON.
 | `act` | `SITE/reservation` | `{"run":"north-499590","kw":31,"state":"held"}`, then `settled` or `released` |
 | `act` | `SITE/discharge` | `{"run":"north-499590","kw":31}`: an order, at QoS 2 and never retained |
 | battery | `SITE/battery` | `{"run":"north-499590","kw":31}`: what it did, retained |
-| both | `watch`, `act` | `online` or `offline`, the second one also when the program dies |
+| each son | `watch`, `act`, `desk` | `online` or `offline`, the second one also when the program dies |
+
+## Requests
+
+With `NATS_URL`, the control room can ask over NATS instead of watching topics. `desk` replies with, for example, `{"ok":false,"why":"nobody asks that now","now":{...}}`, where `now` is the activation. `ok` means that the MQTT server has the answer.
+
+If there is no desk, NATS says so at once. If `desk` or the server dies or hangs in the middle of a request, there is no reply: in two storms of 10 minutes that was 12 of 895 requests. Then ask again. Saying the same answer twice does no harm.
+
+| Subject | Payload |
+|---|---|
+| `andrei.SITE.ask` | anything |
+| `andrei.SITE.approval`, `andrei.SITE.verdict` | the same as over MQTT |
+| `andrei.SITE.activation` | not a request: each new activation, for whoever listens |
+
+`sfandrei ask NATS_URL SITE [yes|no|happened|nothing]` does it from a shell. It asks first, so nobody has to copy the name of a run.
 
 ## Try it
 
 ```sh
 just setup      # install Blood 0.0.25
-just night      # needs mosquitto and its clients
+just night      # needs mosquitto, its clients and nats-server
 just storm      # the same, and Python 3 on Linux
 ```
 
@@ -65,11 +84,11 @@ just storm      # the same, and Python 3 on Linux
 1. The forecast crosses the limit, and two sites ask for their battery.
 2. An actor crashes, the process traps, and an actor hangs. Three deaths, and each time somebody else notices.
 3. The operator says yes. The order goes out, and `act` hangs before it can write that down. Its next life does not guess: it finds the battery's report. The battery is told once.
-4. The operator says no at the other site, and the reservation is given back.
+4. The control room's NATS server dies and comes back, and only `desk` cares. Then the operator says no at the other site over NATS, and the reservation is given back.
 5. The broker is killed and forgets everything. It is told again.
 6. The meters go silent. The model goes on with less, and its band gets wider.
 
-`just storm` has no story. For 45 seconds, or as many as you say, it kills, stops and haunts the sons, the father and the broker at random, and cuts the line between them, most often just when an order is on it. It plays the forecast, the operator and batteries that obey everything. Then it gets calm, every activation has to come to its right end, and no battery may have been told twice. If it fails it prints its seed: `just storm 45 SEED` gives a similar storm.
+`just storm` has no story. For 45 seconds, or as many as you say, it kills, stops and haunts the sons, the father and both servers at random, and cuts the line between them, most often just when an order is on it. It plays the forecast, batteries that obey everything, and an operator who speaks MQTT or NATS. Then it gets calm, every activation has to come to its right end, and no battery may have been told twice. If it fails it prints its seed: `just storm 45 SEED` gives a similar storm.
 
 By hand:
 
@@ -79,6 +98,14 @@ mosquitto -p 1883 &
 ./sfandrei world 127.0.0.1:1883 north=430 east=300 &     # pretend meters and batteries
 HOUR=12 WINDOW_MS=1000 ./sfandrei 127.0.0.1:1883 journal north east
 mosquitto_sub -t 'andrei/+/activation' -v                  # in a second terminal
+```
+
+With a control room, too:
+
+```sh
+nats-server -a 127.0.0.1 &
+NATS_URL=nats://127.0.0.1 HOUR=12 WINDOW_MS=1000 ./sfandrei 127.0.0.1:1883 journal north east
+./sfandrei ask nats://127.0.0.1 north yes                  # in a second terminal
 ```
 
 Settings come from the environment:
@@ -92,27 +119,29 @@ Settings come from the environment:
 | `UTC_OFFSET`, `HOUR` | 0, none | hours ahead of UTC; pretend it is always this hour |
 | `MODEL` | `model/load.json` | a model with the same four columns |
 | `MQTT_USER`, `MQTT_PASSWORD` | none | |
+| `NATS_URL` | none | the control room's server, such as `nats://user:password@host`; without it there is no `desk` |
 | `HAUNTED` | none | with `1`, `andrei/SITE/haunt` takes `crash`, `trap` or `hang`, and `act` hangs after every order |
 
 To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle journal --run north-499590`. `act` holds the journal only for moments. Should the two meet, `act` starts over.
 
 ## What is checked
 
-- 29 tests: the messages, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
+- 33 tests: the messages, what the desk passes on and what it refuses, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
 - The forecast against 100 answers of XGBoost itself, to the last bit.
-- `just night`: the whole program against a real Mosquitto. CI runs it as well.
+- `just night`: the whole program against a real Mosquitto and a real NATS server. CI runs it as well.
 - `just storm`: 45 seconds in CI, an hour every night. Three faults came to light while it was written, and each has a test now: a verdict that came late settled the next doubt and had a battery told twice; nobody heard how a run ended if `act` died right then; and with some hundreds of old runs in the journal, `act` took so long to start that its father killed it every time.
-- Three guarantees were taken out one at a time to see a test fail: the order as `.Once`, the beat that asks leikari first, and the report that settles a doubt. The storm fails too without the `.Once`, without the `since` of a verdict, and without the last word of the next life.
+- Three guarantees were taken out one at a time to see a test fail: the order as `.Once`, the beat that asks leikari first, and the report that settles a doubt. The storm fails too without the `.Once`, without the `since` of a verdict, without the last word of the next life, and with a desk that says "ok" but passes nothing on.
 
 ## Limits
 
 - **"Told once" is a promise of this program, not of the world.** The order goes out at QoS 2, and [skeyti names one case](https://github.com/aoprisan/skeyti#limits) that MQTT leaves open. A battery should still know its runs.
 - **A person can be wrong.** If the verdict on a doubt is "it did not happen" and it did, the battery is told twice.
-- **Whoever may publish to the server can approve.** There is no TLS and no check of who answers.
+- **Whoever may publish to either server can approve.** There is no TLS and no check of who answers, so give both servers accounts and keep them off open networks.
 - **The forecast is simple.** It shifts the model's answer by today's error. The model has never seen real data.
 - **Only the actors are watched for hanging**, not the threads of the streams.
 - **One activation at a time for each battery.** The next one waits.
-- **If one son dies too often, both go**, with exit code 1. Something outside, such as systemd, has to take it from there.
+- **If one son dies too often, all go**, with exit code 1. Something outside, such as systemd, has to take it from there.
+- **News over NATS can be missed.** Core NATS keeps nothing for whoever is away. They can ask.
 - **`act` forgets an ended run after a day.** Whoever wants to keep the chronicle has to copy it.
 - One thread for each site, so at most 20 sites.
 

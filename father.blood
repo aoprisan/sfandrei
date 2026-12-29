@@ -1,8 +1,8 @@
-/// The father: keeps `watch` and `act` alive, each by itself. It does nothing else, so there is little in it
+/// The father: keeps `watch`, `act` and, if there is a control room, `desk` alive, each by itself. It does nothing else, so there is little in it
 /// that could break.
 namespace sfandrei
 
-const SONS: [str; 2] = ["watch", "act"]
+const SONS: [str; 3] = ["watch", "act", "desk"]
 
 /// Keeps one son. The father's own policy is wider than leikari's: whatever comes here has already been too
 /// much for that.
@@ -26,7 +26,7 @@ priv fn keep(name: str, args: Vec<str>, me: str, s: Settings, stop: std.sync.Ato
     fate is .Deposed(_)
 }
 
-/// Until a signal, or until one of the sons has died too often. Then the other has to go as well: half of
+/// Until a signal, or until one of the sons has died too often. Then the others have to go as well: a part of
 /// this program would look like all of it. Answers the exit code.
 pub fn father(args: Vec<str>, s: Settings, signals: std.sys.SignalWatcher) -> u8
     needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
@@ -34,16 +34,17 @@ pub fn father(args: Vec<str>, s: Settings, signals: std.sys.SignalWatcher) -> u8
     let me = std.sys.Process.self_path() catch { std.sys.IoError { kind, .. } => { complain("father", kind.message()); return FAILED } }
     let stop = std.sync.Atomic.new(false)
     let gone = std.sync.Atomic.new(0u64)
+    let count: u64 = if s.nats.is_some() { 3 } else { 2 }
     let well = scope {
         let sons = Vec.new_linear<std.tasks.Task<bool, std.tasks.NoError>>()
-        for i in 0..2u64 {
+        for i in 0..count {
             sons.push_linear(fork {
                 let well = keep(SONS[i], args, me, s, stop)
                 let _ = gone.fetch_add(1, .SeqCst)
                 well
             })
         }
-        while gone.load(.SeqCst) < 2 {
+        while gone.load(.SeqCst) < count {
             if is_asked(signals) || gone.load(.SeqCst) > 0 { stop.store(true, .SeqCst) }
             std.sys.Clock.sleep(std.time.millis(50))
         }

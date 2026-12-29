@@ -11,11 +11,16 @@ Package {
         Dep { name: "draculea", source: .Git { url: "https://github.com/aoprisan/draculea.git", tag: "v0.1.1" }, caps: [.Clock, .Process, .Scheduler, .Stdio] }
         Dep { name: "strigoi", source: .Git { url: "https://github.com/aoprisan/strigoi.git", tag: "v0.4.0", path: "lib" }, caps: [.Fs, .Clock, .Random] }
         Dep { name: "transilvania", source: .Git { url: "https://github.com/aoprisan/transilvania.git", tag: "v0.2.0" } }
+        // Not tagged yet.
+        Dep { name: "vircolac", source: .Git { url: "https://github.com/aoprisan/vircolac.git", rev: "f97fe8c60885fc3e99e4ca542b6259d2c3d9074f", path: "core" }, caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "vircolac.nats", source: .Git { url: "https://github.com/aoprisan/vircolac.git", rev: "f97fe8c60885fc3e99e4ca542b6259d2c3d9074f", path: "nats" }, caps: [.Clock, .Net, .Random, .Scheduler] }
     ]
-    // What two of them hand on: the disk to strigoi's store, and the machine's certificates to skeyti's TLS, which we do not use.
+    // What three of them hand on: the disk to strigoi's store, the machine's certificates to skeyti's TLS, which we do not
+    // use, and the clock to vircolac's schedule.
     grants: [
         Grant { via: ["skeyti", "tls"], caps: [.Fs] }
         Grant { via: ["strigoi", "kv"], caps: [.Fs] }
+        Grant { via: ["vircolac", "schedule"], caps: [.Clock] }
     ]
     test_deps: [Dep { name: "verify", source: .Blood }]
 }

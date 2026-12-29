@@ -4,8 +4,8 @@
     tools/storm.py [SECONDS] [SEED]
 
 It starts sfandrei against a Mosquitto of its own and plays everybody else: the forecast that calls for a
-battery, the operator, and batteries that obey every order they hear. Meanwhile it kills, stops and haunts
-the sons, the father and the server, and cuts the line between them. It fails if
+battery, the operator, and batteries that obey every order they hear. The operator speaks MQTT or, through `desk`, NATS, and
+in the calm only NATS. Meanwhile it kills, stops and haunts the sons, the father and the servers, and cuts the line between them. It fails if
 
 - a battery is told twice, or without a yes
 - a run ends in another way than the operator and the battery said, or never ends once it is calm
@@ -14,8 +14,9 @@ the sons, the father and the server, and cuts the line between them. It fails if
 - the father has more file descriptors or memory than after the warm-up
 
 The seed fixes what the storm decides to do, but not how fast the programs are: the same seed gives a similar
-storm, not the same one. Needs mosquitto, its clients, and /proc. With BINARY it takes that program and builds
-none, PORT is the server's, and KEEP is a file for the log.
+storm, not the same one. Needs mosquitto, its clients, nats-server (or NATS_SERVER=/path/to/it), and /proc. With BINARY it takes that program and builds
+none, PORT is the server's, NATS_PORT that of the
+other one, and KEEP is a file for the log.
 """
 import json, os, random, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 
@@ -23,6 +24,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SECONDS = int(sys.argv[1]) if len(sys.argv) > 1 else 45
 SEED = int(sys.argv[2]) if len(sys.argv) > 2 else int(time.time())
 PORT = os.environ.get("PORT", "18986")
+NATS_PORT = int(os.environ.get("NATS_PORT", int(PORT) + 1000))
 SITES = ["b%d" % i for i in range(6)]
 APPROVAL, DELIVERY = 12.0, 12.0
 # Every round has a journal of its own, and ends with a calm in which all accounts are settled.
@@ -183,6 +185,52 @@ class Line:
             s.close()
 
 
+class Room:
+    """The control room: a NATS server, and an operator who asks and waits for the answer."""
+
+    def start(self):
+        out = open(os.path.join(work, "nats"), "a")
+        self.process = subprocess.Popen([os.environ.get("NATS_SERVER", "nats-server"), "-a", "127.0.0.1", "-p", str(NATS_PORT)], stdout=out, stderr=out)
+
+    def put(self, topic, payload):
+        threading.Thread(target=self.wait, args=(topic.replace("/", "."), json.dumps(payload).encode()), daemon=True).start()
+
+    def wait(self, subject, body):
+        try:
+            count("desk: " + self.request(subject, body))
+        except (OSError, ValueError) as e:
+            count("desk: " + ("no answer" if isinstance(e, OSError) else "no sense"))
+            if isinstance(e, ValueError):
+                problem("the desk answered %s" % e)
+
+    def request(self, subject, body):
+        with socket.create_connection(("127.0.0.1", NATS_PORT), 2) as s:
+            s.settimeout(2.5)
+            s.sendall(b'CONNECT {"verbose":false,"headers":true,"no_responders":true}\r\nSUB _INBOX.x.%d 1\r\nPUB %s _INBOX.x.%d %d\r\n%s\r\n'
+                      % (id(s), subject.encode(), id(s), len(body), body))
+            f = s.makefile("rb")
+            while True:
+                head = f.readline()
+                if not head:
+                    raise OSError("closed")
+                if head.startswith(b"HMSG"):
+                    return "nobody there"
+                if head.startswith(b"MSG"):
+                    text = f.read(int(head.split()[-1]))
+                    answer = json.loads(text)
+                    return "ok" if answer["ok"] else "refused, " + answer["why"]
+                if head.startswith(b"PING"):
+                    s.sendall(b"PONG\r\n")
+
+
+def speak(topic, payload):
+    """The operator says something, one way or the other."""
+    if not stormy or dice.random() < 0.5:
+        room.put(topic, payload)
+    else:
+        say(topic, payload)
+
+
 reported = {}
 
 
@@ -282,7 +330,7 @@ def outside(slot):
                 if now - run.since < 0.2:
                     continue
                 run.said_yes = run.said_yes or run.answer == "yes"
-                say("andrei/%s/approval" % site, {"run": run.name, "yes": run.answer == "yes"})
+                speak("andrei/%s/approval" % site, {"run": run.name, "yes": run.answer == "yes"})
                 # The moment that matters most: kill it while the order is on its way.
                 if run.answer == "yes" and stormy and dice.random() < 0.35:
                     strike_soon()
@@ -291,7 +339,7 @@ def outside(slot):
                 if now - run.since < 2.0 or not broker.up or now - broker_since[0] < 2.0:
                     continue
                 verdict = {"run": run.name, "since": since, "happened": run.orders > 0}
-                say("andrei/%s/verdict" % site, verdict)
+                speak("andrei/%s/verdict" % site, verdict)
                 run.verdict = verdict
                 # The order goes out again, and may be in doubt again.
                 if not verdict["happened"] and stormy and dice.random() < 0.6:
@@ -313,7 +361,7 @@ def processes():
             continue
         if args[0].decode(errors="replace") == binary and state not in "ZX":
             role = args[1].decode()
-            found.append((int(pid), int(parent), role if role in ("watch", "act") else "father"))
+            found.append((int(pid), int(parent), role if role in ("watch", "act", "desk") else "father"))
     return found
 
 
@@ -342,7 +390,8 @@ def count(what):
 class Father:
     def start(self):
         env = dict(os.environ, HOUR="12", LIMIT_KW="100000", WINDOW_MS="400", PATIENCE_MS="2500", SILENCE_MS="1500",
-                   APPROVAL_MS=str(int(APPROVAL * 1000)), DELIVERY_MS=str(int(DELIVERY * 1000)))
+                   APPROVAL_MS=str(int(APPROVAL * 1000)), DELIVERY_MS=str(int(DELIVERY * 1000)),
+                   NATS_URL="nats://127.0.0.1:%d" % NATS_PORT)
         env.pop("HAUNTED", None)
         # Then `act` hangs after every order, so all of them end up in doubt.
         self.haunted = stormy and dice.random() < 0.4
@@ -396,9 +445,20 @@ class Father:
 
 
 def strike_at_random():
-    what = dice.choices(["act", "watch", "haunt", "cut", "server dies", "server hangs", "father dies", "father leaves"], [5, 3, 4, 4, 2, 2, 1, 1])[0]
-    if what in ("act", "watch"):
+    what = dice.choices(["act", "watch", "desk", "room dies", "room hangs", "haunt", "cut", "server dies", "server hangs", "father dies", "father leaves"], [5, 3, 3, 2, 2, 4, 4, 2, 2, 1, 1])[0]
+    if what in ("act", "watch", "desk"):
         strike(what, dice.choice([signal.SIGKILL, signal.SIGSTOP]))
+    elif what == "room dies":
+        count(what)
+        room.process.kill()
+        room.process.wait()
+        time.sleep(dice.uniform(0, 1.5))
+        room.start()
+    elif what == "room hangs":
+        count(what)
+        room.process.send_signal(signal.SIGSTOP)
+        time.sleep(dice.uniform(0.2, 2.5))
+        room.process.send_signal(signal.SIGCONT)
     elif what == "haunt":
         if father.haunted:
             how = dice.choice(["crash", "trap", "hang"])
@@ -500,7 +560,7 @@ def summary():
 calling = stormy = False
 round_number = 0
 broker_since = [0.0]
-broker, line, father = Broker(), Line(), Father()
+broker, room, line, father = Broker(), Room(), Line(), Father()
 code = 1
 tell("seed %d, %d s" % (SEED, SECONDS))
 try:
@@ -509,10 +569,11 @@ try:
     else:
         subprocess.run(["blood", "build", "sfandrei.main", "-o", binary], cwd=HERE, check=True, stdout=subprocess.DEVNULL)
     broker.start()
+    room.start()
     slot = [0]
     for round_number in range(1, ROUNDS + 1):
         storm(slot)
-    if SECONDS >= 30 and not all(sum(getattr(r, what) for r in runs.values()) for what in ("orders", "doubts")):
+    if SECONDS >= 30 and not all(sum(getattr(r, what) for r in runs.values()) for what in ("orders", "doubts")) or SECONDS >= 30 and not counts.get("desk: ok"):
         raise Failed("the storm was too weak to prove anything")
     tell("; ".join("%s: %d" % kv for kv in sorted(counts.items())))
     tell("ok: no battery was told twice")
@@ -528,7 +589,7 @@ except (Failed, subprocess.CalledProcessError) as why:
         print("\n".join(about[-20:] + ["..."] + lines[-30:]), file=sys.stderr)
 finally:
     stormy = False
-    for p in [father, broker]:
+    for p in [father, broker, room]:
         if getattr(p, "process", None) and p.process.poll() is None:
             p.process.kill()
     if broker.ear:

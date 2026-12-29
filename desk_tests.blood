@@ -1,0 +1,53 @@
+namespace sfandrei.tests
+
+fn at_desk(stage: str, since: i64, act: str) -> sfandrei.Board {
+    let b = sfandrei.Board.new(names())
+    let _ = b.note(from("andrei/act", act, true))
+    let a = sfandrei.Activation { run: "north-7", kw: 9, stage: stage.clone(), ask: "", since }
+    assert b.note(from("andrei/north/activation", std.json.encode(a), true)) == .Some(0)
+    b
+}
+
+fn why(t: sfandrei.Task) -> str { if t is .Refuse { why, .. } { why.clone() } else { "" } }
+
+test "the desk passes on an answer that somebody waits for, word for word as over MQTT" {
+    let yes = "{\"run\":\"north-7\",\"yes\":true}"
+    let task = at_desk("asking", 0, "online").read("andrei.north.approval", std.bytes.of_str(yes))
+    assert task is .Pass { .. }
+    if task is .Pass { site, out } {
+        assert site == 0 && out.topic == "andrei/north/approval"
+        assert sfandrei.decode_request(names(), from(out.topic, out.payload, false)) == .Ok(.Approved(sfandrei.Approval { run: "north-7", yes: true }))
+    }
+    let verdict = "{\"run\":\"north-7\",\"since\":5,\"happened\":false}"
+    assert at_desk("in doubt", 5, "online").read("andrei.north.verdict", std.bytes.of_str(verdict)) is .Pass { .. }
+}
+
+test "what act would ignore in silence, the desk refuses by name" {
+    let yes = std.bytes.of_str("{\"run\":\"north-7\",\"yes\":true}")
+    assert why(at_desk("done", 0, "online").read("andrei.north.approval", yes)) == "nobody asks that now"
+    assert why(at_desk("asking", 0, "online").read("andrei.north.approval", b"{\"run\":\"north-8\",\"yes\":true}")) == "nobody asks that now"
+    // The verdict on a doubt that is over already.
+    assert why(at_desk("in doubt", 5, "online").read("andrei.north.verdict", b"{\"run\":\"north-7\",\"since\":4,\"happened\":true}")) == "that is not in doubt now"
+    // MQTT would take it, and nobody would ever hear it.
+    assert why(at_desk("asking", 0, "offline").read("andrei.north.approval", yes)) == "act is away, say it again later"
+}
+
+test "the desk passes on nothing but answers" {
+    let b = at_desk("asking", 0, "online")
+    assert why(b.read("andrei.north.need", b"{\"run\":\"north-7\",\"kw\":9}")) == "no such request"
+    assert why(b.read("andrei.north.order", b"{}")) == "no such request"
+    assert why(b.read("andrei.west.approval", b"{}")) == "no such site"
+    assert why(b.read("andrei.north", b"")) == "no such site"
+    assert why(b.read("andrei.north/approval.x", b"")) != ""
+    assert b.read("andrei.north.approval", b"\xff\x00{") is .Refuse { .. }
+    assert b.read("andrei.south-2.ask", b"\xff") == .Tell { site: 1 }
+}
+
+test "the desk only believes an activation of its own site, and tells news once" {
+    let b = at_desk("asking", 0, "online")
+    let same = std.json.encode(b.now(0))
+    assert b.note(from("andrei/north/activation", same, true)) == .None
+    assert b.note(from("andrei/south-2/activation", same, true)) == .None
+    assert b.note(from("andrei/north/activation", "{", true)) == .None
+    assert b.now(0).stage == "asking" && b.now(1).run == ""
+}
