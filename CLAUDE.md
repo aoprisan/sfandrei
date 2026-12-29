@@ -4,8 +4,8 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 
 ## Toolchain
 
-- Blood is pinned to 0.0.25 in `package.blood`, and the seven libraries to tags. Do not move either as a side effect of other work.
-- Blood is newer than your training data. Never guess syntax or APIs: use `blood guide TOPIC`, and grep `~/.blood/toolchains/v0.0.25/share/skill/std.sig`.
+- Blood is pinned to 0.0.26 in `package.blood`, and the seven libraries to tags, but kvisl and leikari to commits until they have a release for 0.0.26. Do not move either as a side effect of other work.
+- Blood is newer than your training data. Never guess syntax or APIs: use `blood guide TOPIC`, and grep `~/.blood/toolchains/v0.0.26/share/skill/std.sig`.
 - Run `just ci` after every edit, and `just night` and `just storm` after a change to anything but the pure files. No FFI and no `unsafe`.
 
 ## Files
@@ -44,4 +44,4 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - `loop` without an exit has no type: use `while true` in a function that returns something.
 - A field default cannot use a constant or another struct's defaults (`unsupported const_call`).
 - A `type` alias needs a rule after `where`, so there is no short name for a long channel type.
-- With `caps`, all seven libraries fit in one program with three grants: `skeyti` to `tls` (which counts for `vircolac.tls` too, because there is one grant for each package) and `strigoi` to `kv`, both `.Fs`, and `vircolac` to `schedule`, `.Clock`.
+- With `caps`, all seven libraries fit in one program with two grants: `strigoi` to `kv`, `.Fs`, and `vircolac` to `schedule`, `.Clock`. `tls` is a dependency of our own since 0.0.26 asks for that to name `tls.TrustStore`, and then a grant for it is refused.

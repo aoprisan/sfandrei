@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- For Blood 0.0.26. kvisl and leikari are taken from commits, because they have no release for it yet.
+- **May break:** Blood's `kv` rejects table files that 0.0.25 wrote. Before you upgrade, let `act` finish what is open, and start with an empty journal.
+
 ## 0.1.0, 29 December 2026
 
 The first release. It needs Blood 0.0.25.
