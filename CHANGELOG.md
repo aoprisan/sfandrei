@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.5.0, 29 December 2026
 
-The plant knows who said yes.
+The plant knows who said yes. It still needs Blood 0.0.26, and the libraries are the same. **Read "Coming from 0.4.0" before you upgrade: the program and the rules of the NATS server have to change together.**
 
 **What is new.**
 
@@ -14,6 +14,14 @@ The plant knows who said yes.
 - **Take the new `tools/nats.conf`, or what `tools/operators.sh` prints, together with the program.** With the old one everybody can still ask, but the server refuses every answer that has a name.
 - **Bring `ask` and `panel` up to date as well**, wherever they run. The new rules refuse the answers of 0.4.0, because those have no name.
 - The journal needs nothing. **Going back is different:** 0.4.0 cannot read a signed answer. It calls that run stuck, and tells no battery.
+
+**What is open.** Everything from 0.4.0 and before, below, but for the shared login, and:
+
+- A name is as safe as its login. Whoever has the link to somebody's page answers as them.
+- Without accounts at the NATS server, or with rules of your own that allow it, an answer without a name still counts.
+- Who judged a doubt or started an actor over is only in the log, not in the journal.
+
+**How it was tested.** 65 tests; the scripted night, where `act` dies right after ana said yes and her name is still there, and where ben tries to sign as ana; a storm of 45 seconds in which no battery was told twice; the control room and the flow in Chromium; this version with the NATS rules of 0.4.0, and `ask` of 0.4.0 with the new ones; and the journal of each version with the other.
 
 ## 0.4.0, 29 December 2026
 
