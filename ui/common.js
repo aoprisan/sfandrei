@@ -1,5 +1,5 @@
 'use strict'
-// What the control room and the flow share: the way to `sfandrei panel`, the words for each stage, and the question
+// What the pages share: the way to `sfandrei panel`, the words for each stage, and the question
 // before anything is sent. Both pages have a `look` that asks for the newest state.
 const $ = id => document.getElementById(id)
 const OLD = 10000
@@ -80,9 +80,10 @@ function sure(s, w) {
   $('sure').showModal()
   $('sure-no').focus()
 }
-$('sure-no').addEventListener('click', () => $('sure').close())
-$('sure').addEventListener('close', () => { asked = null })
-$('sure-yes').addEventListener('click', async () => {
+// Only a page that can send something has the question.
+$('sure-no')?.addEventListener('click', () => $('sure').close())
+$('sure')?.addEventListener('close', () => { asked = null })
+$('sure-yes')?.addEventListener('click', async () => {
   const { site, run, since, word } = asked
   $('sure').close()
   try {

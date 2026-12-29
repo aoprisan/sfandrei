@@ -96,12 +96,13 @@ test "the page refuses answers that make no sense, or that would have to wait" {
 // `http.call` can bring in tasks that only the VM runs, so `blood test --release` has to leave this one out.
 @tag("vm")
 test "only whoever has the key gets anything from the page, and only under our own name" {
-    let files = sfandrei.Files { html: "<p>", css: "p{}", js: "1", common: "3", flow_html: "<b>", flow_css: "b{}", flow_js: "2" }
+    let files = sfandrei.Files { html: "<p>", css: "p{}", js: "1", common: "3", flow_html: "<b>", flow_css: "b{}", flow_js: "2", whatif_html: "<i>", whatif_css: "i{}", whatif_js: "4" }
+    let oracle = sfandrei.Oracle { model: .None, battery: 100, ahead: 0 }
     let here = "Host: 127.0.0.1:8080\r\n"
     let key = "${here}Authorization: Bearer secret\r\n"
     provide { std.sys.Clock.Live, sfandrei.Glass.Pane(names()) } {
         sfandrei.Glass.reach("", S)
-        provide { sfandrei.App(files, 8080, "secret") } {
+        provide { sfandrei.App(files, 8080, "secret", oracle) } {
             assert http.call(.Get, "/", here).status == 200
             assert http.call(.Get, "/", here).header("content-security-policy") is .Some(p) && p.contains("frame-ancestors 'none'") && !p.contains("unsafe")
             assert http.call(.Get, "/", "Host: evil.example:8080\r\n").status == 421
@@ -112,6 +113,11 @@ test "only whoever has the key gets anything from the page, and only under our o
             assert http.call(.Get, "/flow", here).status == 200 && http.call(.Get, "/api/flow", here).status == 401
             assert http.call(.Get, "/api/flow?after=3", key).status == 200
             assert http.call(.Get, "/api/answer", key).status == 405
+            let day = "/api/day?site=0&temperature=5&cloud=50"
+            assert http.call(.Get, "/whatif", here).status == 200 && http.call(.Get, day, here).status == 401
+            assert http.call(.Get, "/api/day?site=0", key).status == 400 && http.call(.Get, "/api/day?site=9&temperature=5&cloud=50", key).status == 404
+            // This one has no model.
+            assert http.call(.Get, day, key).status == 409
             let yes = std.json.encode(wish("a", "north", "yes"))
             assert http.call(.Post, "/api/answer", here, yes).status == 401
             assert sfandrei.Glass.next().is_none()

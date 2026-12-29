@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="dark light">
+<title>sfandrei what if</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="whatif.css">
+<script src="common.js" defer></script>
+<script src="whatif.js" defer></script>
+</head>
+<body>
+<header>
+  <svg class="moon" viewBox="0 0 40 40" aria-hidden="true"><path d="M27 4a16.5 16.5 0 1 0 9 22A14 14 0 0 1 27 4z"/></svg>
+  <h1>sfandrei <span>what if</span></h1>
+  <nav aria-label="Pages"><a href="./">Control room</a><a href="flow">Flow</a><a href="whatif" aria-current="page">What if</a></nav>
+</header>
+<main>
+  <p id="alert" class="alert" role="alert" hidden></p>
+  <section class="top">
+    <p id="headline" class="headline" aria-live="polite">Looking for the sites…</p>
+    <p id="sub" class="sub"></p>
+  </section>
+  <section class="wishes" aria-label="The weather to ask about">
+    <div id="names" class="names" role="group" aria-label="Site"></div>
+    <label>Temperature <output id="degrees"></output><input id="temperature" type="range" min="-10" max="26" step="1"></label>
+    <label>Clouds <output id="percent"></output><input id="cloud" type="range" min="0" max="100" step="5"></label>
+    <button type="button" id="present">Weather now</button>
+  </section>
+  <figure>
+    <svg id="day" class="plot" role="img" tabindex="0"></svg>
+    <p id="tip" class="tip" hidden></p>
+    <figcaption><ul class="key"><li class="k-range">Likely range</li><li class="k-over">Over the limit</li><li class="k-mid">Most likely</li><li class="k-now">Top of the range in the weather now</li></ul></figcaption>
+  </figure>
+  <p class="sub note">This assumes the same weather for the whole day, and a model that is wrong by as much as it is now. Nothing here is sent to anybody, and no battery hears of it.</p>
+  <details><summary>The day as numbers</summary><table><thead><tr><th>Hour</th><th>Range</th><th>Most likely</th><th>Battery</th></tr></thead><tbody id="rows"></tbody></table></details>
+</main>
+</body>
+</html>

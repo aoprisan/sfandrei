@@ -7,6 +7,8 @@
 /// GET  /flow              the page that draws what goes by, with /flow.css and /flow.js. Both share /common.js
 /// GET  /api/state         a Page (panel.blood), about once a second
 /// GET  /api/flow?after=N  a Flow (traffic.blood) with every move after number N
+/// GET  /whatif            the page that asks for a day in other weather, with /whatif.css and /whatif.js
+/// GET  /api/day?site=0&temperature=-5&cloud=80    a DayAhead (day.blood). It is only calculated, here in the panel
 /// POST /api/answer        a Wish: put on its way, and what became of it is in the next state
 /// ```
 ///
@@ -53,8 +55,11 @@ layer Glass.Pane(names: Vec<str>): Glass {
     fn is_over() -> bool { std.sync.Shared.with_mutex(over, { o => o }) }
 }
 
-/// The files of the two pages, read once. `flow.css` comes on top of `app.css`.
-pub struct Files { pub html: str, pub css: str, pub js: str, pub common: str, pub flow_html: str, pub flow_css: str, pub flow_js: str }
+/// What it takes to answer `/api/day`: the model that `watch` has, unless somebody gave this program another one.
+pub struct Oracle { pub model: Option<transilvania.BandForest>, pub battery: i64, pub ahead: i64 }
+
+/// The files of the three pages, read once. `flow.css` and `whatif.css` come on top of `app.css`.
+pub struct Files { pub html: str, pub css: str, pub js: str, pub common: str, pub flow_html: str, pub flow_css: str, pub flow_js: str, pub whatif_html: str, pub whatif_css: str, pub whatif_js: str }
 
 priv fn dressed(move r: http.Response, kind: str) -> http.Response {
     r.with_content_type(kind)
@@ -67,7 +72,7 @@ priv fn dressed(move r: http.Response, kind: str) -> http.Response {
 
 priv fn refuse(status: u16, why: str) -> http.Response { dressed(http.Response.error_json(status, "refused", why), "application/json") }
 
-layer App(files: Files, port: u16, secret: str): http.App needs { Glass, std.sys.Clock } {
+layer App(files: Files, port: u16, secret: str, oracle: Oracle): http.App needs { Glass, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 0)?
         b.add(.Get, "/app.css", 1)?
@@ -79,6 +84,10 @@ layer App(files: Files, port: u16, secret: str): http.App needs { Glass, std.sys
         b.add(.Get, "/flow.js", 7)?
         b.add(.Get, "/api/flow", 8)?
         b.add(.Get, "/common.js", 9)?
+        b.add(.Get, "/whatif", 10)?
+        b.add(.Get, "/whatif.css", 11)?
+        b.add(.Get, "/whatif.js", 12)?
+        b.add(.Get, "/api/day", 13)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -94,12 +103,24 @@ layer App(files: Files, port: u16, secret: str): http.App needs { Glass, std.sys
             6 => return dressed(http.Response.text(200, files.flow_css.clone()), "text/css; charset=utf-8"),
             7 => return dressed(http.Response.text(200, files.flow_js.clone()), "text/javascript; charset=utf-8"),
             9 => return dressed(http.Response.text(200, files.common.clone()), "text/javascript; charset=utf-8"),
+            10 => return dressed(http.Response.text(200, files.whatif_html.clone()), "text/html; charset=utf-8"),
+            11 => return dressed(http.Response.text(200, files.whatif_css.clone()), "text/css; charset=utf-8"),
+            12 => return dressed(http.Response.text(200, files.whatif_js.clone()), "text/javascript; charset=utf-8"),
             _ => (),
         }
         let said = req.bearer() ?? ""
         if !std.crypto.ct_eq(std.bytes.of_str(said), std.bytes.of_str(secret)) { return refuse(401, "open the link that sfandrei panel printed") }
         if req.route_id == 3 { return dressed(http.Response.json(200, Glass.look(now())), "application/json") }
         if req.route_id == 8 { return dressed(http.Response.json(200, Glass.flow(after_of(req.query()), now())), "application/json") }
+        if req.route_id == 13 {
+            let .Some(w) = wished(req.query()) else { return refuse(400, "that is no weather to ask about") }
+            let sites = Glass.look(now()).sites
+            if w.site >= sites.len() { return refuse(404, "no such site") }
+            let .Some(model) = oracle.model else { return refuse(409, "this program has no model. MODEL names one") }
+            let next = moment((std.sys.Clock.wall().ns / SECOND.to_i64() + oracle.ahead * 3600).to_u64(), .None).next(.None)
+            let .Some(day) = ahead(model, sites[w.site], next.weekday, w, oracle.battery) else { return refuse(409, "there is no forecast yet") }
+            return dressed(http.Response.json(200, day), "application/json")
+        }
         let wish = std.json.decode_bytes<Wish>(req.body_bytes()) catch { _ => return refuse(400, "that is no answer") }
         match Glass.wish(wish, now()) {
             .Ok(_) => dressed(http.Response.text(202, "{}"), "application/json"),
@@ -223,11 +244,21 @@ pub fn panel(args: Vec<str>, signals: std.sys.SignalWatcher) -> u8
     for n in names { if !is_site_name(n) { complain("panel", "$n is no name for a site"); return 2 } }
     let wrong: Option<str> = .None
     let port = number("PANEL_PORT", PORT, 1, 65535, mut wrong).to_u16()
-    if wrong is .Some(_) { complain("panel", "PANEL_PORT makes no sense"); return 2 }
+    let battery = number("BATTERY_KW", 100, LEAST_KW, 1000000, mut wrong)
+    let hours_ahead = number("UTC_OFFSET", 0, -12, 14, mut wrong)
+    if wrong is .Some(name) { complain("panel", "$name makes no sense"); return 2 }
+    // Without a model everything but the question about other weather goes on.
+    let path = std.sys.Env.var("MODEL") ?? "model/load.json"
+    let model: Option<transilvania.BandForest> = .None
+    match (try std.sys.Fs.read(path)) {
+        .Ok(raw) => { model = .Some(load_model(raw) catch { BadModel { why } => { complain("panel", "$path: $why"); return 2 } }) },
+        .Err(_) => complain("panel", "cannot read $path, so nobody can ask about other weather"),
+    }
     let dir = std.sys.Env.var("UI") ?? "ui"
     let files = try {
         Files { html: std.sys.Fs.read_text("$dir/index.html")?, css: std.sys.Fs.read_text("$dir/app.css")?, js: std.sys.Fs.read_text("$dir/app.js")?, common: std.sys.Fs.read_text("$dir/common.js")?,
-            flow_html: std.sys.Fs.read_text("$dir/flow.html")?, flow_css: std.sys.Fs.read_text("$dir/flow.css")?, flow_js: std.sys.Fs.read_text("$dir/flow.js")? }
+            flow_html: std.sys.Fs.read_text("$dir/flow.html")?, flow_css: std.sys.Fs.read_text("$dir/flow.css")?, flow_js: std.sys.Fs.read_text("$dir/flow.js")?,
+            whatif_html: std.sys.Fs.read_text("$dir/whatif.html")?, whatif_css: std.sys.Fs.read_text("$dir/whatif.css")?, whatif_js: std.sys.Fs.read_text("$dir/whatif.js")? }
     } catch { _ => { complain("panel", "cannot read the page in the folder $dir. UI names another one"); return 2 } }
     let secret = std.enc.hex_str(std.sys.Random.bytes(16) catch { _ => { complain("panel", "no random numbers"); return FAILED } })
     let listener = http.listen(port) catch { std.sys.IoError { kind, .. } => { complain("panel", "port $port: ${kind.message()}"); return FAILED } }
@@ -239,7 +270,7 @@ pub fn panel(args: Vec<str>, signals: std.sys.SignalWatcher) -> u8
             let ear = fork { overhear(server, login, names) }
             let mouth = fork { if room is .Some(r) { speak(r, names) } }
             complain("panel", "open http://127.0.0.1:$port/#$secret")
-            provide { App(files, port, secret) } {
+            provide { App(files, port, secret, Oracle { model: move model, battery, ahead: hours_ahead }) } {
                 http.serve_on_signals(listener, signals, http.ServeOptions { drain_ms: 500, tick_ms: .Some(200) }, { _ => if Glass.is_over() { .Stop } else { .Continue } }) catch {
                     std.sys.IoError { kind, .. } => { complain("panel", kind.message()); code = FAILED },
                     _ => { code = FAILED },

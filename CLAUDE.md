@@ -14,7 +14,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - `plant.blood`: the threads of `watch`. `watch.blood`: its edge.
 - `act.blood`: the activation as a strigoi run, and the loop around it.
 - `desk.blood`: the control room over NATS, and the `ask` command. `Board` in it is pure. `reception.blood` (pure): who may wait there, with pricolici. `book.blood`: how runs ended, in JetStream.
-- `panel.blood` (pure): what the page shows and which answers are on their way. `traffic.blood` (pure): the messages that went by, for `/flow`. `serve.blood`: its threads and its HTTP. `ui/`: the two pages, plain files without a build: `app.js`, `flow.js`, and `common.js` for both. `ui/demo.js` is a made-up plant for the web, never served by the program: change it with the JSON of `panel.blood` and `traffic.blood`.
+- `panel.blood` (pure): what the page shows and which answers are on their way. `traffic.blood` (pure): the messages that went by, for `/flow`. `day.blood` (pure): a day in other weather, for `/whatif`. `serve.blood`: its threads and its HTTP. `ui/`: the three pages, plain files without a build: `app.js`, `flow.js`, `whatif.js`, and `common.js` for all. `ui/demo.js` is a made-up plant for the web, never served by the program: change it with the JSON of `panel.blood` and `traffic.blood`.
 - `server.blood`, `room.blood`: the way to the MQTT and to the NATS server, and whom to trust. `tools/mosquitto.acl` (sfandrei), `tools/sites.acl` (meters and batteries), `tools/nats.conf`: their accounts. A new topic needs a line in the first two, or Mosquitto drops it without a word. `tools/certs.sh`: certificates for trying out.
 - `wire.blood`: the MQTT client with an outbox, for all sons. `father.blood`: draculea. `world.blood`: pretend meters and batteries.
 - `model/`: `load.json`, `why.json` and their answers in `*.txt` are made by `train.py`. Never edit them by hand.
@@ -36,6 +36,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - **A verdict names its doubt** with `since`. Any answer may come late or twice.
 - **What `desk` lets in, it answers.** A `Guest` is linear for that. Answers have places of their own (ADR 0008).
 - **Nobody decides anything by the book, the vitals or the ledger** (ADR 0009). They are there to be looked at.
+- **`/whatif` sends nothing** and only asks for weather that the model was trained on (ADR 0011).
 - **Exit code 3 only if another life cannot help** (ADR 0010).
 - **No son waits longer than its beat.** A call to JetStream may take 700 ms, so beat between two of them.
 - **Do not claim that pricolici is better here than a fixed limit.** Nobody measured it.

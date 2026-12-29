@@ -7,6 +7,7 @@ It can be watched now, and it uses more of its libraries.
 **What is new.**
 
 - **A second page, `/flow`**, draws every message on its way between the meters, the three sons, the batteries and a person, with the libraries in their places. It shows how each son is and what a run has done so far, takes answers, and lets an admin start an actor over ([ADR 0009](docs/adr/0009-the-flow.md)). It also runs [on the web](https://aoprisan.github.io/sfandrei/demo/flow.html), with a made-up plant.
+- **A third page, `/whatif`**: move the temperature and the clouds, and see the next 24 hours of a site against its limit and its battery ([ADR 0011](docs/adr/0011-what-if.md)).
 - **`just show`** starts a whole haunted plant with its page on your machine.
 - **pricolici at the desk.** If too many ask at once, some hear so without delay, and a quarter of the places is kept for answers ([ADR 0008](docs/adr/0008-the-waiting-room.md)). Nobody measured whether its moving limit beats a fixed one here.
 - **A damaged journal ends the program with exit code 3** at once and leaves it as it was, instead of dying again and again ([ADR 0010](docs/adr/0010-a-person.md)).

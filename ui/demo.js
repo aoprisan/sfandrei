@@ -121,10 +121,21 @@
       went(a.state, s.name, a.why ? `${w.word}: ${a.why}` : w.word)
     })
   }
+  // No trees here, only a curve that looks like what they say: a peak at noon, and more when it is cold or grey.
+  function dayAhead(path) {
+    const [i, warm, cloud] = path.match(/-?\d+/g).map(Number), s = sites[i], f = s.f
+    const guess = (h, t, c) => 80 * Math.sin((h - 6) / 24 * 2 * Math.PI) - 3 * t + .3 * c, off = f.mid - guess(f.hour, 4.5, 40)
+    const hours = Array.from({ length: 24 }, (_, k) => {
+      const h = (f.hour + k) % 24, mid = Math.round(guess(h, warm, cloud) + off), wide = 24 + Math.abs(warm - 8) * .5
+      return { hour: h, weekday: 0, low: Math.round(mid - wide), mid, high: Math.round(mid + wide), need: mid + wide - LIMIT < 5 ? 0 : Math.round(mid + wide - LIMIT), usual: Math.round(guess(h, 4.5, 40) + off + 26) }
+    })
+    return { site: s.name, limit: LIMIT, battery: 100, hours }
+  }
   const answer = (status, body) => ({ ok: status < 300, status, json: async () => structuredClone(body) })
   window.demo = async (path, options = {}) => {
     if (path === '/api/state') return answer(200, page(true))
     if (path.startsWith('/api/flow')) return answer(200, flow(+path.split('=')[1] || 0))
+    if (path.startsWith('/api/day')) return answer(200, dayAhead(path))
     wish(JSON.parse(options.body)); return answer(202, {})
   }
   addEventListener('DOMContentLoaded', () => {

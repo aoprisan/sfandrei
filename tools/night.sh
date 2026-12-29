@@ -111,6 +111,14 @@ n=0; until get /api/flow | grep -q '"kind":"load".*"watch":{"lives":{"life":3,"d
 last=$(get /api/flow | sed 's/.*"last":\([0-9]*\).*/\1/')
 get "/api/flow?after=$last" | grep -q "\"n\":$last," && fail "a message came twice"
 
+title "What if it were colder? The panel asks the model itself, and nobody in the plant hears of it"
+get /whatif | grep -q '<title>sfandrei what if' || fail "no page for other weather"
+warm=$(get '/api/day?site=0&temperature=20&cloud=0' | sed 's/.*"hours":\[{[^}]*"high":\([0-9]*\).*/\1/')
+cold=$(get '/api/day?site=0&temperature=-10&cloud=100' | sed 's/.*"hours":\[{[^}]*"high":\([0-9]*\).*/\1/')
+[ "$cold" -gt "$warm" ] || fail "cold: $cold kW, warm: $warm kW"
+note "north in the next hour: up to $warm kW at 20 degrees without a cloud, up to $cold kW at -10 under a grey sky"
+[ "$(code '/api/day?site=0&temperature=99&cloud=0')$(key=wrong code '/api/day?site=0&temperature=9&cloud=0')" = 400401 ] || fail "the page answers anything"
+
 title "An admin starts the actor of east over. leikari does it, and counts no crash"
 [ "$(code /api/answer -d '{"id":"r1","site":"east","word":"restart","run":"","since":0}')" = 202 ] || fail "the page does not take the restart"
 until_in "$work/log" "the actor of east starts over"

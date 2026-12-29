@@ -90,6 +90,8 @@ If too many ask at once, `desk` sends some away without delay, and keeps a quart
 
 **Its second page, `/flow`, draws every message as a shape that travels** from its sender to whoever listens, over a map of the sites, the three sons and the libraries in them. It is there to look at and to work with: click on a part to see how it is, answer a question, or start an actor over ([ADR 0009](docs/adr/0009-the-flow.md)).
 
+**The third one, `/whatif`, asks the model about other weather:** move the temperature and the clouds, and see in which of the next 24 hours a site could go over its limit, and whether its battery would do. Nothing of it is sent to anybody ([ADR 0011](docs/adr/0011-what-if.md)). `panel` needs the same `MODEL`, `BATTERY_KW` and `UTC_OFFSET` for that as the plant.
+
 `sfandrei ask SITE [yes|no|happened|nothing]` does it from a shell, with `NATS_URL` in the environment. It asks first, so nobody has to copy the name of a run.
 
 ## Try it
@@ -183,7 +185,7 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 
 ## What is checked
 
-- 57 tests: the messages, what the pages show and to whom, where a password may go, what the desk passes on and what it refuses, who is let in when many ask, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
+- 60 tests: the messages, what the pages show and to whom, where a password may go, what the desk passes on and what it refuses, who is let in when many ask, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
 - The forecast against 100 answers of XGBoost itself, to the last bit.
 - `just night`: the whole program against a real Mosquitto and a real NATS server. CI runs it as well.
 - `just storm`: 45 seconds in CI, an hour every night. Three faults came to light while it was written, and each has a test now: a verdict that came late settled the next doubt and had a battery told twice; nobody heard how a run ended if `act` died right then; and with some hundreds of old runs in the journal, `act` took so long to start that its father killed it every time. strigoi 0.5 can tell about all runs in one go, so that start is now about 130 times as fast.
