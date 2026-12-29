@@ -59,7 +59,7 @@
     const l = s.ledger
     s.ledger = { calls: l.calls + called, refusals: l.refusals + !called, kw: l.kw + (called ? s.now.kw : 0), last: s.now.run }
     s.past = [{ run: s.now.run, kw: called ? s.now.kw : 0, stage: called ? 'settled' : 'called off', at: Date.now() }, ...s.past]
-    at(800, () => went('ledger', s.name, `${s.ledger.calls} calls, ${s.ledger.kw} kW in all`)); s.quiet = Date.now() + 24000
+    at(800, () => went('ledger', s.name, `${s.ledger.calls} ${s.ledger.calls === 1 ? 'call' : 'calls'}, ${s.ledger.kw} kW in all`)); s.quiet = Date.now() + 24000
   }
   function die(name, cause, then) {
     const x = sons[name]

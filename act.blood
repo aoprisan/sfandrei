@@ -359,7 +359,7 @@ pub fn act(s: Settings, signals: std.sys.SignalWatcher) -> u8
         // Somebody has the sexton at work, or the disk is full. Either way the next life may do better.
         strigoi.Halt.Store(why) => {
             complain("act", "strigoi: Store($why)")
-            // Nothing that another life does makes a broken journal whole (ADR 0008).
+            // Nothing that another life does makes a broken journal whole (ADR 0010).
             if "$why" == "Error.Corrupt" { complain("act", "the journal in ${s.journal} cannot be read. It is as it was"); PERSON } else { FAILED }
         },
         halt => { complain("act", "strigoi: $halt"); FAILED },

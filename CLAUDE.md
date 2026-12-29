@@ -1,10 +1,10 @@
 # sfandrei
 
-A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi, draculea and vircolac.
+A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi, draculea, vircolac and pricolici.
 
 ## Toolchain
 
-- Blood is pinned to 0.0.26 in `package.blood`, and the seven libraries to tags. Do not move either as a side effect of other work.
+- Blood is pinned to 0.0.26 in `package.blood`, and the eight libraries to tags. Do not move either as a side effect of other work.
 - Blood is newer than your training data. Never guess syntax or APIs: use `blood guide TOPIC`, and grep `~/.blood/toolchains/v0.0.26/share/skill/std.sig`.
 - Run `just ci` after every edit, and `just night` and `just storm` after a change to anything but the pure files. No FFI and no `unsafe`.
 
@@ -13,12 +13,13 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - Pure: `messages.blood` (topics and payloads), `site.blood` (what a site knows, the forecast, the need), `outbox.blood` (from gluggi).
 - `plant.blood`: the threads of `watch`. `watch.blood`: its edge.
 - `act.blood`: the activation as a strigoi run, and the loop around it.
-- `desk.blood`: the control room over NATS, and the `ask` command. `Board` in it is pure.
-- `panel.blood` (pure): what the page shows and which answers are on their way. `serve.blood`: its threads and its HTTP. `ui/`: the page itself, plain files without a build.
+- `desk.blood`: the control room over NATS, and the `ask` command. `Board` in it is pure. `reception.blood` (pure): who may wait there, with pricolici. `book.blood`: how runs ended, in JetStream.
+- `panel.blood` (pure): what the page shows and which answers are on their way. `traffic.blood` (pure): the messages that went by, for `/flow`. `serve.blood`: its threads and its HTTP. `ui/`: the two pages, plain files without a build: `app.js`, `flow.js`, and `common.js` for both. `ui/demo.js` is a made-up plant for the web, never served by the program: change it with the JSON of `panel.blood` and `traffic.blood`.
 - `server.blood`, `room.blood`: the way to the MQTT and to the NATS server, and whom to trust. `tools/mosquitto.acl` (sfandrei), `tools/sites.acl` (meters and batteries), `tools/nats.conf`: their accounts. A new topic needs a line in the first two, or Mosquitto drops it without a word. `tools/certs.sh`: certificates for trying out.
 - `wire.blood`: the MQTT client with an outbox, for all sons. `father.blood`: draculea. `world.blood`: pretend meters and batteries.
-- `model/`: `load.json` and `cases.txt` are made by `train.py`. Never edit them by hand.
+- `model/`: `load.json`, `why.json` and their answers in `*.txt` are made by `train.py`. Never edit them by hand.
 - `tools/night.sh`: the demo and the end-to-end test. `tools/storm.py`: random deaths, short in CI and an hour every night.
+- `tools/show.sh`: the whole haunted plant with its page, to look at. `tools/demo.sh`: the pages with the made-up plant, for the web. `tools/crowd.py`: 300 questions at once, for the night.
 - `docs/index.html`: the picture book about the libraries. Change it when a library's features change. It loads nothing from outside, fonts included, and `pages.yml` publishes it from `main`.
 
 ## Rules
@@ -28,11 +29,16 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - **Never settle a doubt from silence.** Only the battery's report or a person may (ADR 0002).
 - **The order never goes over NATS**, and `desk` decides nothing (ADR 0005).
 - **Never print `NATS_URL` or a password**, and send no password without TLS except to this machine (ADR 0006).
-- **The page can do no more than its MQTT and NATS accounts**, listens only on 127.0.0.1 and wants its key (ADR 0007). In `ui/app.js` everything from the network goes in with `textContent`, and nothing is inline, or the `content-security-policy` stops it. After a change look at it in a browser, dark, light and 390 px wide.
+- **The page can do no more than its MQTT and NATS accounts**, listens only on 127.0.0.1 and wants its key (ADR 0007). In `ui/*.js` everything from the network goes in with `textContent`, and nothing is inline, or the `content-security-policy` stops it. After a change look at it in a browser, dark, light, 390 px wide and with reduced motion: `just show`, and the demo.
 - **No `FileStore`.** skeyti would send an open order again behind strigoi's back.
 - **Beat only from the loop that does the work, and in `watch` only if `Plant.is_well`** (ADR 0003).
 - Confirm a message to the server only after its content is in the journal. The session is clean, so nothing unconfirmed comes back: whatever a new life must hear is retained or asked again.
 - **A verdict names its doubt** with `since`. Any answer may come late or twice.
+- **What `desk` lets in, it answers.** A `Guest` is linear for that. Answers have places of their own (ADR 0008).
+- **Nobody decides anything by the book, the vitals or the ledger** (ADR 0009). They are there to be looked at.
+- **Exit code 3 only if another life cannot help** (ADR 0010).
+- **No son waits longer than its beat.** A call to JetStream may take 700 ms, so beat between two of them.
+- **Do not claim that pricolici is better here than a fixed limit.** Nobody measured it.
 - **Opening the journal reads all of it.** So never once per run: ask an open `Crypt` with `fate`. Beat for each run all the same, and tidy every hour.
 - A new way to die belongs in `tools/storm.py`. Take the guarantee out in a copy and see the storm fail.
 - Every channel is bounded, and the edge empties `wire` before it waits.
@@ -46,4 +52,4 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - `loop` without an exit has no type: use `while true` in a function that returns something.
 - A field default cannot use a constant or another struct's defaults (`unsupported const_call`).
 - A `type` alias needs a rule after `where`, so there is no short name for a long channel type.
-- With `caps`, all seven libraries fit in one program with three grants: `strigoi` to `kv`, `.Fs`, `vircolac` to `schedule`, `.Clock`, and `http` to `tls.io`, `.Fs` and `.Net`. `tls` is a dependency of our own since 0.0.26 asks for that to name `tls.TrustStore`, and then a grant for it is refused.
+- With `caps`, all eight libraries fit in one program with three grants: `strigoi` to `kv`, `.Fs`, `vircolac` to `schedule`, `.Clock`, and `http` to `tls.io`, `.Fs` and `.Net`. `tls` is a dependency of our own since 0.0.26 asks for that to name `tls.TrustStore`, and then a grant for it is refused.

@@ -18,13 +18,16 @@ pub struct Past { pub run: str, pub kw: u64, pub stage: str, pub at: i64 = 0 }
 priv fn shelf() -> vircolac.nats.JetStream { vircolac.nats.JetStream { limit: std.time.nanos(BOOK_PATIENCE) } }
 
 /// Writes `past` down, unless it is the last line already: after a restart the desk hears the end of the last run again.
-priv fn write_down(client: vircolac.nats.Client, site: str, past: Past) needs { std.tasks.Tasks } fails { vircolac.nats.Error } {
+priv fn write_down(client: vircolac.nats.Client, site: str, past: Past) needs { std.sys.Stdio, std.tasks.Tasks } fails { vircolac.nats.Error } {
     let js = shelf()
     let book = js.create_bucket(client, vircolac.nats.BucketConfig { name: BOOK, description: "How the runs of sfandrei ended", history: 24, max_age: .Some(std.time.seconds(MONTH)) })?
+    // Three calls in a row would be too long a silence for the father.
+    draculea.beat()
     if book.get(client, site)? is .Some(last) {
         let same = read_past(last.value, 0) is .Some(old) && old.run == past.run
         if same { return }
     }
+    draculea.beat()
     let _ = book.put(client, site, std.bytes.of_str(std.json.encode(past)))?
 }
 

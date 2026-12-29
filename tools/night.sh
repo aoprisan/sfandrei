@@ -208,5 +208,11 @@ kill -TERM "$panel"; end=0; wait "$panel" || end=$?; panel=""
 [ $end = 0 ] || fail "exit code $end of the page"
 grep -qF -- "-secret" "$work/panel" && fail "a password in the log of the page"
 [ "$(kept andrei/watch)" = offline ] && [ "$(kept andrei/act)" = offline ] || fail "no goodbye"
+
+title "Somebody scribbled over the journal. No further life would help, so the father says so and ends"
+for f in "$work/journal"/*; do [ ! -s "$f" ] || printf 'scribble scribble scribble scribble' | dd of="$f" conv=notrunc 2> /dev/null; done
+end=0; MQTT_USER=sfandrei MQTT_PASSWORD=sfandrei-secret timeout 20 "$work/sfandrei" "mqtts://localhost:$port" "$work/journal" north south east 2> "$work/scribbled" || end=$?
+[ $end = 3 ] || fail "exit code $end with a broken journal: $(cat "$work/scribbled")"
+[ "$(count "$work/scribbled" "draculea: act, life")" -le 2 ] && grep -q "act needs a person" "$work/scribbled" || fail "the father tried again: $(cat "$work/scribbled")"
 sleep 0.2
 printf '\nnight: ok. Three ghosts, one order in doubt, and the battery was told once.\n'

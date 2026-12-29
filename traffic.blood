@@ -108,7 +108,7 @@ priv fn say(leaf: str, payload: [u8]) -> Option<str> {
             "battery" => { let o = std.json.decode_bytes<Order>(payload)?; .Some("gave ${o.kw} kW") },
             "approval" => { let a = std.json.decode_bytes<Approval>(payload)?; .Some(if a.yes { "yes" } else { "no" }) },
             "verdict" => { let v = std.json.decode_bytes<Verdict>(payload)?; .Some(if v.happened { "it happened" } else { "it did not happen" }) },
-            "ledger" => { let l = std.json.decode_bytes<Ledger>(payload)?; .Some("${l.calls} calls, ${l.kw} kW in all") },
+            "ledger" => { let l = std.json.decode_bytes<Ledger>(payload)?; .Some("${l.calls} ${if l.calls == 1 { "call" } else { "calls" }}, ${l.kw} kW in all") },
             "restart" => .Some("start over"),
             "haunt" => .Some("a ghost"),
             _ => .None,

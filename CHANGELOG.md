@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+It can be watched now, and it uses more of its libraries.
+
+**What is new.**
+
+- **A second page, `/flow`**, draws every message on its way between the meters, the three sons, the batteries and a person, with the libraries in their places. It shows how each son is and what a run has done so far, takes answers, and lets an admin start an actor over ([ADR 0009](docs/adr/0009-the-flow.md)). It also runs [on the web](https://aoprisan.github.io/sfandrei/demo/flow.html), with a made-up plant.
+- **`just show`** starts a whole haunted plant with its page on your machine.
+- **pricolici at the desk.** If too many ask at once, some hear so without delay, and a quarter of the places is kept for answers ([ADR 0008](docs/adr/0008-the-waiting-room.md)). Nobody measured whether its moving limit beats a fixed one here.
+- **A damaged journal ends the program with exit code 3** at once and leaves it as it was, instead of dying again and again ([ADR 0010](docs/adr/0010-a-person.md)).
+- **More from the libraries:** transilvania explains each forecast; strigoi keeps a ledger for each battery in an actor on disk, and tells the steps of a run; vircolac keeps a book of earlier runs in JetStream; leikari starts an actor over on request; skeyti speaks MQTT 5, so `act` says when the server forbids an order; kvisl thins out the readings for the page.
+
+**Coming from 0.3.0.**
+
+- The MQTT server has to speak MQTT 5. Mosquitto does since 1.6.
+- Take the new `tools/mosquitto.acl`: there are new topics.
+- Take the new `tools/nats.conf` as well and set `NATS_STORE`, or go on with the old one and without the book.
+- `model/why.json` is needed beside `model/load.json`, and `ui/` has new files.
+- The journal needs nothing.
+
+
 ## 0.3.0, 29 December 2026
 
 For Blood 0.0.26. The program does the same as 0.2.0. **Read about the journal below before you upgrade.**
