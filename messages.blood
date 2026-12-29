@@ -6,13 +6,18 @@
 ///           andrei/SITE/cloud        0.4       0 clear, 1 covered
 /// watch     andrei/SITE/forecast     {"hour":18,"low":380,"mid":402,"high":431,"limit":400,"silent":[]}         retained
 ///           andrei/SITE/need         {"run":"north-498321","kw":31}, or {"run":"","kw":0} for none             retained
+///           andrei/SITE/why          {"mid":402,"usual":277,"hour":51,"weekday":4,"temperature":17,"cloud":3,"today":50}   retained
 /// operator  andrei/SITE/approval     {"run":"north-498321","yes":true}
 ///           andrei/SITE/verdict      {"run":"north-498321","since":1794000000000000,"happened":true}
 /// act       andrei/SITE/activation   {"run":"north-498321","kw":31,"stage":"asking","ask":"...","since":0}      retained
 ///           andrei/SITE/reservation  {"run":"north-498321","kw":31,"state":"held"}  the grid's                 retained
 ///           andrei/SITE/discharge    {"run":"north-498321","kw":31}                 the battery's: an order, so never retained
+///           andrei/SITE/chronicle    {"run":"north-498321","steps":[{"name":"need","state":"done","began":..,"ended":..}]}  retained
+///           andrei/SITE/ledger       {"calls":3,"refusals":1,"kw":93,"last":"north-498321"}  the battery's life so far  retained
 /// battery   andrei/SITE/battery      {"run":"north-498321","kw":31}                 what it did                retained
-/// both      andrei/watch, andrei/act online | offline                                                          retained
+/// desk      andrei/SITE/restart      now                                            the actor of this site starts over
+/// each son  andrei/watch, andrei/act, andrei/desk     online | offline                                         retained
+///           andrei/vitals/watch, .../act, .../desk    how it is, see `WatchVitals` and the others              retained
 /// ```
 ///
 /// Readings are whole thousandths, `milli`, and never floating point.
@@ -54,6 +59,8 @@ pub enum Haunt {
 pub enum Inbound {
     Reading { site: u64, kind: Kind, milli: i64 },
     Haunted { site: u64, how: Haunt },
+    /// A person wants the actor to begin again.
+    Restart { site: u64 },
 }
 
 /// Why a message was not taken.
@@ -92,6 +99,7 @@ pub fn decode_reading(names: Vec<str>, m: skeyti.Message) -> Result<Inbound, Ref
         }
         return .Ok(.Haunted { site, how })
     }
+    if leaf == "restart" { return if m.payload == std.bytes.of_str("now") { .Ok(.Restart(site)) } else { .Err(.Unreadable) } }
     let kind = match leaf { "load" => Kind.Load, "temperature" => Kind.Temperature, "cloud" => Kind.Cloud, _ => return .Err(.UnknownTopic) }
     let .Some(milli) = parse_milli(m.payload) else { return .Err(.NotANumber) }
     if !kind.fits(milli) { return .Err(.OutOfRange) }
@@ -126,6 +134,79 @@ pub struct Activation {
     /// When the order in doubt began, in microseconds since 1970: that names it. 0 if there is no doubt.
     pub since: i64,
 }
+
+/// What moved the forecast, in kW. All but `mid` add up to `mid`.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Why {
+    pub mid: i64,
+    /// What the model says if it knows nothing.
+    pub usual: i64,
+    pub hour: i64,
+    pub weekday: i64,
+    pub temperature: i64,
+    pub cloud: i64,
+    /// How wrong the model is about this hour, as the load meter shows. 0 if that is silent.
+    pub today: i64,
+}
+
+/// One step of a run as strigoi has it on disk. Times are milliseconds since 1970, and 0 if there is none.
+@derive(Eq, Show, std.Json)
+pub struct Line { pub name: str, pub state: str, pub began: i64, pub ended: i64 }
+
+@derive(Eq, Show, std.Json)
+pub struct Chronicle { pub run: str, pub steps: Vec<Line> }
+
+/// What a battery has been through, over all runs. `last` is the run that was written down last.
+@derive(Eq, Show, std.Json)
+pub struct Ledger { pub calls: u64, pub refusals: u64, pub kw: u64, pub last: str }
+
+/// How many lives a son has had under this father, what the last one died of, and how long this one is, in seconds.
+@derive(Eq, Show, std.Json)
+pub struct Lives { pub life: u64, pub died: str, pub up: u64 }
+
+/// How `watch` is. The counts are of this life.
+@derive(Eq, Show, std.Json)
+pub struct WatchVitals {
+    pub lives: Lives,
+    /// Readings taken in, messages put out.
+    pub readings: u64,
+    pub said: u64,
+    /// Actors that crashed and were started over by leikari, and those that a person started over.
+    pub crashes: u64,
+    pub restarts: u64,
+    /// Sites whose actor has been busy for too long. `draculea` ends the process soon.
+    pub stuck: Vec<str>,
+    pub haunted: bool,
+}
+
+/// How `act` is. The counts are of this life.
+@derive(Eq, Show, std.Json)
+pub struct ActVitals {
+    pub lives: Lives,
+    pub open: u64,
+    pub orders: u64,
+    /// How long the last look into the journal took, in microseconds.
+    pub look: u64,
+}
+
+/// How `desk` is, and what pricolici does with the requests. The counts are of this life.
+@derive(Eq, Show, std.Json)
+pub struct DeskVitals {
+    pub lives: Lives,
+    /// Whether the control room's server is there.
+    pub room: bool,
+    /// `normal`, `degraded` or `shedding`.
+    pub mode: str,
+    pub limit: u64,
+    pub waiting: u64,
+    pub served: u64,
+    /// Requests that were refused at once because too many were waiting: answers and questions.
+    pub shed_answers: u64,
+    pub shed_questions: u64,
+}
+
+/// The topic for the vitals of a son. No site can be in its way: no site has a topic with the name of a son.
+pub fn vitals_of(who: str) -> str { "$ROOT/vitals/$who" }
 
 /// Something for `act`.
 @derive(Eq, Show)
@@ -242,6 +323,7 @@ pub fn encode(names: Vec<str>, r: Report) -> Outgoing {
                 payload: std.json.encode(Forecast { hour: o.hour, low: o.low, mid: o.mid, high: o.high, limit: o.limit, silent }),
             }
         },
+        .Why(why) => Outgoing { topic: topic_of(name, "why"), payload: std.json.encode(why) },
         .Need { slot, kw } => {
             let need = if kw == 0 { Need { run: "", kw: 0 } } else { Need { run: run_of(name, slot), kw } }
             Outgoing { topic: topic_of(name, "need"), payload: std.json.encode(need) }

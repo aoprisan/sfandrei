@@ -19,12 +19,15 @@ pub enum Sent {
     Unknown,
     /// It never left this process.
     Never,
+    /// The server has it and turned it down, so nobody else will get it.
+    Refused,
 }
 
 pub linear struct Wire {
     priv client: skeyti.Client,
     priv outbox: Outbox,
-    priv filters: Vec<skeyti.Subscription>,
+    /// Topics that the server does not let us publish on. Each is said once.
+    priv forbidden: Vec<str>,
     priv heard: Vec<Heard>,
     /// The order that [[Wire.deliver]] waits for, and its outcome.
     priv order: Option<(u64, Option<Sent>)>,
@@ -67,9 +70,12 @@ priv fn Wire.start(server: Server, who: str, id: str, speaks: bool, login: Login
     let status = "$ROOT/$who"
     let will: Option<skeyti.Will> = if speaks { .Some(skeyti.Will { topic: status.clone(), payload: std.bytes.of_str("offline"), qos: 1, retain: true }) } else { .None }
     let session = skeyti.Options {
-        connect: skeyti.Connect { client_id: id.clone(), keep_alive: 10, will, username: login.user.clone(), password },
+        // Version 5, because then the server says so when it forbids something.
+        connect: skeyti.Connect { client_id: id.clone(), keep_alive: 10, will, username: login.user.clone(), password, version: .V5 },
         will_on_leaving: speaks,
         confirm: true,
+        // The session is a clean one, so skeyti asks for the same topics on every new connection.
+        resubscribe: true,
     }
     let backoff = skeyti.Backoff { first: SECOND / 5, max: 5 * SECOND }
     let tls: Option<skeyti.Tls> = .None
@@ -87,8 +93,12 @@ priv fn Wire.start(server: Server, who: str, id: str, speaks: bool, login: Login
     }
     let client = skeyti.Client.new(skeyti.Place.parse(server.address)?, skeyti.ClientOptions { session, backoff, tls: move tls })?
     let outbox = Outbox.new()
+    if !filters.is_empty() {
+        // The queue is empty, so only a filter that makes no sense is left as a reason, and the names of sites are checked.
+        let _ = try client.subscribe(filters)
+    }
     if speaks { outbox.put(Outgoing { topic: status, payload: "online" }) }
-    Wire { client, outbox, filters, heard: [], order: .None, who: who.clone() }
+    Wire { client, outbox, forbidden: [], heard: [], order: .None, who: who.clone() }
 }
 
 /// Publishes a state, now or once there is a connection. A newer one for the same topic replaces it.
@@ -120,12 +130,6 @@ pub fn Wire.turn(mut w: Wire) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, st
     match move w.client.next(TURN) {
         .Some(.Connected(_)) => {
             complain(w.who, "connected")
-            if !w.filters.is_empty() {
-                try { let _ = w.client.subscribe(w.filters)? } catch {
-                    skeyti.RequestError.Offline => (),
-                    e => complain(w.who, "cannot subscribe: $e"),
-                }
-            }
             w.outbox.repeat_all()
         },
         .Some(.Disconnected(why)) => complain(w.who, "disconnected: $why"),
@@ -134,8 +138,15 @@ pub fn Wire.turn(mut w: Wire) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, st
         },
         .Some(.Published { ticket, outcome }) => {
             if w.order is .Some((number, _)) && number == ticket.number() {
-                let sent = match outcome { .Acknowledged => Sent.Done, .NotSent => Sent.Never, _ => Sent.Unknown }
+                let sent = match outcome { .Acknowledged => Sent.Done, .NotSent | .Expired => Sent.Never, .Refused(_) => Sent.Refused, .Unknown => Sent.Unknown }
                 w.order = .Some((number, .Some(sent)))
+            } else if outcome is .Refused(reason) {
+                // Saying it again would not help, and would never end. A new connection tries it once more.
+                if w.outbox.topic(ticket.number()) is .Some(topic) && !w.forbidden.contains(topic) {
+                    complain(w.who, "the server does not take $topic from us: $reason")
+                    w.forbidden.push(topic)
+                }
+                w.outbox.ended(ticket.number(), true)
             } else {
                 w.outbox.ended(ticket.number(), outcome is .Acknowledged)
             }

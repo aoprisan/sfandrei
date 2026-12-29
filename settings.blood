@@ -4,6 +4,10 @@ namespace sfandrei
 pub const MS: u64 = 1000000
 pub const SECOND: u64 = 1000000000
 
+/// How the father tells a son about his lives.
+const LIFE: str = "SFANDREI_LIFE"
+const DIED: str = "SFANDREI_DIED"
+
 /// Two threads for each site would soon be too many, and one is plenty for a sample.
 const MOST_SITES: u64 = 20
 
@@ -14,6 +18,8 @@ pub struct Settings {
     pub journal: str,
     pub names: Vec<str>,
     pub model: str = "model/load.json",
+    /// A second model that says why, if there is one.
+    pub reasons: Option<str> = .None,
     pub limits: Limits,
     /// One average for each meter in each window.
     pub window: u64 = 5000000000,
@@ -32,6 +38,9 @@ pub struct Settings {
     pub haunted: bool = false,
     /// The way to the control room. Without one there is no `desk`.
     pub room: Option<Room> = .None,
+    /// Which life of this son it is, and what the last one died of. The father says so.
+    pub life: u64 = 1,
+    pub died: str = "",
 }
 
 /// The time that readings are stamped with and silences are measured on.
@@ -45,6 +54,9 @@ pub fn Settings.local(s: Settings) -> u64 needs { std.sys.Clock } {
 
 fn complain(who: str, line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("$who: $line") }
 
+/// How a son's lives stand, `born` being when this one began.
+pub fn Settings.lives(s: Settings, born: u64) -> Lives { Lives { life: s.life, died: s.died.clone(), up: (now() - born) / SECOND } }
+
 /// `.Err` with what is wrong.
 pub fn read_settings(a: [str]) -> Result<Settings, str> needs { std.sys.Env } {
     if a.len() < 3 { return .Err("which server, journal and sites?") }
@@ -54,8 +66,10 @@ pub fn read_settings(a: [str]) -> Result<Settings, str> needs { std.sys.Env } {
     for i in 0..names.len() {
         if !is_site_name(names[i]) || names.find_index({ n => n == names[i] }) != .Some(i) { return .Err("${names[i]} is no name for a site, or is there twice") }
     }
-    let s = Settings { server, journal: a[1].clone(), names, limits: Limits {} }
-    if std.sys.Env.var("MODEL") is .Some(path) { s.model = path }
+    let s = Settings { server, journal: a[1].clone(), names, limits: Limits {}, reasons: .Some("model/why.json") }
+    // Our reasons say nothing about somebody else's model.
+    if std.sys.Env.var("MODEL") is .Some(path) { s.model = path; s.reasons = .None }
+    if std.sys.Env.var("MODEL_WHY") is .Some(path) { s.reasons = .Some(path) }
     let wrong: Option<str> = .None
     s.limits.grid = number("LIMIT_KW", 400, 1, 1000000, mut wrong)
     s.limits.battery = number("BATTERY_KW", 100, LEAST_KW, 1000000, mut wrong)
@@ -67,6 +81,8 @@ pub fn read_settings(a: [str]) -> Result<Settings, str> needs { std.sys.Env } {
     s.ahead = number("UTC_OFFSET", 0, -12, 14, mut wrong)
     let hour = number("HOUR", -1, -1, 23, mut wrong)
     if hour >= 0 { s.hour = .Some(hour.to_u64()) }
+    s.life = number(LIFE, 1, 1, 1000000000, mut wrong).to_u64()
+    s.died = std.sys.Env.var(DIED) ?? ""
     s.haunted = std.sys.Env.var("HAUNTED") == .Some("1")
     match read_room() { .Ok(r) => { s.room = r.clone() }, .Err(why) => return .Err(why.clone()) }
     if wrong is .Some(name) { return .Err("$name makes no sense") }

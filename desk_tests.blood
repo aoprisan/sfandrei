@@ -1,7 +1,7 @@
 namespace sfandrei.tests
 
 fn at_desk(stage: str, since: i64, act: str) -> sfandrei.Board {
-    let b = sfandrei.Board.new(names())
+    let b = sfandrei.Board.new(names(), false)
     let _ = b.note(from("andrei/act", act, true))
     let a = sfandrei.Activation { run: "north-7", kw: 9, stage: stage.clone(), ask: "", since }
     assert b.note(from("andrei/north/activation", std.json.encode(a), true)) == .Some(0)
@@ -50,4 +50,17 @@ test "the desk only believes an activation of its own site, and tells news once"
     assert b.note(from("andrei/south-2/activation", same, true)) == .None
     assert b.note(from("andrei/north/activation", "{", true)) == .None
     assert b.now(0).stage == "asking" && b.now(1).run == ""
+}
+
+test "only a haunted desk sends ghosts, and an actor starts over only if somebody hears it" {
+    let b = at_desk("asking", 0, "online")
+    assert why(b.read("andrei.north.haunt", b"trap")).starts_with("no ghosts here")
+    assert why(b.read("andrei.north.restart", b"")) == "watch is away, say it again later"
+    let _ = b.note(from("andrei/watch", "online", true))
+    assert b.read("andrei.north.restart", b"\xff") is .Pass { out, .. } && out == sfandrei.Outgoing { topic: "andrei/north/restart", payload: "now" }
+    let ghosts = sfandrei.Board.new(names(), true)
+    let _ = ghosts.note(from("andrei/watch", "online", true))
+    assert why(ghosts.read("andrei.north.haunt", b"party")) == "no such ghost"
+    assert ghosts.read("andrei.north.haunt", b"trap") is .Pass { out, .. } && out.payload == "trap"
+    assert sfandrei.is_urgent("andrei.north.approval") && !sfandrei.is_urgent("andrei.north.ask")
 }

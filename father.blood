@@ -2,55 +2,80 @@
 /// that could break.
 namespace sfandrei
 
+/// The exit code of a son that needs a person: another life would not help it.
+const PERSON: u8 = 3
+
 const SONS: [str; 3] = ["watch", "act", "desk"]
 
 /// Keeps one son. The father's own policy is wider than leikari's: whatever comes here has already been too
 /// much for that.
-priv fn keep(name: str, args: Vec<str>, me: str, s: Settings, stop: std.sync.Atomic<bool>) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+priv fn keep(name: str, args: Vec<str>, me: str, world: Vec<str>, s: Settings, stop: std.sync.Atomic<bool>) -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let policy = draculea.Policy { max_restarts: 5 }
-    let watch = draculea.Watch { silence: std.time.nanos(s.silence) }
-    let fate = draculea.reign(policy, watch, { _ =>
+    let watch = draculea.Watch { silence: std.time.nanos(s.silence), final_codes: draculea.Codes.of([PERSON]) }
+    // What the last life died of. An atomic, because two closures cannot share what one of them writes.
+    let died = std.sync.Atomic.new(0u64)
+    let fate = draculea.reign(policy, watch, { life =>
         let c = std.sys.command(me)
         c.args = [name.clone()]
         for a in args { c.args.push(a.clone()) }
+        let env = world.clone()
+        env.push("$LIFE=$life")
+        env.push("$DIED=${cause(died.load(.SeqCst))}")
+        c.env = .Some(env)
         c
     }, { => stop.load(.SeqCst) }, { news =>
         match news {
             .Crowned { life, pid } => complain("father", "draculea: $name, life $life, pid $pid")
-            .Died { life, death, .. } => complain("father", "draculea: $name, life $life is over: $death")
+            .Died { life, death, .. } => {
+                died.store(code_of(death), .SeqCst)
+                complain("father", "draculea: $name, life $life is over: $death")
+            },
             // The sons speak on standard error, which is ours already.
             _ => ()
         }
-    }) catch { std.sys.IoError { kind, .. } => { complain("father", "$name: ${kind.message()}"); return false } }
+    }) catch { std.sys.IoError { kind, .. } => { complain("father", "$name: ${kind.message()}"); return FAILED } }
     complain("father", "$name: $fate")
-    fate is .Deposed(_)
+    if fate is .Abdicated { .. } { complain("father", "$name needs a person, and not another life") }
+    match fate { .Deposed(_) => 0, .Abdicated { code, .. } => code, _ => FAILED }
+}
+
+/// A death as a number that is not 0, and the words for it.
+priv fn code_of(d: draculea.Death) -> u64 {
+    match d { .Silent(_) => 1, .Unborn(_) => 2, .Unknown => 3, .Code(c) => 1000 + c.to_u64(), .Signal(n) => 2000 + n.to_u64() }
+}
+
+priv fn cause(code: u64) -> str {
+    if code == 0 { "" } else if code == 1 { "it hung" } else if code == 2 { "it could not start" } else if code == 3 { "unknown" }
+    else if code == 1101 { "a trap" } else if code < 2000 { "exit code ${code - 1000}" } else { "signal ${code - 2000}" }
 }
 
 /// Until a signal, or until one of the sons has died too often. Then the others have to go as well: a part of
 /// this program would look like all of it. Answers the exit code.
 pub fn father(args: Vec<str>, s: Settings, signals: std.sys.SignalWatcher) -> u8
-    needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
 {
     let me = std.sys.Process.self_path() catch { std.sys.IoError { kind, .. } => { complain("father", kind.message()); return FAILED } }
+    let world: Vec<str> = []
+    for (name, value) in std.sys.Env.vars() { if name != LIFE && name != DIED { world.push("$name=$value") } }
     let stop = std.sync.Atomic.new(false)
     let gone = std.sync.Atomic.new(0u64)
     let count: u64 = if s.room.is_some() { 3 } else { 2 }
-    let well = scope {
-        let sons = Vec.new_linear<std.tasks.Task<bool, std.tasks.NoError>>()
+    scope {
+        let sons = Vec.new_linear<std.tasks.Task<u8, std.tasks.NoError>>()
         for i in 0..count {
             sons.push_linear(fork {
-                let well = keep(SONS[i], args, me, s, stop)
+                let code = keep(SONS[i], args, me, world, s, stop)
                 let _ = gone.fetch_add(1, .SeqCst)
-                well
+                code
             })
         }
         while gone.load(.SeqCst) < count {
             if is_asked(signals) || gone.load(.SeqCst) > 0 { stop.store(true, .SeqCst) }
             std.sys.Clock.sleep(std.time.millis(50))
         }
-        let well = true
-        for t in move sons { if !std.tasks.Task.join_ok(move t) { well = false } }
-        well
+        // `PERSON` counts more than `FAILED`, because it keeps somebody outside from trying again and again.
+        let code = 0u8
+        for t in move sons { code = std.num.max(code, std.tasks.Task.join_ok(move t)) }
+        code
     }
-    if well { 0 } else { FAILED }
 }

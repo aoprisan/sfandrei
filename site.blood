@@ -69,7 +69,7 @@ pub struct Limits {
 
 /// The forecast for the next hour, in kW.
 @derive(Copy, Eq, Show)
-pub struct Outlook { pub slot: u64, pub hour: u64, pub low: i64, pub mid: i64, pub high: i64, pub limit: i64, pub silent: [bool; 3] }
+pub struct Outlook { pub slot: u64, pub hour: u64, pub weekday: u64, pub low: i64, pub mid: i64, pub high: i64, pub limit: i64, pub silent: [bool; 3] }
 
 /// Asks the model about the next hour, and shifts its answer by how wrong it is about this one. A silent
 /// thermometer or cloud sensor is a missing value: the model was trained with those, and its band gets
@@ -82,7 +82,7 @@ pub fn Site.outlook(s: Site, model: transilvania.BandForest, now: Moment, fixed:
     let then = s.ask(model, next)?
     let shift = if s.load is .Some(milli) { milli.to_f64() / 1000.0 - here.mid } else { 0.0 }
     .Some(Outlook {
-        slot: next.slot, hour: next.hour,
+        slot: next.slot, hour: next.hour, weekday: next.weekday,
         low: whole(then.low + shift), mid: whole(then.mid + shift), high: whole(then.high + shift),
         limit: limits.grid,
         silent: [s.load.is_none(), s.temperature.is_none(), s.cloud.is_none()],
@@ -95,6 +95,17 @@ priv fn Site.ask(s: Site, model: transilvania.BandForest, at: Moment) -> Option<
 }
 
 priv fn column(milli: Option<i64>) -> f32 { if milli is .Some(m) { (m.to_f64() / 1000.0).to_f32() } else { std.f32.NAN } }
+
+/// What moved the middle of `o`, which is a forecast that this site has just made. `reasons` is a model for the middle
+/// alone, because one for three quantiles cannot be taken apart. So `today` also holds what the two models disagree about.
+pub fn Site.why(s: Site, reasons: transilvania.Forest, o: Outlook) -> Option<Why> {
+    let row: Vec<f32> = [o.hour.to_f32(), o.weekday.to_f32(), column(s.temperature), column(s.cloud)]
+    let r = reasons.explain(row) catch { _ => return .None }
+    let moved: Vec<i64> = [whole(m.to_f64()) for m in r.columns]
+    if moved.len() != 4 { return .None }
+    let usual = whole(r.base.to_f64())
+    .Some(Why { mid: o.mid, usual, hour: moved[0], weekday: moved[1], temperature: moved[2], cloud: moved[3], today: o.mid - usual - moved[0] - moved[1] - moved[2] - moved[3] })
+}
 
 /// To the nearest whole number.
 priv fn whole(x: f64) -> i64 { std.f64.floor(x + 0.5).to_i64() }
@@ -111,6 +122,7 @@ pub fn Site.decide(mut s: Site, o: Outlook, limits: Limits) {
 @derive(Copy, Eq, Show)
 pub enum Body {
     Forecast { outlook: Outlook },
+    Why { why: Why },
     /// `kw` is 0 if there is no need.
     Need { slot: u64, kw: u64 },
 }
@@ -127,9 +139,22 @@ pub struct BadModel { pub why: str }
 /// Reads the model, and refuses one that was trained on something else.
 pub fn load_model(raw: [u8]) -> transilvania.BandForest fails { BadModel } {
     let model = transilvania.load_xgboost_band(raw) catch { why => fail BadModel { why: "$why" } }
-    let names = model.names()
-    let fits = names.len() == 4
-    if fits { for i in 0..4u64 { if names[i] != COLUMNS[i] { fits = false } } }
-    if !fits { fail BadModel { why: "its columns are not hour, weekday, temperature and cloud" } }
+    if !fits(model.names()) { fail BadModel { why: OTHER_COLUMNS } }
     model
+}
+
+/// Reads the model that says why, and refuses one that cannot.
+pub fn load_reasons(raw: [u8]) -> transilvania.Forest fails { BadModel } {
+    let model = transilvania.load_xgboost(raw) catch { why => fail BadModel { why: "$why" } }
+    if !fits(model.names()) { fail BadModel { why: OTHER_COLUMNS } }
+    let _ = model.explain([0.0, 0.0, 0.0, 0.0]) catch { _ => fail BadModel { why: "it cannot say why" } }
+    model
+}
+
+const OTHER_COLUMNS: str = "its columns are not hour, weekday, temperature and cloud"
+
+priv fn fits(names: [str]) -> bool {
+    if names.len() != 4 { return false }
+    for i in 0..4u64 { if names[i] != COLUMNS[i] { return false } }
+    true
 }

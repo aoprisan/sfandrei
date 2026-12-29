@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Trains the load model on made-up data, and writes down what XGBoost itself answers.
+"""Trains the load model on made-up data, and a smaller one that says why. Writes down what XGBoost itself answers.
 
     pip install xgboost==3.5.0 numpy && python3 model/train.py
 """
@@ -35,3 +35,13 @@ with open(HERE / "cases.txt", "w") as f:
     f.write("# hour weekday temperature cloud | low mid high, as XGBoost 3.5.0 says. nan: the sensor is silent.\n")
     for row, band in zip(test, want):
         f.write(" ".join(repr(float(v)) for v in [*row, *band]) + "\n")
+
+# Three quantiles in one model cannot be explained column by column. So this one knows only the middle, and says what moved it.
+params = {"max_depth": 4, "eta": 0.2, "seed": 0, "objective": "reg:quantileerror", "quantile_alpha": 0.5}
+model = xgb.train(params, xgb.DMatrix(x, load, feature_names=NAMES), 30)
+model.save_model(HERE / "why.json")
+want = model.predict(xgb.DMatrix(test, feature_names=NAMES), pred_contribs=True, approx_contribs=True)
+with open(HERE / "why.txt", "w") as f:
+    f.write("# hour weekday temperature cloud | what each of them moved, and the base, as XGBoost 3.5.0 says.\n")
+    for row, moved in zip(test, want):
+        f.write(" ".join(repr(float(v)) for v in [*row, *moved]) + "\n")

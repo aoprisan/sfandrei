@@ -1,0 +1,70 @@
+/// The waiting room of the desk, with pricolici at its door. The time is made up.
+namespace sfandrei.tests
+
+const SEC: u64 = 1000000000
+
+fn crowd(mut r: sfandrei.Reception<u64>, from: u64, to: u64, urgent: bool, at: u64) -> u64 {
+    let refused: u64 = 0
+    for i in from..to { if r.come(i, urgent, at) is .Some(_) { refused += 1 } }
+    refused
+}
+
+/// Serves the next one, and says who it was.
+fn serve_one(mut r: sfandrei.Reception<u64>, well: bool, at: u64) -> Option<u64> {
+    match move (try r.next()) { .Ok(guest) => .Some(r.leave(move guest, well, at)), .Err(_) => .None }
+}
+
+test "a crowd of questions leaves room for the answers, and those go first" {
+    let r = sfandrei.Reception.new<u64>()?
+    let refused = crowd(mut r, 0, 500, false, SEC)
+    assert refused > 460 && r.waiting() == 500 - refused
+    assert crowd(mut r, 900, 905, true, SEC) == 0
+    for i in 900..905 { assert serve_one(mut r, true, SEC) == .Some(i) }
+    // Then the questions, in the order in which they came.
+    assert serve_one(mut r, true, SEC) == .Some(0)
+    assert crowd(mut r, 906, 907, true, SEC) == 0
+    assert serve_one(mut r, true, SEC) == .Some(906)
+    assert serve_one(mut r, true, SEC) == .Some(1)
+    let s = r.look()
+    assert sfandrei.turned_away(s, false) == refused && sfandrei.turned_away(s, true) == 0
+    r.empty(SEC)
+    assert r.waiting() == 0 && r.look().in_flight == 0
+    assert sfandrei.Reception.close(move r) == 0
+}
+
+test "without a crowd nobody is sent away" {
+    let r = sfandrei.Reception.new<u64>()?
+    let at = SEC
+    for i in 0..2000 {
+        assert crowd(mut r, i, i + 1, i % 7 == 0, at) == 0
+        at += SEC / 50
+        assert serve_one(mut r, true, at) == .Some(i)
+    }
+    assert r.look().mode == .Normal
+    assert sfandrei.Reception.close(move r) == 0
+}
+
+test "when the MQTT server is slow, fewer may wait, and when it is well again, more" {
+    let r = sfandrei.Reception.new<u64>()?
+    let start = r.look().limit
+    let at = SEC
+    for i in 0..200 {
+        let _ = crowd(mut r, i, i + 1, true, at)
+        at += 3 * SEC
+        assert serve_one(mut r, i % 2 == 0, at) == .Some(i)
+    }
+    let low = r.look().limit
+    assert low < start && low >= 8
+    // Even now an answer gets in, if there is one at a time.
+    assert crowd(mut r, 0, 1, true, at) == 0
+    assert serve_one(mut r, true, at + SEC / 100) == .Some(0)
+    // Many at once that are all served soon.
+    for _ in 0..200u64 {
+        let refused = crowd(mut r, 0, 100, true, at)
+        at += SEC / 10
+        for _ in refused..100 { let _ = serve_one(mut r, true, at) }
+    }
+    assert r.look().limit > low
+    r.empty(at)
+    assert sfandrei.Reception.close(move r) == 0
+}

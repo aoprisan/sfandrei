@@ -136,7 +136,9 @@ test "the next life says how the last run of a site ended, and does nothing else
             assert p.stage == end && p.over && f.log.len() == before
         }
         sfandrei.admit("/j", sfandrei.Need { run: "north-11", kw: 30 })?
-        assert sfandrei.risen("/j", ["north"], { => () })?.ended.is_empty()
+        // Also while the next one is open: we may have died before the ledger heard how the last one ended.
+        let back = sfandrei.risen("/j", ["north"], { => () })?
+        assert back.open == ["north-11"] && back.ended == ["north-10"]
     }
 }
 
@@ -210,6 +212,41 @@ test "whatever is cut off, the battery hears at most one order" {
             assert orders.len() == 1
             assert log[log.len() - 1] == "settled"
         }
+        assert sfandrei.risen("/j", ["north"], { => () })?.open.is_empty()
+    }
+}
+
+test "an order that the server forbids leaves no doubt, and goes out once it is allowed" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        let f = Field {}
+        sfandrei.admit("/j", need())?
+        let _ = look(mut f, sfandrei.Word {})?
+        f.next = .Refused
+        assert look(mut f, sfandrei.Word { yes: .Some(true) })? == "forbidden"
+        assert look(mut f, sfandrei.Word {})? == "forbidden"
+        f.next = .Done
+        assert look(mut f, sfandrei.Word {})? == "discharging"
+    }
+}
+
+test "a run shows its steps with their times" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        let f = Field {}
+        sfandrei.admit("/j", need())?
+        let steps = sfandrei.visit(RUN, settings(), sfandrei.Word {}, { d => f.hear(d) })?.steps
+        assert [s.name.clone() for s in steps] == ["need", "reserve", "approval"]
+        assert steps[1].state == "done" && steps[1].began > 0 && steps[1].ended >= steps[1].began
+        assert steps[2].state == "awaiting" && steps[2].ended == 0
+    }
+}
+
+test "the ledger counts each run once, however often it is told" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        for _ in 0..3u64 { assert sfandrei.enter("/j", "north", "north-7", 30, true)? == sfandrei.Ledger { calls: 1, refusals: 0, kw: 30, last: "north-7" } }
+        let _ = sfandrei.enter("/j", "north", "north-8", 0, false)?
+        assert sfandrei.enter("/j", "south", "south-7", 5, true)?.calls == 1
+        assert sfandrei.enter("/j", "north", "north-9", 12, true)? == sfandrei.Ledger { calls: 2, refusals: 1, kw: 42, last: "north-9" }
+        // A battery is no run, so nobody takes it for one.
         assert sfandrei.risen("/j", ["north"], { => () })?.open.is_empty()
     }
 }

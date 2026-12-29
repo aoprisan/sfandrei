@@ -1,5 +1,6 @@
-# What sfandrei may say and hear, all sons with one account, and what its page may hear. Whatever is not here is forbidden, but Mosquitto does not
-# tell: it says yes to the sender and drops the message. After a change try both what has to work and what must not.
+# What sfandrei may say and hear, all sons with one account, and what its page may hear. Whatever is not here is forbidden.
+# Mosquitto says so to a sender who speaks MQTT 5, as sfandrei does, and then it is in the log. To a sender with 3.1.1 it
+# says yes and drops the message. Nobody is told what they may not hear. After a change try what has to work and what must not.
 user sfandrei
 topic read andrei/+/load
 topic read andrei/+/temperature
@@ -12,9 +13,16 @@ topic readwrite andrei/+/verdict
 topic readwrite andrei/+/activation
 topic write andrei/+/reservation
 topic write andrei/+/discharge
-topic write andrei/watch
+topic write andrei/+/why
+topic write andrei/+/chronicle
+topic write andrei/+/ledger
+topic readwrite andrei/+/restart
+topic readwrite andrei/watch
 topic readwrite andrei/act
 topic write andrei/desk
+topic write andrei/vitals/+
+# Only for a night with HAUNTED=1:
+#topic readwrite andrei/+/haunt
 
 # The control room's page, `sfandrei panel`. It only looks: it answers over NATS.
 user panel
@@ -23,9 +31,20 @@ topic read andrei/+/temperature
 topic read andrei/+/cloud
 topic read andrei/+/forecast
 topic read andrei/+/activation
+topic read andrei/+/need
+topic read andrei/+/why
+topic read andrei/+/approval
+topic read andrei/+/verdict
+topic read andrei/+/reservation
+topic read andrei/+/discharge
+topic read andrei/+/battery
+topic read andrei/+/chronicle
+topic read andrei/+/ledger
+topic read andrei/+/restart
 topic read andrei/watch
 topic read andrei/act
 topic read andrei/desk
+topic read andrei/vitals/+
 
 # Operators use NATS. Without NATS they need an account here:
 #user operator

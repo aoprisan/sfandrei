@@ -74,10 +74,10 @@ fn run_silences(readings: std.sync.Channel<kvisl.Stamped<Sample>>, patience: u64
     }
 }
 
-/// Each site has two topics.
+/// Each site has three topics.
 struct ByTopic {}
 impl kvisl.Route<kvisl.Stamped<Report>> for ByTopic {
-    fn key(mut _f: Self, r: kvisl.Stamped<Report>) -> u64 { r.value.site * 2 + (if r.value.body is .Need { .. } { 1 } else { 0 }) }
+    fn key(mut _f: Self, r: kvisl.Stamped<Report>) -> u64 { r.value.site * 3 + (match r.value.body { .Forecast(_) => 0, .Need { .. } => 1, .Why(_) => 2 }) }
 }
 
 struct Encode { names: Vec<str> }
@@ -87,7 +87,7 @@ impl kvisl.Step<kvisl.Stamped<Report>, Outgoing> for Encode {
 
 /// What the actors say, less what they said before. Ends when `reports` is closed and empty, or `wire` is closed.
 fn run_outbound(reports: std.sync.Channel<kvisl.Stamped<Report>>, names: Vec<str>, wire: std.sync.Channel<Outgoing>) {
-    let changes = kvisl.changes_by(kvisl.from_channel(reports), names.len() * 2, ByTopic {})
+    let changes = kvisl.changes_by(kvisl.from_channel(reports), names.len() * 3, ByTopic {})
     let messages = kvisl.scan(move changes, Encode { names: names.clone() })
     let _ = kvisl.send_all(mut messages, wire.sink())
 }
@@ -100,6 +100,7 @@ fn run_site(
     reports: std.sync.Channel<kvisl.Stamped<Report>>,
     settings: Settings,
     model: transilvania.BandForest,
+    reasons: Option<transilvania.Forest>,
 ) -> leikari.Exit needs { std.sys.Clock } {
     let timers = leikari.Timers.new<SiteMsg>()
     timers.after(std.time.nanos(0), .Tick)
@@ -119,7 +120,9 @@ fn run_site(
             if s.outlook(model, at, settings.hour, settings.limits) is .Some(o) {
                 s.decide(o, settings.limits)
                 let (slot, kw) = s.needed ?? (0, 0)
-                for body in [Body.Forecast(o), Body.Need { slot, kw }] {
+                let bodies = [Body.Forecast(o), Body.Need { slot, kw }].to_vec()
+                if reasons is .Some(f) { if s.why(f, o) is .Some(why) { bodies.push(.Why(why)) } }
+                for body in bodies {
                     // Nobody is listening any more.
                     if reports.send(kvisl.Stamped { at: now(), value: Report { site, body } }).is_err() { return leikari.Step.Stop }
                 }
@@ -132,12 +135,12 @@ fn run_site(
 }
 
 /// All actors, until the last one has ended. Closes `reports` then.
-fn run_sites(p: Plant, settings: Settings, model: transilvania.BandForest) -> Vec<leikari.Exit> needs { std.sys.Clock, std.tasks.Tasks } {
+fn run_sites(p: Plant, settings: Settings, model: transilvania.BandForest, reasons: Option<transilvania.Forest>) -> Vec<leikari.Exit> needs { std.sys.Clock, std.tasks.Tasks } {
     let exits: Vec<leikari.Exit> = []
     scope {
         let actors = Vec.new_linear<std.tasks.Task<leikari.Exit, std.tasks.NoError>>()
         for i in 0..settings.names.len() {
-            actors.push_linear(fork { run_site(p.group, i, p.mailboxes.view_linear()[i], p.reports, settings, model) })
+            actors.push_linear(fork { run_site(p.group, i, p.mailboxes.view_linear()[i], p.reports, settings, model, reasons) })
         }
         for a in move actors { exits.push(std.tasks.Task.join_ok(move a)) }
     }
@@ -159,11 +162,12 @@ pub struct Plant {
 /// Runs a plant around `edge`, and ends it when `edge` returns. Answers what `edge` did, and how each actor
 /// ended. Inline, or `edge` could not use the network (gluggi's compiler finding 2).
 @inline
-pub fn with_plant<T>(settings: Settings, model: transilvania.BandForest, edge: |Plant| -> T) -> (T, Vec<leikari.Exit>) needs { std.sys.Clock, std.tasks.Tasks } {
+pub fn with_plant<T>(settings: Settings, model: transilvania.BandForest, reasons: Option<transilvania.Forest>, edge: |Plant| -> T) -> (T, Vec<leikari.Exit>) needs { std.sys.Clock, std.tasks.Tasks } {
     let sites = settings.names.len()
     let mailboxes = Vec.new_linear<std.sync.Channel<SiteMsg>>()
     for _ in 0..sites { mailboxes.push_linear(kvisl.channel<SiteMsg>(ROOM)) }
-    let policy = leikari.Policy { max_restarts: 3, window: std.time.seconds(10), backoff: std.time.millis(100) }
+    // Each wait is twice the one before, and of a random length, so that actors that crashed together do not come back together.
+    let policy = leikari.Policy { max_restarts: 3, window: std.time.seconds(10), backoff: std.time.millis(100), max_backoff: std.time.seconds(1), jitter_seed: .Some(now()) }
     let p = Plant {
         group: leikari.Group.new(.OneForOne, policy, sites),
         readings: kvisl.channel(ROOM), for_averages: kvisl.channel(ROOM), for_silences: kvisl.channel(ROOM),
@@ -180,7 +184,7 @@ pub fn with_plant<T>(settings: Settings, model: transilvania.BandForest, edge: |
             let _ = kvisl.send_each(mut source, move sinks)
         }
         let outbound = fork { run_outbound(p.reports, settings.names, p.wire) }
-        let actors = fork { run_sites(p, settings, model) }
+        let actors = fork { run_sites(p, settings, model, reasons) }
         let answer = edge(p)
         p.abandon()
         std.tasks.Task.join_ok(move both)
@@ -206,6 +210,8 @@ pub fn with_plant<T>(settings: Settings, model: transilvania.BandForest, edge: |
 pub fn Plant.offer(p: Plant, m: Inbound) -> bool {
     match m {
         .Reading { site, kind, milli } => p.readings.try_send(kvisl.Stamped { at: now(), value: Sample { site, kind, milli } }).is_ok(),
+        // Without a word if the actor is about to end anyway.
+        .Restart(site) => { let _ = p.group.restart(site); true },
         .Haunted { site, how } => p.mailboxes.view_linear()[site].try_send(.Haunted(how)).is_ok(),
     }
 }
@@ -224,6 +230,9 @@ pub fn Plant.take(p: Plant) -> Taken {
 /// Whether every actor gets through its work. leikari cannot end one that hangs, only tell. Whoever beats
 /// for this process has to ask here first, or the process would look healthy with a dead site in it.
 pub fn Plant.is_well(p: Plant) -> bool { p.group.busy(std.time.nanos(STUCK)).is_empty() }
+
+/// The sites that keep it from being well.
+pub fn Plant.stuck(p: Plant) -> Vec<u64> { [b.path[0] for b in p.group.busy(std.time.nanos(STUCK))] }
 
 /// The next crash that leikari has dealt with.
 pub fn Plant.next_crash(p: Plant) -> Option<leikari.Crash> { p.group.next_crash() }
