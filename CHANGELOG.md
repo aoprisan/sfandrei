@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `sfandrei panel`: the control room as a page for the browser, with the load, the forecast against the limit, and buttons to approve, refuse and settle a doubt.
+- An account `panel` in `tools/mosquitto.acl` that may only look. Whoever uses that file has to add the account to the list of passwords.
+- `sfandrei world` takes `north=430~15` for a load that goes up and down.
+- vircolac 0.4.0. The other six libraries were at their latest release already. New: Blood's own `http`.
+
 ## 0.1.0, 29 December 2026
 
 The first release. It needs Blood 0.0.25.

@@ -1,0 +1,210 @@
+/// The control room's page: `sfandrei panel ADDRESS SITE...`. A program of its own and no son, because it belongs to
+/// the operator and not to the plant. It looks over MQTT and decides over NATS, through `desk` like everybody else, so
+/// it can do nothing that its two accounts may not (ADR 0007).
+///
+/// ```text
+/// GET  /             the page, with /app.css and /app.js, from the folder ui
+/// GET  /api/state    a Page (panel.blood), about once a second
+/// POST /api/answer   a Wish: put on its way, and what became of it is in the next state
+/// ```
+///
+/// Any website that is open in the operator's browser can send requests to this machine. So `/api` wants the secret
+/// from the link that is printed at the start, and all of it wants the right `Host`.
+namespace sfandrei
+
+const PORT: i64 = 8080
+const LOOK: u64 = 100 * MS
+
+/// What all threads of the page share.
+shareable service Glass {
+    fn look(at: u64) -> Page
+    fn note(m: skeyti.Message, at: u64)
+    fn online(is: bool, at: u64)
+    fn reach(why: str, at: u64)
+    fn wish(w: Wish) -> Result<(), str>
+    fn next() -> Option<Wish>
+    fn became(w: Wish, state: str, why: str, at: u64)
+    fn stop()
+    fn is_over() -> bool
+}
+
+fn shared_panel(names: Vec<str>) -> std.sync.Shared<std.sync.Mutex<Panel>> { std.sync.Shared.new_mutex(Panel.new(names)) }
+
+layer Glass.Pane(names: Vec<str>): Glass {
+    let panel: std.sync.Shared<std.sync.Mutex<Panel>> = shared_panel(names)
+    let over: std.sync.Shared<std.sync.Mutex<bool>> = std.sync.Shared.new_mutex(false)
+
+    fn look(at: u64) -> Page { std.sync.Shared.with_mutex(panel, { p => p.page(at) }) }
+    fn note(m: skeyti.Message, at: u64) { std.sync.Shared.with_mutex(panel, { mut p => p.note(m, at) }) }
+    fn online(is: bool, at: u64) { std.sync.Shared.with_mutex(panel, { mut p => p.online(is, at) }) }
+    fn reach(why: str, at: u64) { std.sync.Shared.with_mutex(panel, { mut p => p.reach(why, at) }) }
+    fn wish(w: Wish) -> Result<(), str> { std.sync.Shared.with_mutex(panel, { mut p => p.wish(w) }) }
+    fn next() -> Option<Wish> { std.sync.Shared.with_mutex(panel, { mut p => p.next() }) }
+    fn became(w: Wish, state: str, why: str, at: u64) { std.sync.Shared.with_mutex(panel, { mut p => p.became(w, state, why, at) }) }
+    fn stop() { std.sync.Shared.with_mutex(over, { mut o => o = true }) }
+    fn is_over() -> bool { std.sync.Shared.with_mutex(over, { o => o }) }
+}
+
+/// The three files of the page, read once.
+pub struct Files { pub html: str, pub css: str, pub js: str }
+
+priv fn dressed(move r: http.Response, kind: str) -> http.Response {
+    r.with_content_type(kind)
+        .with_header("cache-control", "no-store")
+        .with_header("x-content-type-options", "nosniff")
+        .with_header("referrer-policy", "no-referrer")
+        // Nothing from outside, nothing inline, and nobody may put the page into a frame and have it clicked there.
+        .with_header("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+}
+
+priv fn refuse(status: u16, why: str) -> http.Response { dressed(http.Response.error_json(status, "refused", why), "application/json") }
+
+layer App(files: Files, port: u16, secret: str): http.App needs { Glass, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 0)?
+        b.add(.Get, "/app.css", 1)?
+        b.add(.Get, "/app.js", 2)?
+        b.add(.Get, "/api/state", 3)?
+        b.add(.Post, "/api/answer", 4)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        // A name that somebody else made lead here has another `Host`.
+        let host = req.header("host") ?? ""
+        if host != "127.0.0.1:$port" && host != "localhost:$port" { return refuse(421, "this page is only at 127.0.0.1") }
+        if http.unmatched_response(req) is .Some(answer) { return answer }
+        match req.route_id {
+            0 => return dressed(http.Response.text(200, files.html.clone()), "text/html; charset=utf-8"),
+            1 => return dressed(http.Response.text(200, files.css.clone()), "text/css; charset=utf-8"),
+            2 => return dressed(http.Response.text(200, files.js.clone()), "text/javascript; charset=utf-8"),
+            _ => (),
+        }
+        let said = req.bearer() ?? ""
+        if !std.crypto.ct_eq(std.bytes.of_str(said), std.bytes.of_str(secret)) { return refuse(401, "open the link that sfandrei panel printed") }
+        if req.route_id == 3 { return dressed(http.Response.json(200, Glass.look(now())), "application/json") }
+        let wish = std.json.decode_bytes<Wish>(req.body_bytes()) catch { _ => return refuse(400, "that is no answer") }
+        match Glass.wish(wish) {
+            .Ok(_) => dressed(http.Response.text(202, "{}"), "application/json"),
+            .Err(why) => refuse(409, why),
+        }
+    }
+}
+
+/// Listens to the plant until it is over.
+priv fn overhear(server: Server, login: Login, names: Vec<str>)
+    needs { Glass, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.TlsRoots, std.sys.Random, skeyti.Store }
+{
+    let all: Vec<skeyti.Subscription> = []
+    for son in SHOWN { all.push(skeyti.Subscription { filter: "$ROOT/$son", qos: 1 }) }
+    for n in names {
+        for leaf in ["load", "temperature", "cloud"] { all.push(skeyti.Subscription { filter: topic_of(n, leaf), qos: 0 }) }
+        for leaf in ["forecast", "activation"] { all.push(skeyti.Subscription { filter: topic_of(n, leaf), qos: 1 }) }
+    }
+    let w = Wire.overhear(server, "panel", login, move all) catch { _ => { complain("panel", "cannot start"); Glass.stop(); return } }
+    while !Glass.is_over() && !w.is_stopped() {
+        w.turn()
+        Glass.online(w.is_online(), now())
+        while w.take() is .Some(h) { Glass.note(h.message, now()); w.confirm(h) }
+    }
+    if w.is_stopped() { complain("panel", "gave up on the server"); Glass.stop() }
+    w.close()
+}
+
+/// Sends what the operator says, one after the other, until it is over.
+priv fn speak(room: Room) needs { Glass, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.sys.TlsRoots, std.tasks.Tasks } {
+    if !room.tls { provide { vircolac.Transport.Tcp } { connect(room.url) }; return }
+    let roots = room.trusted() catch { e => { Glass.reach("no certificates to trust: $e", now()); return } }
+    provide { vircolac.Transport.Tcp, vircolac.tls.Tls(roots) } { connect(room.url) }
+}
+
+priv fn connect(url: str) needs { Glass, std.sys.Clock, std.sys.Random, std.tasks.Tasks, vircolac.Transport } {
+    let options = vircolac.nats.Options { name: "sfandrei panel", discover: false, connect_timeout: std.time.seconds(2), keep_alive: vircolac.KeepAlive { every: std.time.seconds(5) } }
+    while !Glass.is_over() {
+        try {
+            let client = vircolac.nats.Client.open(url, options)?
+            defer vircolac.nats.Client.release(move client)
+            scope {
+                let io = fork { client.run() }
+                defer client.close(move io)
+                while !Glass.is_over() {
+                    match client.status() {
+                        .Connected => { Glass.reach("", now()); if Glass.next() is .Some(w) { pass(client, w); continue } },
+                        .Reconnecting(why) => give_up(plain(why)),
+                        .Stopped(why) => fail why,
+                    }
+                    std.sys.Clock.sleep(std.time.nanos(LOOK))
+                }
+            }
+        } catch { e => { give_up(plain(e)); std.sys.Clock.sleep(std.time.seconds(1)) } }
+    }
+}
+
+/// What went wrong, for a person. Whoever wants all of it has the log of the server.
+priv fn plain(e: vircolac.nats.Error) -> str {
+    match e {
+        .Conn(.Closed) => "the control room's server closed the line",
+        .Conn(_) => "the control room's server does not answer",
+        .Rejected(why) => "the control room's server says: $why",
+        _ => "$e",
+    }
+}
+
+/// An answer must not lie here until the way is open again: by then the operator may think otherwise.
+priv fn give_up(why: str) needs { Glass, std.sys.Clock } {
+    Glass.reach(why, now())
+    while Glass.next() is .Some(w) { Glass.became(w, "refused", "no way to the desk", now()) }
+}
+
+priv fn pass(client: vircolac.nats.Client, w: Wish) needs { Glass, std.sys.Clock, std.tasks.Tasks } {
+    let (leaf, payload) = if w.word == "yes" || w.word == "no" { ("approval", std.json.encode(Approval { run: w.run.clone(), yes: w.word == "yes" })) }
+        else { ("verdict", std.json.encode(Verdict { run: w.run.clone(), since: w.since, happened: w.word == "happened" })) }
+    let (state, why) = try {
+        let r = put(client, w.site, leaf, payload)?
+        if r.ok { ("ok", "") } else { ("refused", r.why.clone()) }
+    } catch {
+        vircolac.nats.Error.NoResponders => ("refused", "nobody is at the desk"),
+        // The server does not answer what it does not allow. It only complains.
+        e => if client.last_error() is .Some(why) { ("refused", "the server says: $why") } else { ("unknown", "$e. Look before you say it again") },
+    }
+    Glass.became(w, state, why, now())
+}
+
+/// `args` are the address of the MQTT server and the names of the sites.
+pub fn panel(args: Vec<str>, signals: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, std.sys.Fs, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks, skeyti.Store }
+{
+    let server = match read_server(args[0]) { .Ok(s) => s.clone(), .Err(why) => { complain("panel", why); return 2 } }
+    let room = match read_room() { .Ok(r) => r.clone(), .Err(why) => { complain("panel", why); return 2 } }
+    let names = args.slice(1, args.len())
+    for n in names { if !is_site_name(n) { complain("panel", "$n is no name for a site"); return 2 } }
+    let wrong: Option<str> = .None
+    let port = number("PANEL_PORT", PORT, 1, 65535, mut wrong).to_u16()
+    if wrong is .Some(_) { complain("panel", "PANEL_PORT makes no sense"); return 2 }
+    let dir = std.sys.Env.var("UI") ?? "ui"
+    let files = try {
+        Files { html: std.sys.Fs.read_text("$dir/index.html")?, css: std.sys.Fs.read_text("$dir/app.css")?, js: std.sys.Fs.read_text("$dir/app.js")? }
+    } catch { _ => { complain("panel", "cannot read the page in the folder $dir. UI names another one"); return 2 } }
+    let secret = std.enc.hex_str(std.sys.Random.bytes(16) catch { _ => { complain("panel", "no random numbers"); return FAILED } })
+    let listener = http.listen(port) catch { std.sys.IoError { kind, .. } => { complain("panel", "port $port: ${kind.message()}"); return FAILED } }
+    defer std.sys.Net.close(move listener) ?? ()
+    let login = Login.read()
+    provide { Glass.Pane(names) } {
+        let code = 0u8
+        scope {
+            let ear = fork { overhear(server, login, names) }
+            let mouth = fork { if room is .Some(r) { speak(r) } }
+            complain("panel", "open http://127.0.0.1:$port/#$secret")
+            provide { App(files, port, secret) } {
+                http.serve_on_signals(listener, signals, http.ServeOptions { drain_ms: 500, tick_ms: .Some(200) }, { _ => if Glass.is_over() { .Stop } else { .Continue } }) catch {
+                    std.sys.IoError { kind, .. } => { complain("panel", kind.message()); code = FAILED },
+                    _ => { code = FAILED },
+                }
+            }
+            if Glass.is_over() { code = FAILED }
+            Glass.stop()
+            std.tasks.Task.join(move ear)
+            std.tasks.Task.join(move mouth)
+        }
+        code
+    }
+}

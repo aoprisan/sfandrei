@@ -1,0 +1,135 @@
+namespace sfandrei.tests
+
+const S: u64 = 1000000000
+
+fn wish(id: str, site: str, word: str) -> sfandrei.Wish { sfandrei.Wish { id: id.clone(), site: site.clone(), word: word.clone(), run: "$site-7", since: 0 } }
+
+/// The names are `north` and `south-2`, and north is asking.
+fn at_panel() -> sfandrei.Panel {
+    let p = sfandrei.Panel.new(names())
+    p.online(true, S)
+    p.reach("", S)
+    p.note(from("andrei/act", "online", true), S)
+    p.note(asking("asking", true), S)
+    p
+}
+
+fn asking(stage: str, retained: bool) -> skeyti.Message {
+    from("andrei/north/activation", std.json.encode(sfandrei.Activation { run: "north-7", kw: 9, stage: stage.clone(), ask: "", since: 0 }), retained)
+}
+
+test "the page shows what the topics say, and leaves out what makes no sense" {
+    let p = at_panel()
+    p.note(from("andrei/north/load", "431.5", false), 2 * S)
+    p.note(from("andrei/north/load", "99999999999", false), 3 * S)
+    p.note(from("andrei/north/forecast", "{\"hour\":18,\"low\":380,\"mid\":402,\"high\":431,\"limit\":400,\"silent\":[]}", true), 3 * S)
+    p.note(from("andrei/north/forecast", "{\"hour\":", true), 3 * S)
+    // A run of another site.
+    p.note(from("andrei/south-2/activation", std.json.encode(sfandrei.Activation { run: "north-7", kw: 9, stage: "asking", ask: "", since: 0 }), true), 3 * S)
+    p.note(from("andrei/west/load", "1", false), 3 * S)
+    let page = p.page(5 * S)
+    assert page.act == "online" && page.watch == "" && page.mqtt && page.room == ""
+    let north = page.sites[0]
+    assert north.load == .Some(431500) && north.age == 3000 && north.points.len() == 1 && north.points[0].ago == 3000
+    assert north.forecast is .Some(f) && f.limit == 400
+    assert north.now.stage == "asking" && north.since == 0
+    assert page.sites[1].load.is_none() && page.sites[1].now.run == ""
+}
+
+test "the page keeps ten minutes of load, however fast the meter is" {
+    let p = at_panel()
+    for i in 0..8000 { p.note(from("andrei/north/load", "400", false), S + i * S / 4) }
+    let points = p.page(2001 * S).sites[0].points.clone()
+    assert points.len() >= 299 && points.len() <= 300 && points[0].ago <= 600000
+    // A meter that fell silent has no line that ends now.
+    assert p.page(2301 * S).sites[0].points.len() < 160
+    assert p.page(9000 * S).sites[0].points.is_empty()
+}
+
+test "news are changes, and what was so before is none" {
+    let p = at_panel()
+    let before = p.page(S).events.len()
+    p.note(asking("asking", false), 2 * S)
+    assert p.page(2 * S).events.len() == before
+    p.note(asking("discharging", false), 3 * S)
+    p.note(from("andrei/act", "offline", true), 4 * S)
+    let page = p.page(5 * S)
+    assert page.events.len() == before + 2
+    assert page.events[0].text == "act is gone" && page.events[0].ago == 1000
+    assert page.events[1].site == "north" && page.events[1].text == "discharging, 9 kW"
+    assert page.sites[0].since == 2000
+}
+
+test "without the MQTT server the page does not claim that a son lives" {
+    let p = at_panel()
+    p.online(false, 2 * S)
+    assert p.page(3 * S).act == "" && !p.page(3 * S).mqtt
+}
+
+test "an answer goes out once, with the run that the operator saw" {
+    let p = at_panel()
+    assert p.wish(wish("a", "north", "yes")) == .Ok(())
+    assert p.wish(wish("a", "north", "yes")) == .Err("this one is known")
+    assert p.wish(wish("b", "north", "no")) == .Err("an answer is on its way already")
+    assert p.page(S).answers[0].state == "sending" && p.page(S).answers[0].run == "north-7"
+    let .Some(w) = p.next() else { assert false; return }
+    assert w == wish("a", "north", "yes") && p.next().is_none()
+    p.became(w, "refused", "nobody asks that now", 2 * S)
+    let a = p.page(2 * S).answers[0]
+    assert a.state == "refused" && a.why == "nobody asks that now"
+    assert p.wish(wish("b", "north", "no")) == .Ok(())
+}
+
+test "the page refuses answers that make no sense, or that would have to wait" {
+    let p = at_panel()
+    assert p.wish(wish("", "north", "yes")).is_err()
+    assert p.wish(wish("a", "west", "yes")).is_err()
+    assert p.wish(wish("a", "north", "maybe")).is_err()
+    let other = wish("a", "north", "yes")
+    other.run = "south-2-7"
+    assert p.wish(other).is_err()
+    p.reach("Closed", 2 * S)
+    assert p.wish(wish("a", "north", "yes")) == .Err("no way to the desk: Closed")
+    assert p.next().is_none()
+}
+
+// `http.call` can bring in tasks that only the VM runs, so `blood test --release` has to leave this one out.
+@tag("vm")
+test "only whoever has the key gets anything from the page, and only under our own name" {
+    let files = sfandrei.Files { html: "<p>", css: "p{}", js: "1" }
+    let here = "Host: 127.0.0.1:8080\r\n"
+    let key = "${here}Authorization: Bearer secret\r\n"
+    provide { std.sys.Clock.Live, sfandrei.Glass.Pane(names()) } {
+        sfandrei.Glass.reach("", S)
+        provide { sfandrei.App(files, 8080, "secret") } {
+            assert http.call(.Get, "/", here).status == 200
+            assert http.call(.Get, "/", here).header("content-security-policy") is .Some(p) && p.contains("frame-ancestors 'none'") && !p.contains("unsafe")
+            assert http.call(.Get, "/", "Host: evil.example:8080\r\n").status == 421
+            assert http.call(.Get, "/api/state", "Host: evil.example\r\nAuthorization: Bearer secret\r\n").status == 421
+            assert http.call(.Get, "/api/state", here).status == 401
+            assert http.call(.Get, "/api/state", "${here}Authorization: Bearer secre\r\n").status == 401
+            assert http.call(.Get, "/api/state", key).status == 200
+            assert http.call(.Get, "/api/answer", key).status == 405
+            let yes = std.json.encode(wish("a", "north", "yes"))
+            assert http.call(.Post, "/api/answer", here, yes).status == 401
+            assert sfandrei.Glass.next().is_none()
+            assert http.call(.Post, "/api/answer", key, "{").status == 400
+            assert http.call(.Post, "/api/answer", key, yes).status == 202
+            assert http.call(.Post, "/api/answer", key, yes).status == 409
+            assert sfandrei.Glass.next() == .Some(wish("a", "north", "yes"))
+        }
+    }
+}
+
+test "the meter of the demo swings around its middle" {
+    let low: i64 = 999999
+    let high: i64 = 0
+    for i in 0..400 {
+        let .Some(text) = sfandrei.load_at("430~15", i * S / 4) else { assert false; return }
+        let milli = sfandrei.parse_milli(std.bytes.of_str(text)) ?? 0
+        low = std.num.min(low, milli)
+        high = std.num.max(high, milli)
+    }
+    assert low == 415000 && high == 445000
+    assert sfandrei.load_at("430", 5) == .Some("430") && sfandrei.load_at("4~5", 0).is_none() && sfandrei.load_at("4~1~1", 0).is_none()
+}

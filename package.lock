@@ -10,6 +10,25 @@ Lock {
       caps: [.Clock, .Process, .Scheduler, .Stdio]
     }
     LockedDep {
+      name: "html"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:e81883eccacc6e33d32738ae484c0ca77c5849687976d7fe8bc678f8ce5fa0f7"
+      path: "pkg/html"
+    }
+    LockedDep {
+      name: "http"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.25"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95"
+      path: "pkg/http"
+      deps: ["html", "schedule", "tls", "tls.io"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    }
+    LockedDep {
       name: "kv"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -86,6 +105,16 @@ Lock {
       caps: [.Fs]
     }
     LockedDep {
+      name: "tls.io"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:3fcfe5968dffca7ee721e4322cd84e04cbe50f74a805190272bb7936d453d69c"
+      path: "pkg/tls/io"
+      deps: ["tls"]
+      caps: [.Fs, .Net]
+    }
+    LockedDep {
       name: "transilvania"
       url: "https://github.com/aoprisan/transilvania.git"
       version: "0.3.0"
@@ -106,10 +135,10 @@ Lock {
     LockedDep {
       name: "vircolac"
       url: "https://github.com/aoprisan/vircolac.git"
-      version: "0.2.1"
-      ref: "refs/tags/v0.2.1"
-      commit: "7d8670d201d46de7e256d81ecb06bdb288908e31"
-      hash: "blake3:714c62f5b9ce63fb5287113545458456cce8c036bfac5def354a9aff0581fe8b"
+      version: "0.4.0"
+      ref: "refs/tags/v0.4.0"
+      commit: "a9ffe9c5f88046e1b9d32ef2bdd9e74db701e250"
+      hash: "blake3:c8fde31055dd5f94336efeb0fa2138b90a1b585f4c4d9d0ef755b6c863538bcb"
       path: "core"
       deps: ["schedule"]
       caps: [.Clock, .Net, .Random, .Scheduler]
@@ -117,10 +146,10 @@ Lock {
     LockedDep {
       name: "vircolac.nats"
       url: "https://github.com/aoprisan/vircolac.git"
-      version: "0.2.1"
-      ref: "refs/tags/v0.2.1"
-      commit: "7d8670d201d46de7e256d81ecb06bdb288908e31"
-      hash: "blake3:0347c204136050be698ff63b89f376e05516b0ae479902b2232c86659c667f0f"
+      version: "0.4.0"
+      ref: "refs/tags/v0.4.0"
+      commit: "a9ffe9c5f88046e1b9d32ef2bdd9e74db701e250"
+      hash: "blake3:1c0e9e54c7c915165238c2ef0d56fe4f718661dbe09c03f9609da32361d69019"
       path: "nats"
       deps: ["vircolac"]
       caps: [.Clock, .Net, .Random, .Scheduler]
@@ -128,10 +157,10 @@ Lock {
     LockedDep {
       name: "vircolac.tls"
       url: "https://github.com/aoprisan/vircolac.git"
-      version: "0.2.1"
-      ref: "refs/tags/v0.2.1"
-      commit: "7d8670d201d46de7e256d81ecb06bdb288908e31"
-      hash: "blake3:3ebcdc72b5bb3c5c6ebfaf2e2232f497f0078fc71f689f98061b4e713db97f63"
+      version: "0.4.0"
+      ref: "refs/tags/v0.4.0"
+      commit: "a9ffe9c5f88046e1b9d32ef2bdd9e74db701e250"
+      hash: "blake3:518123179f7bb37bd0b74dee6aeb80cbaccefc46fa84a3069886e959e4dc4391"
       path: "tls"
       deps: ["tls", "vircolac"]
       caps: [.Clock, .Fs, .Net, .Random, .Scheduler]
