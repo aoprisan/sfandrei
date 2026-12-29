@@ -21,6 +21,8 @@ The plant knows who said yes. It still needs Blood 0.0.26, and the libraries are
 - Without accounts at the NATS server, or with rules of your own that allow it, an answer without a name still counts.
 - Who judged a doubt or started an actor over is only in the log, not in the journal.
 
+**How it was tested.** 65 tests; the scripted night, where `act` dies right after ana said yes and her name is still there, and where ben tries to sign as ana; a storm of 45 seconds in which no battery was told twice; the control room and the flow in Chromium; this version with the NATS rules of 0.4.0, and `ask` of 0.4.0 with the new ones; and the journal of each version with the other.
+
 ## 0.4.0, 29 December 2026
 
 You can watch the plant now, and ask it what if. It still needs Blood 0.0.26. **Read "Coming from 0.3.0" before you upgrade: the servers need new settings.**
