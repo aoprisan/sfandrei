@@ -1,5 +1,5 @@
-/// One order, as a strigoi run in a folder of its own. It waits for whichever dish starts next, starts it once, waits until
-/// all are done, and serves.
+/// One order, as a strigoi run in a folder of its own. It goes on in turns, which `next_turn` decides and the journal keeps:
+/// start a dish, note that one is done, or do what a person said about one that is lost.
 ///
 /// Starting a dish is the only step that must not happen twice. After a crash the station is asked: see `doubt`.
 namespace usturoi
@@ -18,6 +18,11 @@ shareable service Pass {
     fn open(p: Plan)
     fn stage(id: str, course: u64, stage: str, at: i64)
     fn served(id: str, at: i64)
+    fn call_off(id: str, at: i64)
+    fn again(id: str, course: u64, job: str, tries: u64)
+    fn answer(job: str, a: Answer) -> Result<(), str>
+    fn answer_to(job: str) -> Option<Answer>
+    fn forget(job: str)
     fn rail(now: i64, speed: i64) -> Rail
     /// Puts a job on its way to a station. False if there is no room.
     fn start(station: u64, job: str) -> bool
@@ -39,6 +44,11 @@ layer Pass.Counter: Pass {
     fn open(p: Plan) { std.sync.Shared.with_mutex(board, { mut b => b.open(p) }) }
     fn stage(id: str, course: u64, stage: str, at: i64) { std.sync.Shared.with_mutex(board, { mut b => b.stage(id, course, stage, at) }) }
     fn served(id: str, at: i64) { std.sync.Shared.with_mutex(board, { mut b => b.served(id, at) }) }
+    fn call_off(id: str, at: i64) { std.sync.Shared.with_mutex(board, { mut b => b.call_off(id, at) }) }
+    fn again(id: str, course: u64, job: str, tries: u64) { std.sync.Shared.with_mutex(board, { mut b => b.again(id, course, job, tries) }) }
+    fn answer(job: str, a: Answer) -> Result<(), str> { std.sync.Shared.with_mutex(board, { mut b => b.answer(job, a) }) }
+    fn answer_to(job: str) -> Option<Answer> { std.sync.Shared.with_mutex(board, { b => b.answer_to(job) }) }
+    fn forget(job: str) { std.sync.Shared.with_mutex(board, { mut b => b.forget(job) }) }
     fn rail(now: i64, speed: i64) -> Rail { std.sync.Shared.with_mutex(board, { b => b.rail(now, speed) }) }
     fn start(station: u64, job: str) -> bool { std.sync.Shared.with_mutex(out, { mut o => if o.len() < 64 { o.push((station, job.clone())); true } else { false } }) }
     fn next() -> Option<(u64, str)> { std.sync.Shared.with_mutex(out, { mut o => if o.is_empty() { .None } else { (try o.remove(0)).ok() } }) }
@@ -51,7 +61,7 @@ fn nap() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(LOOK.to_i
 @derive(Copy)
 struct NoWord {}
 
-/// One life of the order `id`: `true` once it is served, and `false` if it needs another life. `first` is the plan for an order
+/// One life of the order `id`: `true` once it is served or called off, and `false` if it needs another life. `first` is the plan for an order
 /// that is new. Without one, a new order is left alone, and one that was served before too.
 fn live(journal: str, id: str, first: Option<Plan>) -> bool needs { Pass, strigoi.Heart, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { strigoi.Halt, std.sys.IoError } {
     let dir = "$journal/$id"
@@ -61,57 +71,44 @@ fn live(journal: str, id: str, first: Option<Plan>) -> bool needs { Pass, strigo
     if l.fate()? == .Finished { return true }
     let p = match l.last_will<Plan>()? { .Some(old) => old, .None => if first is .Some(new) { l.will(new)? } else { return true } }
     Pass.open(p)
-    // What the last life left in doubt.
-    for d in l.chronicle()? {
-        if d.state != .Started || !d.name.starts_with("start ") { continue }
-        let i = p.courses.find_index({ c => "start ${c.job}" == d.name }) ?? { continue }
-        let c = p.courses[i].clone()
-        let began = if d.began is .Some(t) { t.ns } else { 0 }
-        let told = false
-        while true {
-            let heat = Pass.heat(c.station)
-            match doubt(Pass.word(c.station, c.job), heat.since, began) {
-                .Started => { std.sys.Stdio.eprintln("$id: ${c.dish} was started before the crash"); l.settle(d.name, began)?; break },
-                .NotStarted => { std.sys.Stdio.eprintln("$id: ${c.dish} was not started before the crash"); l.clear(d.name)?; break },
-                .Ask => {
-                    Pass.stage(id, i, if heat.alive { "in doubt" } else { "away" }, 0)
-                    if heat.alive && !told { std.sys.Stdio.eprintln("$id: nobody knows whether ${c.dish} was started"); told = true }
-                    strigoi.Heart.beat()
-                    nap()
-                },
-            }
+    settle_doubts(mut l, p)?
+    let stands = stands_of(p)
+    let turns: u64 = 0
+    let shown: Vec<str> = ["" for _s in stands]
+    while stands.any({ s => s.phase != .Done }) {
+        turns += 1
+        let t = strigoi.step(mut l, "turn $turns", .Retry) { => wait_turn(p, stands, mut shown) }?
+        shown[t.course] = ""
+        apply(mut stands, t)
+        let c = p.courses[t.course].clone()
+        let job = job_of(c, stands[t.course].tries)
+        match t.what {
+            .Start => {
+                let at = try {
+                    strigoi.step(mut l, "start $job", .Once) { => begin(id, t.course, c.station, job)? }?
+                } catch {
+                    NoWord {} => { std.sys.Stdio.eprintln("$id: no word about ${c.dish}"); return false },
+                    e => fail e,
+                }
+                Pass.stage(id, t.course, "cooking", at)
+            },
+            .Done => Pass.stage(id, t.course, "done", t.at),
+            .Ready => { Pass.forget(job); Pass.stage(id, t.course, "done", t.at); std.sys.Stdio.eprintln("$id: ${c.dish} is ready, a person says") },
+            .Again => {
+                Pass.forget(job_of(c, stands[t.course].tries - 1))
+                Pass.again(id, t.course, job, stands[t.course].tries)
+                std.sys.Stdio.eprintln("$id: ${c.dish} is cooked again, a person says")
+            },
+            .Off => {
+                l.amen()?
+                Pass.forget(job)
+                Pass.call_off(id, t.at)
+                let waste: Vec<str> = []
+                for i in 0..stands.len() { if stands[i].phase != .Waits { waste.push(p.courses[i].dish.clone()) } }
+                std.sys.Stdio.eprintln("$id: called off, to throw away: ${std.text.join(waste, " ")}")
+                return true
+            },
         }
-        Pass.stage(id, i, "waits", 0)
-    }
-    for i in 0..p.courses.len() {
-        let c = p.courses[i].clone()
-        strigoi.sleep_until(mut l, "wait ${c.job}", std.time.Timestamp { ns: c.start })?
-        // Without a station there is nothing to write down yet, and so nothing to doubt.
-        while !Pass.heat(c.station).alive { Pass.stage(id, i, "away", 0); strigoi.Heart.beat(); nap() }
-        let at = try {
-            strigoi.step(mut l, "start ${c.job}", .Once) { => begin(id, i, c)? }?
-        } catch {
-            NoWord {} => { std.sys.Stdio.eprintln("$id: no word about ${c.dish}"); return false },
-            e => fail e,
-        }
-        Pass.stage(id, i, "cooking", at)
-    }
-    for i in 0..p.courses.len() {
-        let c = p.courses[i].clone()
-        let shown = "cooking"
-        let at = strigoi.step(mut l, "done ${c.job}", .Retry) { =>
-            while true {
-                let word = Pass.word(c.station, c.job)
-                if word == .Done { break }
-                // A station that was off has forgotten the dish, and whoever stands there finds it cold.
-                let stage = if word == .Unknown { "lost" } else if word == .Away { "away" } else { "cooking" }
-                if stage != shown { Pass.stage(id, i, stage, 0); shown = stage; if word == .Unknown { std.sys.Stdio.eprintln("$id: ${c.dish} is lost, its station was off") } }
-                strigoi.Heart.beat()
-                nap()
-            }
-            wall()
-        }?
-        Pass.stage(id, i, "done", at)
     }
     let at = strigoi.step(mut l, "serve", .Retry) { => wall() }?
     l.amen()?
@@ -120,16 +117,83 @@ fn live(journal: str, id: str, first: Option<Plan>) -> bool needs { Pass, strigo
     true
 }
 
+/// Settles what the last life left in doubt: by the station's word, or else by a person's.
+fn settle_doubts(mut l: strigoi.Life, p: Plan) needs { Pass, strigoi.Heart, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { strigoi.Halt } {
+    let id = p.order.id.clone()
+    for d in l.chronicle()? {
+        if d.state != .Started || !d.name.starts_with("start ") { continue }
+        let job = d.name["start ".len()..d.name.len()].clone()
+        let (i, tries) = course_of(p, job) ?? { continue }
+        let c = p.courses[i].clone()
+        let began = if d.began is .Some(t) { t.ns } else { 0 }
+        let shown = ""
+        while true {
+            let heat = Pass.heat(c.station)
+            match doubt(Pass.word(c.station, job), heat.since, began) {
+                .Started => { std.sys.Stdio.eprintln("$id: ${c.dish} was started before the crash"); l.settle(d.name, began)?; break },
+                .NotStarted => { std.sys.Stdio.eprintln("$id: ${c.dish} was not started before the crash"); l.clear(d.name)?; break },
+                .Ask => {
+                    match Pass.answer_to(job) {
+                        .Some(.Again) => { l.clear(d.name)?; Pass.forget(job); std.sys.Stdio.eprintln("$id: ${c.dish} is cooked again, a person says"); break },
+                        // Then it was started. The next turn finds the same answer and does the rest.
+                        .Some(_) => { l.settle(d.name, began)?; break },
+                        .None => (),
+                    }
+                    let stage = if heat.alive { "in doubt" } else { "away" }
+                    if stage != shown {
+                        // The page has to name this try, and not the first.
+                        Pass.again(id, i, job, tries)
+                        Pass.stage(id, i, stage, 0)
+                        shown = stage
+                        if heat.alive { std.sys.Stdio.eprintln("$id: nobody knows whether ${c.dish} was started") }
+                    }
+                    strigoi.Heart.beat()
+                    nap()
+                },
+            }
+        }
+        Pass.stage(id, i, "waits", 0)
+    }
+}
+
+/// Waits for the next turn, and shows meanwhile how the dishes stand. `shown` is what the page knows already.
+fn wait_turn(p: Plan, stands: [Stand], mut shown: Vec<str>) -> Turn needs { Pass, strigoi.Heart, std.sys.Clock, std.sys.Stdio } {
+    loop {
+        let now = wall()
+        let words: Vec<Word> = []
+        let answers: Vec<Option<Answer>> = []
+        for i in 0..stands.len() {
+            let job = job_of(p.courses[i], stands[i].tries)
+            words.push(Pass.word(p.courses[i].station, job))
+            answers.push(Pass.answer_to(job))
+        }
+        if next_turn(stands, words, answers, now) is .Some(t) { return t }
+        for i in 0..stands.len() {
+            let stage = match stands[i].phase {
+                .Done => continue,
+                .Waits => if words[i] == .Away && now >= stands[i].start { "away" } else { "waits" },
+                // A station that was off has forgotten the dish, and whoever stands there finds it cold.
+                .Cooks => if words[i] == .Unknown { "lost" } else if words[i] == .Away { "away" } else { "cooking" },
+            }
+            if stage == shown[i] { continue }
+            shown[i] = stage.clone()
+            Pass.stage(p.order.id, i, stage, 0)
+            if stage == "lost" { std.sys.Stdio.eprintln("${p.order.id}: ${p.courses[i].dish} is lost, its station was off") }
+        }
+        strigoi.Heart.beat()
+        nap()
+    }
+}
+
 /// Starts one dish and returns when. The caller has written down that it will.
-fn begin(id: str, i: u64, c: Course) -> i64 needs { Pass, std.sys.Clock } fails { NoWord } {
+fn begin(id: str, i: u64, station: u64, job: str) -> i64 needs { Pass, std.sys.Clock } fails { NoWord } {
     Pass.stage(id, i, "starts", 0)
-    if !Pass.start(c.station, c.job) { fail NoWord {} }
+    if !Pass.start(station, job) { fail NoWord {} }
     let sent = wall()
-    while true {
-        let word = Pass.word(c.station, c.job)
+    loop {
+        let word = Pass.word(station, job)
         if word == .Cooking || word == .Done { return wall() }
         if wall() - sent > ANSWER_IN { fail NoWord {} }
         nap()
     }
-    wall()
 }

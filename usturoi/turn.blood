@@ -1,0 +1,78 @@
+/// What an order does next. Pure: the run writes each turn down before it acts, so a later life comes to the same point.
+namespace usturoi
+
+/// What a person says about a dish that is lost or in doubt, after a look at the station.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Answer {
+    /// Nothing there can be used: cook it again.
+    Again,
+    /// It is there, and good to serve.
+    Ready,
+    /// The whole order is called off.
+    Off,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum What { Start, Done, Again, Ready, Off }
+
+/// `course` is a number in the plan's `courses`.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Turn { pub what: What, pub course: u64, pub at: i64 }
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Waits, Cooks, Done }
+
+/// How far a dish is. `tries` counts how often it was cooked, this time included.
+@derive(Copy, Eq, Show)
+pub struct Stand { pub phase: Phase = .Waits, pub tries: u64 = 1, pub start: i64 }
+
+/// The job for the `tries`-th time: `owl-1/2-steak`, then `owl-1/2.2-steak`. A station must not take the second for a repeat.
+pub fn job_of(c: Course, tries: u64) -> str {
+    if tries < 2 { return c.job.clone() }
+    let slash = c.job.find("/") ?? { return c.job.clone() }
+    let dash = slash + (c.job[slash..c.job.len()].find("-") ?? { return c.job.clone() })
+    "${c.job[0..dash]}.$tries${c.job[dash..c.job.len()]}"
+}
+
+/// The dish that `job` is about, and which try it is.
+pub fn course_of(p: Plan, job: str) -> Option<(u64, u64)> {
+    let slash = job.find("/") ?? { return .None }
+    let dash = slash + (job[slash..job.len()].find("-") ?? { return .None })
+    let dot = slash + (job[slash..dash].find(".") ?? dash - slash)
+    let tries: u64 = if dot == dash { 1 } else { std.num.parse_u64(job[dot + 1..dash]) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None } }
+    let first = "${job[0..dot]}${job[dash..job.len()]}"
+    let i = p.courses.find_index({ c => c.job == first }) ?? { return .None }
+    .Some((i, tries))
+}
+
+pub fn stands_of(p: Plan) -> Vec<Stand> { [Stand { start: c.start } for c in p.courses] }
+
+/// The next turn, or `None` if there is only waiting. `words` and `answers` have one entry for each dish.
+pub fn next_turn(stands: [Stand], words: [Word], answers: [Option<Answer>], now: i64) -> Option<Turn> {
+    for i in 0..stands.len() { if answers[i] == .Some(.Off) { return .Some(Turn { what: .Off, course: i, at: now }) } }
+    for i in 0..stands.len() {
+        if stands[i].phase != .Cooks { continue }
+        // The station's own word goes before a person's.
+        if words[i] == .Done { return .Some(Turn { what: .Done, course: i, at: now }) }
+        if words[i] == .Cooking { continue }
+        match answers[i] {
+            .Some(.Again) => return .Some(Turn { what: .Again, course: i, at: now }),
+            .Some(.Ready) => return .Some(Turn { what: .Ready, course: i, at: now }),
+            _ => (),
+        }
+    }
+    for i in 0..stands.len() {
+        // Without its station a dish waits. There is nothing to write down yet, and so nothing to doubt.
+        if stands[i].phase == .Waits && now >= stands[i].start && words[i] != .Away { return .Some(Turn { what: .Start, course: i, at: now }) }
+    }
+    .None
+}
+
+pub fn apply(mut stands: Vec<Stand>, t: Turn) {
+    match t.what {
+        .Start => stands[t.course].phase = .Cooks,
+        .Done | .Ready => stands[t.course].phase = .Done,
+        .Again => stands[t.course] = Stand { tries: stands[t.course].tries + 1, start: t.at },
+        .Off => (),
+    }
+}

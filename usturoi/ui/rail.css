@@ -38,6 +38,16 @@ h1{font-size:20px}#speed{color:var(--soft)}
 .ready,.now{position:absolute;inset-block:-3px;width:2px;pointer-events:none}
 .ready{background:var(--print)}.now{background:var(--heat);opacity:.55}
 #legend{color:var(--soft);margin:-10px 0 18px;max-width:65ch}
+.ask{padding:8px 0 4px}
+.ask p{font-size:14px}
+.ask div{display:flex;flex-wrap:wrap;gap:8px;padding-top:8px}
+button{font:inherit;font-size:15px;min-height:44px;padding:6px 14px;border:1.5px solid var(--print);border-radius:4px;background:#0000;color:var(--print);cursor:pointer}
+button:hover:not(:disabled){background:var(--print);color:var(--paper)}
+button:focus-visible{outline:3px solid var(--heat);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+button.off{border-color:var(--bad);color:var(--bad)}button.off:hover:not(:disabled){background:var(--bad);color:var(--paper)}
+#said{padding:10px 14px;margin-bottom:18px;background:var(--bad);color:#fff;border-radius:6px}
+.off .plan{opacity:.5}.off .now,.off .ready{display:none}
 .served .now{display:none}
 .served .top p{color:var(--done)}
 code{font-family:ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere}
