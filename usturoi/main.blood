@@ -1,0 +1,55 @@
+/// usturoi kitchen MQTT NATS JOURNAL
+/// usturoi stations MQTT
+/// usturoi order NATS APP DISH...
+///
+/// A pretend kitchen that times every dish of an order. SPEED says how many of its seconds go into one of ours: 60 if not
+/// set. PORT is the page's, 8090 if not set.
+namespace usturoi
+
+const USAGE: str = """
+usage: usturoi kitchen MQTT NATS JOURNAL   like 127.0.0.1:1883 nats://127.0.0.1:4222 journal
+       usturoi stations MQTT               the pretend grill, fryer, cold station and oven
+       usturoi order NATS APP DISH...      steak fries salad burger hummus pizza falafel tiramisu
+"""
+
+/// A number from the environment, or `None` if it makes no sense.
+fn number(name: str, usual: i64, least: i64, most: i64) -> Option<i64> needs { std.sys.Env } {
+    let text = std.sys.Env.var(name) ?? ""
+    if text.is_empty() { return .Some(usual) }
+    let n: i64 = std.num.parse_i64(text) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    if n >= least && n <= most { .Some(n) } else { .None }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, skeyti.NoStore() } {
+        let a = std.os.args()
+        let .Some(speed) = number("SPEED", 60, 1, 3600) else { std.sys.Stdio.eprintln("usturoi: SPEED is 1 to 3600"); return 2 }
+        let .Some(port) = number("PORT", 8090, 1, 65535) else { std.sys.Stdio.eprintln("usturoi: PORT makes no sense"); return 2 }
+        if a.len() == 4 && a[0] == "kitchen" {
+            // Before any thread starts, so that all of them leave these signals to us.
+            let signals = std.sys.Signals.open([.Int, .Term]) catch { _ => { std.sys.Stdio.eprintln("usturoi: no signals"); return 1 } }
+            defer std.sys.SignalWatcher.close(move signals) ?? ()
+            let mqtt = skeyti.Place.parse(a[1]) catch { _ => { std.sys.Stdio.eprintln("usturoi: that is no MQTT server"); return 2 } }
+            return kitchen(Settings { mqtt: mqtt, nats: a[2].clone(), journal: a[3].clone(), port: port.to_u16(), speed }, signals)
+        }
+        if a.len() == 2 && a[0] == "stations" {
+            let mqtt = skeyti.Place.parse(a[1]) catch { _ => { std.sys.Stdio.eprintln("usturoi: that is no MQTT server"); return 2 } }
+            stations(mqtt, speed) catch { _ => { std.sys.Stdio.eprintln("stations: they cannot go on"); return 1 } }
+            return 0
+        }
+        if a.len() >= 4 && a[0] == "order" {
+            let dishes = a.slice(3, a.len())
+            for d in dishes { if dish_of(d).is_none() { std.sys.Stdio.eprintln("order: $d is not on the menu"); return 2 } }
+            if !is_name(a[2]) { std.sys.Stdio.eprintln("order: APP is a name in small letters"); return 2 }
+            provide { vircolac.Transport.Tcp } {
+                send(a[1], a[2], dishes) catch {
+                    std.os.Errno { .. } => { std.sys.Stdio.eprintln("order: no random numbers"); return 1 },
+                    e => { std.sys.Stdio.eprintln("order: $e. It may be in all the same"); return 1 },
+                }
+            }
+            return 0
+        }
+        std.sys.Stdio.eprintln(USAGE)
+        2
+    }
+}

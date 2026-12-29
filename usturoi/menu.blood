@@ -1,0 +1,27 @@
+/// What the kitchen can cook, and where. Pure. The numbers of dishes and stations are the categories of the models: change
+/// them together with `model/train.py`.
+namespace usturoi
+
+pub const STATIONS: [str; 4] = ["grill", "fryer", "cold", "oven"]
+
+/// `usual` is what the pretend station takes, in seconds. The kitchen does not know it: it asks the model.
+@derive(Copy)
+pub struct Dish { pub number: u64, pub station: u64, pub usual: u64 }
+
+const MENU: [(str, u64, u64); 8] = [
+    ("steak", 0, 840), ("fries", 1, 420), ("salad", 2, 60), ("burger", 0, 600), ("hummus", 2, 180), ("pizza", 3, 900), ("falafel", 1, 300), ("tiramisu", 2, 120),
+]
+
+/// `None` for a dish that the models have never seen: they would guess something all the same.
+pub fn dish_of(name: str) -> Option<Dish> {
+    for i in 0..MENU.len() {
+        let (known, station, usual) = MENU[i]
+        if known == name { return .Some(Dish { number: i, station, usual }) }
+    }
+    .None
+}
+
+pub fn station_of(name: str) -> Option<u64> {
+    for i in 0..STATIONS.len() { if STATIONS[i] == name { return .Some(i) } }
+    .None
+}

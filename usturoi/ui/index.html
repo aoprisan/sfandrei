@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>usturoi, the rail</title>
+<link rel="stylesheet" href="/rail.css">
+<header>
+  <h1>usturoi</h1>
+  <p id="speed"></p>
+</header>
+<p id="alert" role="alert" hidden></p>
+<section aria-label="Stations"><ul id="stations"></ul></section>
+<main>
+  <h2 id="headline" aria-live="polite">Looking into the kitchen</h2>
+  <p id="legend" hidden>Hatched is the plan, solid is what happened. The black mark is when the whole order should be ready.</p>
+  <div id="rail"></div>
+  <p id="empty" hidden>No orders. Send one from a shell: <code>usturoi order NATS owl steak fries salad</code></p>
+</main>
+<script src="/rail.js"></script>
+</html>
