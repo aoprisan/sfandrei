@@ -21,6 +21,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - `tools/night.sh`: the demo and the end-to-end test. `tools/storm.py`: random deaths, short in CI and an hour every night.
 - `tools/show.sh`: the whole haunted plant with its page, to look at. `tools/demo.sh`: the pages with the made-up plant, for the web. `tools/crowd.py` (300 questions at once) and `tools/sign.py` (one request with any subject): for the night. `tools/operators.sh`: the NATS rules with an account for each person.
 - `docs/index.html`: the picture book about the libraries. Change it when a library's features change. It loads nothing from outside, fonts included, and `pages.yml` publishes it from `main`.
+- `usturoi/`: the beginning of a second application, a package of its own with its own lock. Its README says what the trials found. After a change there run `just trials` in it.
 
 ## Rules
 

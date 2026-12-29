@@ -1,0 +1,145 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "html"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+      hash: "blake3:164602169fc9b3b85f1164b3439c19ad9514f593584e7ec2a5356a5707702b20"
+      path: "pkg/html"
+    }
+    LockedDep {
+      name: "http"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.26"
+      commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+      hash: "blake3:4132cdf34e913d486bf2e4bfb5faafd99ff349479eca3b72b574b56288dc4b4b"
+      path: "pkg/http"
+      deps: ["html", "schedule", "tls", "tls.io"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    }
+    LockedDep {
+      name: "kv"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.26"
+      commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+      hash: "blake3:dd5429533e03c4aa85ad3c7c83beb3872366486639333d0cc053d91465b6d7e8"
+      path: "pkg/kv"
+      caps: [.Fs]
+    }
+    LockedDep {
+      name: "pricolici"
+      url: "https://github.com/aoprisan/pricolici.git"
+      version: "0.2.1"
+      ref: "refs/tags/v0.2.1"
+      commit: "acddc2232fa12130cfba3adc8dbd9a31045f2743"
+      hash: "blake3:600a28249112ce61269a6d3fcbcd1f669989e72a2595fc2a8121352da3734bae"
+      path: "core"
+    }
+    LockedDep {
+      name: "pricolici_http"
+      url: "https://github.com/aoprisan/pricolici.git"
+      version: "0.2.1"
+      ref: "refs/tags/v0.2.1"
+      commit: "acddc2232fa12130cfba3adc8dbd9a31045f2743"
+      hash: "blake3:ff4c477680208a691b21237e020b53663060698abfa4831485bc89a4df9ec37e"
+      path: "http"
+      deps: ["http", "pricolici", "pricolici_tasks"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    }
+    LockedDep {
+      name: "pricolici_tasks"
+      url: "https://github.com/aoprisan/pricolici.git"
+      version: "0.2.1"
+      ref: "refs/tags/v0.2.1"
+      commit: "acddc2232fa12130cfba3adc8dbd9a31045f2743"
+      hash: "blake3:76b048d5278a1ee7aa4290a918109f7fdbbb445671bc38b957187a1d9773dce3"
+      path: "tasks"
+      deps: ["pricolici"]
+      caps: [.Clock]
+    }
+    LockedDep {
+      name: "schedule"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.26"
+      commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+      hash: "blake3:6c4a18901093f6877cc41058199ca413ae592f0f141721b7e60f6efac0acd288"
+      path: "pkg/schedule"
+      caps: [.Clock]
+    }
+    LockedDep {
+      name: "skeyti"
+      url: "https://github.com/aoprisan/skeyti.git"
+      version: "0.3.1"
+      ref: "refs/tags/v0.3.1"
+      commit: "34efac5349a5808ce843120226fef72875b8db87"
+      hash: "blake3:8a32db92c7b3dc99d703eed4db339ddd8cbc7e5307d2d6ffdb672a5eeede56f1"
+      deps: ["tls"]
+      caps: [.Clock, .Fs, .Net, .Random]
+    }
+    LockedDep {
+      name: "strigoi"
+      url: "https://github.com/aoprisan/strigoi.git"
+      version: "0.7.0"
+      ref: "refs/tags/v0.7.0"
+      commit: "484d1c13b252a136a810b49bd62b51773e15354c"
+      hash: "blake3:f28ede2dd6cd07f7d2140fcba97e70821a6aac38b7ca65b77b642592868b200f"
+      path: "lib"
+      deps: ["kv"]
+      caps: [.Clock, .Fs, .Random]
+    }
+    LockedDep {
+      name: "tls"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.26"
+      commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+      hash: "blake3:51a776daeb370556ffca449b970638b07023084b3a419c43ab3a1abe1dbda80f"
+      path: "pkg/tls"
+      caps: [.Fs]
+    }
+    LockedDep {
+      name: "tls.io"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+      hash: "blake3:0c1048d39067478bd68c443b072b155c0ec3a120415415a8251bda7cf7b6f929"
+      path: "pkg/tls/io"
+      deps: ["tls"]
+      caps: [.Fs, .Net]
+    }
+    LockedDep {
+      name: "transilvania"
+      url: "https://github.com/aoprisan/transilvania.git"
+      version: "0.3.1"
+      ref: "refs/tags/v0.3.1"
+      commit: "4ad8c0cac4784da7385aa5099f9ff1735065fef0"
+      hash: "blake3:57a1c4f521f0afbaf951e113ac77e83513c714813336e8a2c9274635644f6e5e"
+    }
+    LockedDep {
+      name: "vircolac"
+      url: "https://github.com/aoprisan/vircolac.git"
+      version: "0.6.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "3829230ef21638b3274c3b612f36f8b3f0f05a90"
+      hash: "blake3:47e3636ec00bae5465abf35879d8dda4eed67df265575fddee3e7b0472a2fa96"
+      path: "core"
+      deps: ["schedule"]
+      caps: [.Clock, .Net, .Random, .Scheduler]
+    }
+    LockedDep {
+      name: "vircolac.nats"
+      url: "https://github.com/aoprisan/vircolac.git"
+      version: "0.6.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "3829230ef21638b3274c3b612f36f8b3f0f05a90"
+      hash: "blake3:72711a6aa6cd64a1c7f0a6f0fe6e035deb1ab3cb02a91d1372445b4d74f6fd8a"
+      path: "nats"
+      deps: ["vircolac"]
+      caps: [.Clock, .Net, .Random, .Scheduler]
+    }
+  ]
+}

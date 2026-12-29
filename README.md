@@ -217,6 +217,10 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 
 `just ci` checks and tests. The design decisions are in [`docs/adr`](docs/adr). `model/train.py` trains both models again.
 
+## A second application
+
+[usturoi](usturoi/README.md), a kitchen on the same libraries, is only beginning: so far there are trials of features that sfandrei does not use.
+
 ## Licence
 
 [MIT](LICENSE)

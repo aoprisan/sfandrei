@@ -1,0 +1,94 @@
+/// grill cook ADDRESS SECONDS
+/// grill watch ADDRESS SECONDS
+///
+/// Trial: does the kitchen notice at once that a grill died, and can it tell whether the grill took a job?
+///
+/// `cook` is a Sparkplug edge node, the station `hot`, with the devices `grill` and `fryer`. A device has a temperature, and a
+/// `job` that the kitchen may write. It reports the job back, because a Sparkplug command is sent with QoS 0: without the
+/// report nobody knows that it came. After half its time the fryer breaks. `watch` is the host. It gives each device a job, and
+/// says what happens with the milliseconds since it began.
+namespace usturoi.trials.grill
+
+fn reading(name: str, move value: skeyti.sparkplug.Value) -> skeyti.sparkplug.Reading { skeyti.sparkplug.Reading { name: name.clone(), value } }
+
+fn client(id: str) -> skeyti.ClientOptions {
+    skeyti.ClientOptions {
+        session: skeyti.Options { connect: skeyti.Connect { client_id: id.clone(), keep_alive: 2 } }
+        backoff: skeyti.Backoff { first: skeyti.SECOND / 5, max: skeyti.SECOND }
+    }
+}
+
+fn cook(at: skeyti.Place, seconds: u64) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, skeyti.Store } fails { skeyti.sparkplug.EdgeError, skeyti.EncodeError, skeyti.RestoreError, std.sys.IoError } {
+    let options = skeyti.sparkplug.EdgeOptions { group: "usturoi", node: "hot", primary_host: .Some("kitchen"), aliases: true, client: client("hot") }
+    let n = skeyti.sparkplug.EdgeNode.new(at.clone(), move options, [])?
+    errdefer { n.close() }
+    let devices = ["grill", "fryer"]
+    for d in devices {
+        n.add_device(d, [skeyti.sparkplug.Metric { name: "celsius", value: .Double(20.0) }, skeyti.sparkplug.Metric { name: "job", value: .String("") }])?
+    }
+    let start = std.sys.Clock.now()
+    let next = start
+    let celsius: f64 = 20.0
+    let whole = true
+    while !n.is_stopped() && std.sys.Clock.now() - start < seconds * skeyti.SECOND {
+        let now = std.sys.Clock.now()
+        if whole && now - start > seconds * skeyti.SECOND / 2 { n.remove_device("fryer")?; whole = false }
+        if now >= next {
+            next = now + skeyti.SECOND / 10
+            celsius = celsius + 1.5
+            n.report(.Some("grill"), [reading("celsius", .Double(celsius))])?
+            if whole { n.report(.Some("fryer"), [reading("celsius", .Double(celsius))])? }
+        }
+        if (move n.next(skeyti.SECOND / 50)) is .Some(.Command { device: .Some(d), writes, .. }) {
+            for w in writes { if w.name == "job" { n.report(.Some(d.clone()), [w.clone()])? } }
+        }
+    }
+    n.close()
+}
+
+fn watch(at: skeyti.Place, seconds: u64) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { skeyti.sparkplug.HostError, skeyti.EncodeError, skeyti.RestoreError, std.sys.IoError } {
+    let h = skeyti.sparkplug.HostApp.new(at.clone(), skeyti.sparkplug.HostOptions { id: "kitchen", groups: ["usturoi"], client: client("kitchen") })?
+    errdefer { h.close() }
+    let start = std.sys.Clock.now()
+    let count: u64 = 0
+    let hot = skeyti.sparkplug.NodeId { group: "usturoi", node: "hot" }
+    while !h.is_stopped() && std.sys.Clock.now() - start < seconds * skeyti.SECOND {
+        let what: Option<str> = match move h.next(skeyti.SECOND / 50) {
+            .Some(.NodeBorn { node, .. }) => .Some("${node.node} is there"),
+            .Some(.DeviceBorn { node, device, .. }) => {
+                h.write(node, .Some(device.clone()), [reading("job", .String("order-1 for $device"))])?
+                .Some("$device is there, and gets a job")
+            },
+            .Some(.Data { device, readings, .. }) => {
+                count += 1
+                let told: Option<str> = .None
+                for r in readings { if r.name == "job" && r.value is .String(job) { told = .Some("${device ?? "?"} took: $job") } }
+                told
+            },
+            .Some(.DeviceDied { device, .. }) => .Some("$device is broken"),
+            .Some(.NodeDied { .. }) => {
+                let old = h.current(hot, .Some("grill"), "celsius") is .Some(c) && c.stale_since.is_some()
+                let refused = (try h.write(hot, .Some("grill"), [reading("job", .String("order-2"))])) is .Err(.NotAlive)
+                .Some("hot is dead; its temperature is ${if old { "marked as old" } else { "still trusted" }}, a job for it is ${if refused { "refused" } else { "taken" }}")
+            },
+            .Some(.NodeStale { .. }) => .Some("something of hot got lost"),
+            _ => .None,
+        }
+        if what is .Some(w) { std.sys.Stdio.eprintln("${(std.sys.Clock.now() - start) / 1_000_000} ms: $w") }
+    }
+    h.close()
+    std.sys.Stdio.eprintln("$count reports")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, skeyti.NoStore() } {
+        let a = std.os.args()
+        if a.len() != 3 || a[0] != "cook" && a[0] != "watch" { std.sys.Stdio.eprintln("usage: grill cook|watch ADDRESS SECONDS"); return 2 }
+        try {
+            let at = skeyti.Place.parse(a[1])?
+            let seconds = std.num.parse_u64(a[2])?
+            if a[0] == "cook" { cook(at, seconds)? } else { watch(at, seconds)? }
+            0
+        } catch { _ => { std.sys.Stdio.eprintln("grill: it does not work with this address or number"); 1 } }
+    }
+}
