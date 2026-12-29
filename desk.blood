@@ -161,7 +161,7 @@ pub fn desk(s: Settings, signals: std.sys.SignalWatcher) -> u8
 }
 
 priv fn work(s: Settings, url: str, signals: std.sys.SignalWatcher) -> u8
-    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, std.sys.Random, std.tasks.Tasks, skeyti.Store, vircolac.Transport }
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, std.sys.Random, std.tasks.Tasks, skeyti.Store, vircolac.Transport, std.sys.Fs, std.sys.TlsRoots }
 {
     draculea.beat()
     let all: Vec<skeyti.Subscription> = [skeyti.Subscription { filter: "$ROOT/act", qos: 1 }]

@@ -48,7 +48,7 @@ priv fn run_watch(p: Plant, s: Settings, mut w: Wire, signals: std.sys.SignalWat
 }
 
 pub fn watch(s: Settings, signals: std.sys.SignalWatcher) -> u8
-    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, std.sys.Fs, std.tasks.Tasks, skeyti.Store }
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, std.sys.Fs, std.tasks.Tasks, skeyti.Store, std.sys.TlsRoots, std.sys.Random }
 {
     draculea.beat()
     let raw = std.sys.Fs.read(s.model) catch { std.sys.IoError { kind, .. } => { complain("watch", "${s.model}: ${kind.message()}"); return FAILED } }

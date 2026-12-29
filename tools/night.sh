@@ -25,16 +25,23 @@ note() { printf '   \033[2m%s\033[0m\n' "$*"; }
 count() { grep -cF -- "$2" "$1" 2>/dev/null || :; }
 # Waits up to 20 seconds until $1 has the text $2 at least $3 times.
 until_in() { n=0; until [ "$(count "$1" "$2")" -ge "${3:-1}" ]; do n=$((n + 1)); [ $n -lt 400 ] || fail "no '$2' (${3:-1}) in $(basename "$1")"; sleep 0.05; done; }
-say() { mosquitto_pub -h 127.0.0.1 -p "$port" -q 1 "$@"; }
-kept() { mosquitto_sub -h 127.0.0.1 -p "$port" -t "$1" -C 1 -W 5; }
+# The script may say anything, $1 only what the server lets it.
+say_as() { who=$1; shift; mosquitto_pub -h localhost -p "$port" --cafile "$work/ca.pem" -u "$who" -P "$who-secret" -q 1 "$@"; }
+say() { say_as tester "$@"; }
+kept() { mosquitto_sub -h localhost -p "$port" --cafile "$work/ca.pem" -u tester -P tester-secret -t "$1" -C 1 -W 5; }
 start_broker() { mosquitto -c "$work/conf" >> "$work/broker" 2>&1 & broker=$!; n=0; until say -t ready -m 1 2>/dev/null; do n=$((n + 1)); [ $n -lt 100 ] || fail "no broker"; sleep 0.05; done; }
 start_nats() { "${NATS_SERVER:-nats-server}" -c tools/nats.conf -a 127.0.0.1 -p "$nats_port" >> "$work/nats" 2>&1 & nats=$!; }
 # $1 asks or answers, and has to be told $2.
 ask() { who=$1; want=$2; shift 2; got=$(NATS_URL=$(room "$who") "$work/sfandrei" ask "$@" 2>&1) || :; note "$who, ask $*: $(echo "$got" | tr '\n' ' ')"; case "$got" in *"$want"*) ;; *) fail "$who, ask $*: no '$want' but: $got";; esac; }
-start_ear() { mosquitto_sub -h 127.0.0.1 -p "$port" -t 'andrei/+/+' -t andrei/watch -t andrei/act -v >> "$work/seen" & ear=$!; }
+start_ear() { mosquitto_sub -h localhost -p "$port" --cafile "$work/ca.pem" -u tester -P tester-secret -t 'andrei/+/+' -t andrei/watch -t andrei/act -v >> "$work/seen" & ear=$!; }
 lives() { count "$work/log" "draculea: $1, life"; }
 
-printf 'listener %s 127.0.0.1\nallow_anonymous true\npersistence false\n' "$port" > "$work/conf"
+# The sample configuration, with our folder and port, and with an account for this script.
+{ sed -e "s|room/|$work/|" -e "s|tools/mosquitto.acl|$work/acl|" -e "s|8883|$port|" tools/mosquitto.conf; echo "user $(id -un)"; } > "$work/conf"
+{ cat tools/mosquitto.acl; printf '\nuser tester\ntopic readwrite #\nuser sfandrei\ntopic read andrei/+/haunt\n'; } > "$work/acl"
+for who in sfandrei world tester north; do echo "$who:$who-secret"; done > "$work/passwords"
+chmod 600 "$work/acl" "$work/passwords"
+mosquitto_passwd -U "$work/passwords"
 : > "$work/log"; : > "$work/seen"; : > "$work/world"; : > "$work/nats"
 command -v "${NATS_SERVER:-nats-server}" > /dev/null || fail "no nats-server"
 tools/certs.sh "$work"
@@ -49,8 +56,9 @@ start_nats
 
 title "The meters speak, and the forecast crosses the limit"
 export HAUNTED=1 HOUR=12 WINDOW_MS=400 PATIENCE_MS=2500 SILENCE_MS=2000 LIMIT_KW=400 NATS_URL="$(room desk)"
-"$work/sfandrei" world "127.0.0.1:$port" north=430 south=440 east=300 2> "$work/world" & world=$!
-"$work/sfandrei" "127.0.0.1:$port" "$work/journal" north south east 2> "$work/log" & app=$!
+export MQTT_CA="$work/ca.pem"
+MQTT_USER=world MQTT_PASSWORD=world-secret "$work/sfandrei" world "mqtts://localhost:$port" north=430 south=440 east=300 2> "$work/world" & world=$!
+MQTT_USER=sfandrei MQTT_PASSWORD=sfandrei-secret "$work/sfandrei" "mqtts://localhost:$port" "$work/journal" north south east 2> "$work/log" & app=$!
 until_in "$work/seen" 'andrei/north/activation {"run":"north-' 
 until_in "$work/log" 'act: north-'
 until_in "$work/log" 'act: south-'
@@ -100,6 +108,21 @@ ask viewer "Permissions Violation" south yes
 ask stranger "Authorization Violation" south
 [ "$(count "$work/log" "act: $other: discharging")" = 0 ] || fail "the viewer was obeyed"
 grep -qF -- "-secret" "$work/log" && fail "a password in the log"
+
+title "Over MQTT neither a site nor a stranger can say yes"
+# The server says yes to the sender, and drops it.
+say_as north -t andrei/south/approval -m "{\"run\":\"$other\",\"yes\":true}"
+say_as north -t andrei/north/discharge -m "{\"run\":\"$other\",\"kw\":99}"
+say_as north -t andrei/south/load -m 9999
+say_as north -t andrei/north/ping -m 1
+mosquitto_pub -h localhost -p "$port" --cafile "$work/ca.pem" -t andrei/south/approval -m x 2> /dev/null && fail "somebody without a name was let in"
+mosquitto_pub -h localhost -p "$port" --cafile "$work/ca.pem" -u sfandrei -P wrong -t andrei/south/approval -m x 2> /dev/null && fail "a wrong password was let in"
+# What the site may say does arrive, and it came last.
+say_as north -t andrei/north/cloud -m 0.77
+until_in "$work/seen" "andrei/north/cloud 0.77"
+[ "$(count "$work/seen" "andrei/south/approval")$(count "$work/seen" "andrei/south/load 9999")$(count "$work/seen" "andrei/north/ping")$(count "$work/seen" '"kw":99}')" = 0000 ] || fail "a site spoke for somebody else"
+sleep 0.5
+[ "$(count "$work/log" "act: $other: discharging")" = 0 ] || fail "the site was obeyed"
 
 title "No for south, over NATS: what was reserved is given back"
 ask operator "$other: asking" south

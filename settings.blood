@@ -8,8 +8,8 @@ pub const SECOND: u64 = 1000000000
 const MOST_SITES: u64 = 20
 
 pub struct Settings {
-    /// Where the MQTT server is, as `Place.parse` takes it.
-    pub server: str,
+    /// The way to the MQTT server.
+    pub server: Server,
     /// Where `act` keeps its journal.
     pub journal: str,
     pub names: Vec<str>,
@@ -48,13 +48,13 @@ fn complain(who: str, line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintl
 /// `.Err` with what is wrong.
 pub fn read_settings(a: [str]) -> Result<Settings, str> needs { std.sys.Env } {
     if a.len() < 3 { return .Err("which server, journal and sites?") }
-    if (try skeyti.Place.parse(a[0])).is_err() { return .Err("${a[0]} is no address") }
+    let server = match read_server(a[0]) { .Ok(s) => s.clone(), .Err(why) => return .Err(why.clone()) }
     let names: Vec<str> = [a[i].clone() for i in 2..a.len()]
     if names.len() > MOST_SITES { return .Err("more than $MOST_SITES sites") }
     for i in 0..names.len() {
         if !is_site_name(names[i]) || names.find_index({ n => n == names[i] }) != .Some(i) { return .Err("${names[i]} is no name for a site, or is there twice") }
     }
-    let s = Settings { server: a[0].clone(), journal: a[1].clone(), names, limits: Limits {} }
+    let s = Settings { server, journal: a[1].clone(), names, limits: Limits {} }
     if std.sys.Env.var("MODEL") is .Some(path) { s.model = path }
     let wrong: Option<str> = .None
     s.limits.grid = number("LIMIT_KW", 400, 1, 1000000, mut wrong)

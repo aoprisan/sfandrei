@@ -33,10 +33,13 @@ pub linear struct Wire {
 
 /// `who` is `watch`, `act` or `world`. The server says `offline` for it when it vanishes.
 ///
+/// If the file with the certificates is gone, this waits for it. The father has read it once, so somebody is about
+/// to replace it, and dying again and again would take the other sons along.
+///
 /// No `FileStore`: skeyti would send an open order again after a restart, behind strigoi's back. Whether an
 /// order goes out twice is for the journal alone to decide (ADR 0002).
-pub fn Wire.open(server: str, who: str, move filters: Vec<skeyti.Subscription>) -> Wire
-    needs { std.sys.Poll, std.sys.Clock, std.sys.Env, skeyti.Store } fails { skeyti.EncodeError, skeyti.RestoreError, std.Malformed, std.sys.IoError }
+pub fn Wire.open(server: Server, who: str, move filters: Vec<skeyti.Subscription>) -> Wire
+    needs { std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.TlsRoots, std.sys.Random, skeyti.Store } fails { skeyti.EncodeError, skeyti.RestoreError, std.Malformed, std.sys.IoError }
 {
     let password: Option<Vec<u8>> = if std.sys.Env.var("MQTT_PASSWORD") is .Some(p) { .Some(std.bytes.of_str(p)) } else { .None }
     let status = "$ROOT/$who"
@@ -47,7 +50,20 @@ pub fn Wire.open(server: str, who: str, move filters: Vec<skeyti.Subscription>) 
         confirm: true,
     }
     let backoff = skeyti.Backoff { first: SECOND / 5, max: 5 * SECOND }
-    let client = skeyti.Client.new(skeyti.Place.parse(server)?, skeyti.ClientOptions { session, backoff })?
+    let tls: Option<skeyti.Tls> = .None
+    let said = false
+    while server.tls && tls.is_none() {
+        draculea.beat()
+        match move server.trusted() {
+            .Ok(t) => { tls = .Some(t) }
+            .Err(why) => {
+                if !said { complain(who, "no certificates to trust: $why") }
+                said = true
+                std.sys.Clock.sleep(std.time.millis(500))
+            }
+        }
+    }
+    let client = skeyti.Client.new(skeyti.Place.parse(server.address)?, skeyti.ClientOptions { session, backoff, tls: move tls })?
     let outbox = Outbox.new()
     outbox.put(Outgoing { topic: status, payload: "online" })
     Wire { client, outbox, filters, heard: [], order: .None, who: who.clone() }

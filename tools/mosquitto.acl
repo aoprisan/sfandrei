@@ -1,0 +1,41 @@
+# Who may say what. Whatever is not here is forbidden, but Mosquitto does not tell: it says yes to the sender and
+# drops the message. After a change try both what has to work and what must not.
+
+# sfandrei itself, all sons with one account. Nobody else can approve, need, order or answer for it.
+user sfandrei
+topic read andrei/+/load
+topic read andrei/+/temperature
+topic read andrei/+/cloud
+topic read andrei/+/battery
+topic write andrei/+/forecast
+topic readwrite andrei/+/need
+topic readwrite andrei/+/approval
+topic readwrite andrei/+/verdict
+topic readwrite andrei/+/activation
+topic write andrei/+/reservation
+topic write andrei/+/discharge
+topic write andrei/watch
+topic readwrite andrei/act
+topic write andrei/desk
+
+# The meters and the battery of one site have an account with the name of the site, and speak only for that site.
+pattern write andrei/%u/load
+pattern write andrei/%u/temperature
+pattern write andrei/%u/cloud
+pattern write andrei/%u/battery
+pattern read andrei/%u/discharge
+
+# The pretend meters and batteries of all sites, for trying out. Leave it out where the sites are real.
+user world
+topic write andrei/world
+topic write andrei/+/load
+topic write andrei/+/temperature
+topic write andrei/+/cloud
+topic write andrei/+/battery
+topic read andrei/+/discharge
+
+# Operators use NATS. Without NATS they need an account here:
+#user operator
+#topic read andrei/+/activation
+#topic write andrei/+/approval
+#topic write andrei/+/verdict

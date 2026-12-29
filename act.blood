@@ -291,7 +291,7 @@ priv fn is_unfinished(dir: str, run: str) -> bool needs { std.sys.Fs } fails { s
 }
 
 pub fn act(s: Settings, signals: std.sys.SignalWatcher) -> u8
-    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, std.sys.Fs, skeyti.Store }
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, std.sys.Fs, skeyti.Store, std.sys.TlsRoots, std.sys.Random }
 {
     draculea.beat()
     let filters: Vec<skeyti.Subscription> = []
