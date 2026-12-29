@@ -1,26 +1,34 @@
 # Changelog
 
-## Unreleased
+## 0.4.0, 29 December 2026
 
-It can be watched now, and it uses more of its libraries.
+You can watch the plant now, and ask it what if. It still needs Blood 0.0.26. **Read "Coming from 0.3.0" before you upgrade: the servers need new settings.**
 
 **What is new.**
 
 - **A second page, `/flow`**, draws every message on its way between the meters, the three sons, the batteries and a person, with the libraries in their places. It shows how each son is and what a run has done so far, takes answers, and lets an admin start an actor over ([ADR 0009](docs/adr/0009-the-flow.md)). It also runs [on the web](https://aoprisan.github.io/sfandrei/demo/flow.html), with a made-up plant.
 - **A third page, `/whatif`**: move the temperature and the clouds, and see the next 24 hours of a site against its limit and its battery ([ADR 0011](docs/adr/0011-what-if.md)).
 - **`just show`** starts a whole haunted plant with its page on your machine.
-- **pricolici at the desk.** If too many ask at once, some hear so without delay, and a quarter of the places is kept for answers ([ADR 0008](docs/adr/0008-the-waiting-room.md)). Nobody measured whether its moving limit beats a fixed one here.
+- **pricolici 0.2.1 at the desk**, the eighth library. If too many ask at once, some hear so without delay, and a quarter of the places is kept for answers ([ADR 0008](docs/adr/0008-the-waiting-room.md)).
 - **A damaged journal ends the program with exit code 3** at once and leaves it as it was, instead of dying again and again ([ADR 0010](docs/adr/0010-a-person.md)).
-- **More from the libraries:** transilvania explains each forecast; strigoi keeps a ledger for each battery in an actor on disk, and tells the steps of a run; vircolac keeps a book of earlier runs in JetStream; leikari starts an actor over on request; skeyti speaks MQTT 5, so `act` says when the server forbids an order; kvisl thins out the readings for the page.
+- **More from the other seven**, at the same versions as before: transilvania explains each forecast; strigoi keeps a ledger for each battery in an actor on disk, and tells the steps of a run; vircolac keeps a book of earlier runs in JetStream; leikari starts an actor over on request; skeyti speaks MQTT 5, so `act` says when the server forbids an order; kvisl thins out the readings for the page.
 
 **Coming from 0.3.0.**
 
-- The MQTT server has to speak MQTT 5. Mosquitto does since 1.6.
-- Take the new `tools/mosquitto.acl`: there are new topics.
-- Take the new `tools/nats.conf` as well and set `NATS_STORE`, or go on with the old one and without the book.
-- `model/why.json` is needed beside `model/load.json`, and `ui/` has new files.
-- The journal needs nothing.
+- **The MQTT server has to speak MQTT 5.** Mosquitto does since 1.6.
+- **Take the new `tools/mosquitto.acl`**: there are new topics. With the old one the plant does its work, but the flow stays empty in places, and each son says once which topics the server refuses.
+- **Take the new `tools/nats.conf` and set `NATS_STORE`** to a folder for the book. With the old one the desk answers as before, without the book.
+- **New files:** `model/why.json` beside `model/load.json`, and more in `ui/`.
+- **`panel` needs the plant's `MODEL`, `BATTERY_KW` and `UTC_OFFSET`** for `/whatif`, if they are not the defaults.
+- **Exit code 3 is for a person.** A service manager should not start the program again after it. For systemd that is `RestartPreventExitStatus=3`.
+- The journal needs nothing, and 0.3.0 can open it again afterwards. Tried with small journals only.
 
+**What is open.** Everything from 0.3.0 and before, below, and:
+
+- `/whatif` is a question about the model and no forecast: the weather and the model's error stay the same all day.
+- Nobody measured whether pricolici's moving limit beats a fixed one here.
+
+**How it was tested.** 60 tests; the scripted night, with a crowd at the desk, a restart by an admin, a damaged journal and the new pages; the pages in Chromium; two storms of five minutes with logins on both servers: 209 orders, 107 doubts, and no battery was told twice; this version with the server settings of 0.3.0; and 0.3.0 on a small journal of this version.
 
 ## 0.3.0, 29 December 2026
 
