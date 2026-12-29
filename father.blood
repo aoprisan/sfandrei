@@ -1,0 +1,55 @@
+/// The father: keeps `watch` and `act` alive, each by itself. It does nothing else, so there is little in it
+/// that could break.
+namespace sfandrei
+
+const SONS: [str; 2] = ["watch", "act"]
+
+/// Keeps one son. The father's own policy is wider than leikari's: whatever comes here has already been too
+/// much for that.
+priv fn keep(name: str, args: Vec<str>, me: str, s: Settings, stop: std.sync.Atomic<bool>) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let policy = draculea.Policy { max_restarts: 5 }
+    let watch = draculea.Watch { silence: std.time.nanos(s.silence) }
+    let fate = draculea.reign(policy, watch, { _ =>
+        let c = std.sys.command(me)
+        c.args = [name.clone()]
+        for a in args { c.args.push(a.clone()) }
+        c
+    }, { => stop.load(.SeqCst) }, { news =>
+        match news {
+            .Crowned { life, pid } => complain("father", "draculea: $name, life $life, pid $pid")
+            .Died { life, death, .. } => complain("father", "draculea: $name, life $life is over: $death")
+            // The sons speak on standard error, which is ours already.
+            _ => ()
+        }
+    }) catch { std.sys.IoError { kind, .. } => { complain("father", "$name: ${kind.message()}"); return false } }
+    complain("father", "$name: $fate")
+    fate is .Deposed(_)
+}
+
+/// Until a signal, or until one of the sons has died too often. Then the other has to go as well: half of
+/// this program would look like all of it. Answers the exit code.
+pub fn father(args: Vec<str>, s: Settings, signals: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+{
+    let me = std.sys.Process.self_path() catch { std.sys.IoError { kind, .. } => { complain("father", kind.message()); return FAILED } }
+    let stop = std.sync.Atomic.new(false)
+    let gone = std.sync.Atomic.new(0u64)
+    let well = scope {
+        let sons = Vec.new_linear<std.tasks.Task<bool, std.tasks.NoError>>()
+        for i in 0..2u64 {
+            sons.push_linear(fork {
+                let well = keep(SONS[i], args, me, s, stop)
+                let _ = gone.fetch_add(1, .SeqCst)
+                well
+            })
+        }
+        while gone.load(.SeqCst) < 2 {
+            if is_asked(signals) || gone.load(.SeqCst) > 0 { stop.store(true, .SeqCst) }
+            std.sys.Clock.sleep(std.time.millis(50))
+        }
+        let well = true
+        for t in move sons { if !std.tasks.Task.join_ok(move t) { well = false } }
+        well
+    }
+    if well { 0 } else { FAILED }
+}

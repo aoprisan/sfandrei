@@ -1,1 +1,120 @@
 # sfandrei
+
+A sample application for Blood that needs six libraries at once. It forecasts the electricity load of a few sites and calls a site's battery before its grid connection is full, and it goes on doing that while parts of it crash, trap and hang.
+
+**Experimental.** Blood is early pre-alpha, and so are these packages. The model is trained on made-up data. Do not use this to control real equipment.
+
+The name: the night of *Sfântul Andrei*, 30 November, is when the strigoi walk in Romanian folklore. Here they do so on purpose.
+
+| | What it does here |
+|---|---|
+| [skeyti](https://github.com/aoprisan/skeyti) | MQTT: the only way in and out |
+| [kvisl](https://github.com/aoprisan/kvisl) | streams: an average for each meter, meters that fell silent, changes only |
+| [leikari](https://github.com/aoprisan/leikari) | one supervised actor for each site |
+| [transilvania](https://github.com/aoprisan/transilvania) | the forecast: a low, a middle and a high load for the next hour |
+| [strigoi](https://github.com/aoprisan/strigoi) | the activation: a journal of steps that outlives the process |
+| [draculea](https://github.com/aoprisan/draculea) | a father that kills and restarts the two processes |
+
+**[A picture book of the six libraries](https://aoprisan.github.io/sfandrei/)** shows what each can do, how they fit together and where they overlap. It is one [file](docs/index.html) that needs nothing else, so it also works offline.
+
+## How it fits together
+
+```text
+sfandrei (father)                                           draculea
+ │
+ ├─ watch   MQTT ─▶ averages ─▶ an actor for ─▶ forecast ─▶ changes ─▶ MQTT
+ │          skeyti  and silences  each site                   only
+ │                  kvisl         leikari      transilvania   kvisl
+ │
+ └─ act     need ─▶ reserve ─▶ approval? ─▶ discharge ─▶ delivered? ─▶ settle
+                    strigoi, and skeyti for every arrow to the outside
+```
+
+- **`watch` remembers nothing.** It may die at any time: a few seconds later it knows everything again.
+- **`act` remembers everything**, on disk. It may die at any time as well: it goes on where it was.
+- **They only talk over MQTT**, so neither can take the other down with it.
+- **A need has a name made from its site and its hour**, such as `north-499590`. However often it is said, it is one run.
+
+## Topics
+
+Under `andrei/`. Readings are plain numbers, the rest is JSON.
+
+| | Topic | Payload |
+|---|---|---|
+| meters | `SITE/load`, `SITE/temperature`, `SITE/cloud` | `431.5` (kW), `4.5` (°C), `0.4` (0 to 1) |
+| `watch` | `SITE/forecast` | `{"hour":18,"low":380,"mid":402,"high":431,"limit":400,"silent":[]}` |
+| `watch` | `SITE/need` | `{"run":"north-499590","kw":31}`; `kw` is 0 if there is none |
+| operator | `SITE/approval` | `{"run":"north-499590","yes":true}` |
+| operator | `SITE/verdict` | `{"run":"north-499590","happened":true}`, for an order in doubt |
+| `act` | `SITE/activation` | `{"run":"north-499590","kw":31,"stage":"asking","ask":"Take 31 kW from the battery?"}` |
+| `act` | `SITE/reservation` | `{"run":"north-499590","kw":31,"state":"held"}`, then `settled` or `released` |
+| `act` | `SITE/discharge` | `{"run":"north-499590","kw":31}`: an order, at QoS 2 and never retained |
+| battery | `SITE/battery` | `{"run":"north-499590","kw":31}`: what it did, retained |
+| both | `watch`, `act` | `online` or `offline`, the second one also when the program dies |
+
+## Try it
+
+```sh
+just setup      # install Blood 0.0.25
+just night      # needs mosquitto and its clients
+```
+
+`just night` tells the whole story in about ten seconds, plus the build, and checks every part of it:
+
+1. The forecast crosses the limit, and two sites ask for their battery.
+2. An actor crashes, the process traps, and an actor hangs. Three deaths, and each time somebody else notices.
+3. The operator says yes. The order goes out, and `act` hangs before it can write that down. Its next life does not guess: it finds the battery's report. The battery is told once.
+4. The operator says no at the other site, and the reservation is given back.
+5. The broker is killed and forgets everything. It is told again.
+6. The meters go silent. The model goes on with less, and its band gets wider.
+
+By hand:
+
+```sh
+blood pkg fetch && blood build sfandrei.main -o sfandrei
+mosquitto -p 1883 &
+./sfandrei world 127.0.0.1:1883 north=430 east=300 &     # pretend meters and batteries
+HOUR=12 WINDOW_MS=1000 ./sfandrei 127.0.0.1:1883 journal north east
+mosquitto_sub -t 'andrei/+/activation' -v                  # in a second terminal
+```
+
+Settings come from the environment:
+
+| | Default | |
+|---|---|---|
+| `LIMIT_KW`, `BATTERY_KW` | 400, 100 | what the grid connection may carry, and what a battery can give |
+| `WINDOW_MS`, `PATIENCE_MS` | 5000, 30000 | the window of an average, and the silence after which a meter counts as gone |
+| `APPROVAL_MS`, `DELIVERY_MS` | 900000 | no answer by then is a no, no report by then is nothing delivered |
+| `SILENCE_MS` | 5000 | how long a son may be silent before it is killed |
+| `UTC_OFFSET`, `HOUR` | 0, none | hours ahead of UTC; pretend it is always this hour |
+| `MODEL` | `model/load.json` | a model with the same four columns |
+| `MQTT_USER`, `MQTT_PASSWORD` | none | |
+| `HAUNTED` | none | with `1`, `andrei/SITE/haunt` takes `crash`, `trap` or `hang`, and `act` hangs after every order |
+
+To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle journal --run north-499590`. `act` holds the journal only for moments. Should the two meet, `act` starts over.
+
+## What is checked
+
+- 26 tests: the messages, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
+- The forecast against 100 answers of XGBoost itself, to the last bit.
+- `just night`: the whole program against a real Mosquitto. CI runs it as well.
+- Three guarantees were taken out one at a time to see a test fail: the order as `.Once`, the beat that asks leikari first, and the report that settles a doubt.
+
+## Limits
+
+- **"Told once" is a promise of this program, not of the world.** The order goes out at QoS 2, and [skeyti names one case](https://github.com/aoprisan/skeyti#limits) that MQTT leaves open. A battery should still know its runs.
+- **A person can be wrong.** If the verdict on a doubt is "it did not happen" and it did, the battery is told twice.
+- **Whoever may publish to the server can approve.** There is no TLS and no check of who answers.
+- **The forecast is simple.** It shifts the model's answer by today's error. The model has never seen real data.
+- **Only the actors are watched for hanging**, not the threads of the streams.
+- **One activation at a time for each battery.** The next one waits.
+- **If one son dies too often, both go**, with exit code 1. Something outside, such as systemd, has to take it from there.
+- One thread for each site, so at most 20 sites.
+
+## Development
+
+`just ci` checks and tests. The design decisions are in [`docs/adr`](docs/adr). `model/train.py` trains the model again.
+
+## Licence
+
+[MIT](LICENSE)

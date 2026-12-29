@@ -1,0 +1,80 @@
+/// What the program was told, from its arguments and the environment.
+namespace sfandrei
+
+pub const MS: u64 = 1000000
+pub const SECOND: u64 = 1000000000
+
+/// Two threads for each site would soon be too many, and one is plenty for a sample.
+const MOST_SITES: u64 = 20
+
+pub struct Settings {
+    /// Where the MQTT server is, as `Place.parse` takes it.
+    pub server: str,
+    /// Where `act` keeps its journal.
+    pub journal: str,
+    pub names: Vec<str>,
+    pub model: str = "model/load.json",
+    pub limits: Limits,
+    /// One average for each meter in each window.
+    pub window: u64 = 5000000000,
+    /// Silence after which a meter counts as gone. Longer than `window`.
+    pub patience: u64 = 30000000000,
+    /// How long an operator has to answer. After that the answer is no.
+    pub approval: u64 = 900000000000,
+    /// How long the battery has to report. After that it delivered nothing.
+    pub delivery: u64 = 900000000000,
+    /// How long a son may be silent before it is killed.
+    pub silence: u64 = 5000000000,
+    /// Hours that local time is ahead of UTC.
+    pub ahead: i64 = 0,
+    /// Pretend that it is always this hour of the day.
+    pub hour: Option<u64> = .None,
+    pub haunted: bool = false,
+}
+
+/// The time that readings are stamped with and silences are measured on.
+pub fn now() -> u64 { std.sync.wait_clock_ns() }
+
+/// Seconds since 1970 in local time.
+pub fn Settings.local(s: Settings) -> u64 needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall().ns / SECOND.to_i64() + s.ahead * 3600
+    if t < 0 { 0 } else { t.to_u64() }
+}
+
+fn complain(who: str, line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("$who: $line") }
+
+/// `.Err` with what is wrong.
+pub fn read_settings(a: [str]) -> Result<Settings, str> needs { std.sys.Env } {
+    if a.len() < 3 { return .Err("which server, journal and sites?") }
+    if (try skeyti.Place.parse(a[0])).is_err() { return .Err("${a[0]} is no address") }
+    let names: Vec<str> = [a[i].clone() for i in 2..a.len()]
+    if names.len() > MOST_SITES { return .Err("more than $MOST_SITES sites") }
+    for i in 0..names.len() {
+        if !is_site_name(names[i]) || names.find_index({ n => n == names[i] }) != .Some(i) { return .Err("${names[i]} is no name for a site, or is there twice") }
+    }
+    let s = Settings { server: a[0].clone(), journal: a[1].clone(), names, limits: Limits {} }
+    if std.sys.Env.var("MODEL") is .Some(path) { s.model = path }
+    let wrong: Option<str> = .None
+    s.limits.grid = number("LIMIT_KW", 400, 1, 1000000, mut wrong)
+    s.limits.battery = number("BATTERY_KW", 100, LEAST_KW, 1000000, mut wrong)
+    s.window = number("WINDOW_MS", 5000, 10, 3600000, mut wrong).to_u64() * MS
+    s.patience = number("PATIENCE_MS", 30000, 10, 86400000, mut wrong).to_u64() * MS
+    s.approval = number("APPROVAL_MS", 900000, 1, 86400000, mut wrong).to_u64() * MS
+    s.delivery = number("DELIVERY_MS", 900000, 1, 86400000, mut wrong).to_u64() * MS
+    s.silence = number("SILENCE_MS", 5000, 1500, 600000, mut wrong).to_u64() * MS
+    s.ahead = number("UTC_OFFSET", 0, -12, 14, mut wrong)
+    let hour = number("HOUR", -1, -1, 23, mut wrong)
+    if hour >= 0 { s.hour = .Some(hour.to_u64()) }
+    s.haunted = std.sys.Env.var("HAUNTED") == .Some("1")
+    if wrong is .Some(name) { return .Err("$name makes no sense") }
+    if s.patience <= s.window { return .Err("PATIENCE_MS has to be more than WINDOW_MS") }
+    .Ok(s)
+}
+
+priv fn number(name: str, default: i64, least: i64, most: i64, mut wrong: Option<str>) -> i64 needs { std.sys.Env } {
+    let .Some(text) = std.sys.Env.var(name) else { return default }
+    let n: Option<i64> = try { .Some(std.num.parse_i64(text)?) } catch { _ => .None }
+    if n is .Some(x) && x >= least && x <= most { return x }
+    wrong = .Some(name.clone())
+    default
+}
