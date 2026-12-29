@@ -69,13 +69,13 @@ If there is no desk, NATS says so at once. If `desk` or the server dies or hangs
 | `andrei.SITE.approval`, `andrei.SITE.verdict` | the same as over MQTT |
 | `andrei.SITE.activation` | not a request: each new activation, for whoever listens |
 
-`sfandrei ask NATS_URL SITE [yes|no|happened|nothing]` does it from a shell. It asks first, so nobody has to copy the name of a run.
+`sfandrei ask SITE [yes|no|happened|nothing]` does it from a shell, with `NATS_URL` in the environment. It asks first, so nobody has to copy the name of a run.
 
 ## Try it
 
 ```sh
 just setup      # install Blood 0.0.25
-just night      # needs mosquitto, its clients and nats-server
+just night      # needs openssl, mosquitto, its clients and nats-server
 just storm      # the same, and Python 3 on Linux
 ```
 
@@ -84,7 +84,7 @@ just storm      # the same, and Python 3 on Linux
 1. The forecast crosses the limit, and two sites ask for their battery.
 2. An actor crashes, the process traps, and an actor hangs. Three deaths, and each time somebody else notices.
 3. The operator says yes. The order goes out, and `act` hangs before it can write that down. Its next life does not guess: it finds the battery's report. The battery is told once.
-4. The control room's NATS server dies and comes back, and only `desk` cares. Then the operator says no at the other site over NATS, and the reservation is given back.
+4. The control room's NATS server dies and comes back, and only `desk` cares. Somebody who may only look tries to answer, and a stranger tries to look; both fail. A site tries to say yes and to give orders over MQTT, and nobody hears it. Then the operator says no at the other site over NATS, and the reservation is given back.
 5. The broker is killed and forgets everything. It is told again.
 6. The meters go silent. The model goes on with less, and its band gets wider.
 
@@ -105,8 +105,25 @@ With a control room, too:
 ```sh
 nats-server -a 127.0.0.1 &
 NATS_URL=nats://127.0.0.1 HOUR=12 WINDOW_MS=1000 ./sfandrei 127.0.0.1:1883 journal north east
-./sfandrei ask nats://127.0.0.1 north yes                  # in a second terminal
+NATS_URL=nats://127.0.0.1 ./sfandrei ask north yes         # in a second terminal
 ```
+
+That lets anybody on this machine decide. With TLS and accounts on both servers, where `viewer` may only look:
+
+```sh
+mkdir room && tools/certs.sh room                          # or certificates of your own
+(umask 077; printf 'sfandrei:s1\nworld:w1\n' > room/passwords); mosquitto_passwd -U room/passwords
+export NATS_CERT=room/cert.pem NATS_KEY=room/key.pem DESK_PASSWORD=d1 OPERATOR_PASSWORD=o1 VIEWER_PASSWORD=v1
+nats-server -c tools/nats.conf -a 127.0.0.1 &
+mosquitto -c tools/mosquitto.conf &
+export NATS_CA=room/ca.pem MQTT_CA=room/ca.pem
+MQTT_USER=world MQTT_PASSWORD=w1 ./sfandrei world mqtts://localhost:8883 north=430 east=300 &
+export MQTT_USER=sfandrei MQTT_PASSWORD=s1 NATS_URL=tls://desk:d1@localhost
+HOUR=12 WINDOW_MS=1000 ./sfandrei mqtts://localhost:8883 journal north east
+NATS_CA=room/ca.pem NATS_URL=tls://operator:o1@localhost ./sfandrei ask north yes   # in a second terminal
+```
+
+`tools/nats.conf` and `tools/mosquitto.acl` say who may do what. Try them after every change, because Mosquitto accepts a forbidden message and drops it without a word.
 
 Settings come from the environment:
 
@@ -118,15 +135,17 @@ Settings come from the environment:
 | `SILENCE_MS` | 5000 | how long a son may be silent before it is killed |
 | `UTC_OFFSET`, `HOUR` | 0, none | hours ahead of UTC; pretend it is always this hour |
 | `MODEL` | `model/load.json` | a model with the same four columns |
-| `MQTT_USER`, `MQTT_PASSWORD` | none | |
-| `NATS_URL` | none | the control room's server, such as `nats://user:password@host`; without it there is no `desk` |
+| `MQTT_USER`, `MQTT_PASSWORD` | none | a password needs an address with `mqtts://`, unless the server is on this machine |
+| `MQTT_CA` | none | a file with the certificate authorities to trust, instead of this machine's |
+| `NATS_URL` | none | the control room's server, such as `tls://user:password@host`; without it there is no `desk`. A password needs `tls://`, unless the server is on this machine |
+| `NATS_CA` | none | a file with the certificate authorities to trust, instead of this machine's |
 | `HAUNTED` | none | with `1`, `andrei/SITE/haunt` takes `crash`, `trap` or `hang`, and `act` hangs after every order |
 
 To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle journal --run north-499590`. `act` holds the journal only for moments. Should the two meet, `act` starts over.
 
 ## What is checked
 
-- 33 tests: the messages, what the desk passes on and what it refuses, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
+- 36 tests: the messages, where a password may go, what the desk passes on and what it refuses, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
 - The forecast against 100 answers of XGBoost itself, to the last bit.
 - `just night`: the whole program against a real Mosquitto and a real NATS server. CI runs it as well.
 - `just storm`: 45 seconds in CI, an hour every night. Three faults came to light while it was written, and each has a test now: a verdict that came late settled the next doubt and had a battery told twice; nobody heard how a run ended if `act` died right then; and with some hundreds of old runs in the journal, `act` took so long to start that its father killed it every time. strigoi 0.5 can tell about all runs in one go, so that start is now about 130 times as fast.
@@ -136,7 +155,8 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 
 - **"Told once" is a promise of this program, not of the world.** The order goes out at QoS 2, and [skeyti names one case](https://github.com/aoprisan/skeyti#limits) that MQTT leaves open. A battery should still know its runs.
 - **A person can be wrong.** If the verdict on a doubt is "it did not happen" and it did, the battery is told twice.
-- **Whoever may publish to either server can approve.** There is no TLS and no check of who answers, so give both servers accounts and keep them off open networks.
+- **It is only as safe as the two servers are set up.** The samples in `tools/` have TLS and accounts, and [ADR 0006](docs/adr/0006-who-may-ask.md) says what is left: for example, a site can still throw `act` off the MQTT server.
+- **TLS is Blood's own, and nobody has audited it.**
 - **The forecast is simple.** It shifts the model's answer by today's error. The model has never seen real data.
 - **Only the actors are watched for hanging**, not the threads of the streams.
 - **One activation at a time for each battery.** The next one waits.

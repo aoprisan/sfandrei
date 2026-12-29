@@ -1,0 +1,38 @@
+namespace sfandrei.tests
+
+fn refused(url: str, ca: Option<str>) -> str {
+    match sfandrei.Room.of(url, ca) { .Ok(_) => "", .Err(why) => why.clone() }
+}
+
+test "a password only goes where nobody can listen" {
+    let ask = "NATS_URL has a password, so it has to begin with tls://"
+    assert refused("tls://desk:secret@nats.example", .None) == ""
+    assert refused("nats://desk:secret@127.0.0.1", .None) == ""
+    assert refused("nats://nats.example", .None) == ""
+    assert refused("nats://desk:secret@nats.example", .None) == ask
+    assert refused("token@nats.example:4222", .None) == ask
+    // One bad address among good ones, and a name that only looks like this machine.
+    assert refused("tls://desk:secret@a.example,nats://desk:secret@b.example", .None) == ask
+    assert refused("nats://desk:secret@127.0.0.1.example", .None) == ask
+}
+
+test "a wrong address is refused without repeating it" {
+    assert refused("http://desk:secret@nats.example", .None) == "NATS_URL is no address"
+    assert refused("nats://nats.example", .Some("ca.pem")) == "NATS_CA is of no use unless NATS_URL begins with tls://"
+}
+
+fn no_server(address: str, has_password: bool, ca: Option<str>) -> str {
+    match sfandrei.Server.of(address, has_password, ca) { .Ok(_) => "", .Err(why) => why.clone() }
+}
+
+test "the same goes for the MQTT server" {
+    let ask = "MQTT_PASSWORD is set, so the address has to begin with mqtts://"
+    assert no_server("mqtts://broker.example:8883", true, .Some("ca.pem")) == ""
+    assert no_server("127.0.0.1:1883", true, .None) == "" && no_server("mqtt://localhost:1883", true, .None) == ""
+    assert no_server("broker.example:1883", false, .None) == ""
+    assert no_server("broker.example:1883", true, .None) == ask
+    assert no_server("127.0.0.1.example:1883", true, .None) == ask
+    assert no_server("broker.example:1883", false, .Some("ca.pem")) == "MQTT_CA is of no use unless the address begins with mqtts://"
+    assert no_server("mqtts://broker.example", true, .None) != "" && no_server("http://a:80", false, .None) != ""
+    if sfandrei.Server.of("mqtts://broker.example:8883", true, .None) is .Ok(s) { assert s.tls && s.address == "broker.example:8883" } else { assert false }
+}

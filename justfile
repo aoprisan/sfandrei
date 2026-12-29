@@ -18,7 +18,7 @@ test *args:
 
 ci: fetch check test
 
-# One night with everything that can go wrong; needs mosquitto, its clients and nats-server
+# One night with everything that can go wrong; needs openssl, mosquitto, its clients and nats-server
 night:
     tools/night.sh
 

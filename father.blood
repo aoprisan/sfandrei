@@ -34,7 +34,7 @@ pub fn father(args: Vec<str>, s: Settings, signals: std.sys.SignalWatcher) -> u8
     let me = std.sys.Process.self_path() catch { std.sys.IoError { kind, .. } => { complain("father", kind.message()); return FAILED } }
     let stop = std.sync.Atomic.new(false)
     let gone = std.sync.Atomic.new(0u64)
-    let count: u64 = if s.nats.is_some() { 3 } else { 2 }
+    let count: u64 = if s.room.is_some() { 3 } else { 2 }
     let well = scope {
         let sons = Vec.new_linear<std.tasks.Task<bool, std.tasks.NoError>>()
         for i in 0..count {

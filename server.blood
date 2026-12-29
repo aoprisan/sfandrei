@@ -1,0 +1,38 @@
+/// The way to the MQTT server, and whom to trust. [[Room]] is the same for the control room.
+namespace sfandrei
+
+pub struct Server {
+    /// As `Place.parse` takes it, such as `localhost:8883`.
+    pub address: str,
+    pub tls: bool,
+    /// A file with the certificate authorities to trust. Without one, those that this machine trusts.
+    pub ca: Option<str> = .None,
+}
+
+/// `mqtts://HOST:PORT` is with TLS, `HOST:PORT` or `mqtt://HOST:PORT` without. `.Err` with what is wrong.
+pub fn Server.of(text: str, has_password: bool, ca: Option<str>) -> Result<Server, str> {
+    let secure = text.starts_with("mqtts://")
+    let address = if secure { text[8..text.len()].clone() } else if text.starts_with("mqtt://") { text[7..text.len()].clone() } else { text.clone() }
+    if (try skeyti.Place.parse(address)).is_err() { return .Err("the MQTT server's address makes no sense. It is like broker.example:1883 or mqtts://broker.example:8883") }
+    let here = address.starts_with("127.0.0.1:") || address.starts_with("localhost:") || address.starts_with("[::1]:")
+    // Whoever listens on the way would have the password, and with it the batteries.
+    if has_password && !secure && !here { return .Err("MQTT_PASSWORD is set, so the address has to begin with mqtts://") }
+    if ca.is_some() && !secure { return .Err("MQTT_CA is of no use unless the address begins with mqtts://") }
+    .Ok(Server { address, tls: secure, ca: ca.clone() })
+}
+
+pub fn read_server(text: str) -> Result<Server, str> needs { std.sys.Env } {
+    let ca = std.sys.Env.var("MQTT_CA")
+    if ca == .Some("") { ca = .None }
+    Server.of(text, std.sys.Env.var("MQTT_PASSWORD").is_some(), ca)
+}
+
+/// New for every client, as skeyti wants it. `.Err` with what is wrong.
+pub fn Server.trusted(s: Server) -> Result<skeyti.Tls, str> needs { std.sys.Fs, std.sys.TlsRoots, std.sys.Random } {
+    try {
+        .Ok(if s.ca is .Some(path) { skeyti.Tls.trusting(std.sys.Fs.read(path)?)? } else { skeyti.Tls.system()? })
+    } catch {
+        std.sys.IoError { kind, .. } => .Err("${s.ca ?? "this machine's"}: ${kind.message()}")
+        _ => .Err("${s.ca ?? "this machine's"}: not to be used")
+    }
+}

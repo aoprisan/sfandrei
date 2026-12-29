@@ -2,7 +2,7 @@
 namespace sfandrei.tests
 
 fn quick(names: Vec<str>) -> sfandrei.Settings {
-    sfandrei.Settings { server: "", journal: "", names: names.clone(), limits: sfandrei.Limits {}, window: 40 * sfandrei.MS, patience: 300 * sfandrei.MS, hour: .Some(12) }
+    sfandrei.Settings { server: sfandrei.Server { address: "", tls: false }, journal: "", names: names.clone(), limits: sfandrei.Limits {}, window: 40 * sfandrei.MS, patience: 300 * sfandrei.MS, hour: .Some(12) }
 }
 
 /// Feeds site 0 and waits until the plant says something for `topic` that contains `text`, for ten seconds at most.

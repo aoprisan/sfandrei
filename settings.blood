@@ -8,8 +8,8 @@ pub const SECOND: u64 = 1000000000
 const MOST_SITES: u64 = 20
 
 pub struct Settings {
-    /// Where the MQTT server is, as `Place.parse` takes it.
-    pub server: str,
+    /// The way to the MQTT server.
+    pub server: Server,
     /// Where `act` keeps its journal.
     pub journal: str,
     pub names: Vec<str>,
@@ -30,8 +30,8 @@ pub struct Settings {
     /// Pretend that it is always this hour of the day.
     pub hour: Option<u64> = .None,
     pub haunted: bool = false,
-    /// Where the NATS server of the control room is, as vircolac takes it. Without one there is no `desk`.
-    pub nats: Option<str> = .None,
+    /// The way to the control room. Without one there is no `desk`.
+    pub room: Option<Room> = .None,
 }
 
 /// The time that readings are stamped with and silences are measured on.
@@ -48,13 +48,13 @@ fn complain(who: str, line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintl
 /// `.Err` with what is wrong.
 pub fn read_settings(a: [str]) -> Result<Settings, str> needs { std.sys.Env } {
     if a.len() < 3 { return .Err("which server, journal and sites?") }
-    if (try skeyti.Place.parse(a[0])).is_err() { return .Err("${a[0]} is no address") }
+    let server = match read_server(a[0]) { .Ok(s) => s.clone(), .Err(why) => return .Err(why.clone()) }
     let names: Vec<str> = [a[i].clone() for i in 2..a.len()]
     if names.len() > MOST_SITES { return .Err("more than $MOST_SITES sites") }
     for i in 0..names.len() {
         if !is_site_name(names[i]) || names.find_index({ n => n == names[i] }) != .Some(i) { return .Err("${names[i]} is no name for a site, or is there twice") }
     }
-    let s = Settings { server: a[0].clone(), journal: a[1].clone(), names, limits: Limits {} }
+    let s = Settings { server, journal: a[1].clone(), names, limits: Limits {} }
     if std.sys.Env.var("MODEL") is .Some(path) { s.model = path }
     let wrong: Option<str> = .None
     s.limits.grid = number("LIMIT_KW", 400, 1, 1000000, mut wrong)
@@ -68,11 +68,7 @@ pub fn read_settings(a: [str]) -> Result<Settings, str> needs { std.sys.Env } {
     let hour = number("HOUR", -1, -1, 23, mut wrong)
     if hour >= 0 { s.hour = .Some(hour.to_u64()) }
     s.haunted = std.sys.Env.var("HAUNTED") == .Some("1")
-    if std.sys.Env.var("NATS_URL") is .Some(url) && !url.is_empty() {
-        // It may hold a password, so it is not repeated.
-        if (try vircolac.Servers.parse(url, vircolac.Scheme { plain: "nats", tls: "tls", port: 4222 })).is_err() { return .Err("NATS_URL is no address") }
-        s.nats = .Some(url)
-    }
+    match read_room() { .Ok(r) => { s.room = r.clone() }, .Err(why) => return .Err(why.clone()) }
     if wrong is .Some(name) { return .Err("$name makes no sense") }
     if s.patience <= s.window { return .Err("PATIENCE_MS has to be more than WINDOW_MS") }
     .Ok(s)

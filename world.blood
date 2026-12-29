@@ -5,8 +5,8 @@ namespace sfandrei
 const METER: u64 = 250000000
 
 /// `sites` are names with a load in kW, such as `north=430`.
-pub fn world(server: str, sites: Vec<str>, signals: std.sys.SignalWatcher) -> u8
-    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, skeyti.Store }
+pub fn world(server: Server, sites: Vec<str>, signals: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, skeyti.Store, std.sys.Fs, std.sys.TlsRoots, std.sys.Random }
 {
     let names: Vec<str> = []
     let loads: Vec<str> = []

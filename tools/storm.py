@@ -14,16 +14,17 @@ in the calm only NATS. Meanwhile it kills, stops and haunts the sons, the father
 - the father has more file descriptors or memory than after the warm-up
 
 The seed fixes what the storm decides to do, but not how fast the programs are: the same seed gives a similar
-storm, not the same one. Needs mosquitto, its clients, nats-server (or NATS_SERVER=/path/to/it), and /proc. With BINARY it takes that program and builds
+storm, not the same one. Needs openssl, mosquitto, its clients, nats-server (or NATS_SERVER=/path/to/it), and /proc. With BINARY it takes that program and builds
 none, PORT is the server's, NATS_PORT that of the
 other one, and KEEP is a file for the log.
 """
-import json, os, random, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+import getpass, json, os, random, re, shutil, signal, socket, ssl, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SECONDS = int(sys.argv[1]) if len(sys.argv) > 1 else 45
 SEED = int(sys.argv[2]) if len(sys.argv) > 2 else int(time.time())
 PORT = os.environ.get("PORT", "18986")
+TESTER = ["-h", "127.0.0.1", "-p", PORT, "-u", "tester", "-P", "tester-secret"]
 NATS_PORT = int(os.environ.get("NATS_PORT", int(PORT) + 1000))
 SITES = ["b%d" % i for i in range(6)]
 APPROVAL, DELIVERY = 12.0, 12.0
@@ -80,7 +81,17 @@ class Broker:
     def __init__(self):
         self.conf = os.path.join(work, "conf")
         with open(self.conf, "w") as f:
-            f.write("listener %s 127.0.0.1\nallow_anonymous true\npersistence false\n" % PORT)
+            # The sample's accounts, without TLS: that ends at `Line`, which has to see what it cuts.
+            f.write("listener %s 127.0.0.1\nallow_anonymous false\npassword_file %s\nacl_file %s\nset_tcp_nodelay true\npersistence false\nuser %s\n"
+                    % (PORT, os.path.join(work, "passwords"), os.path.join(work, "acl"), getpass.getuser()))
+        acl, passwords = os.path.join(work, "acl"), os.path.join(work, "passwords")
+        with open(acl, "w") as f:
+            f.write(open(os.path.join(HERE, "tools", "mosquitto.acl")).read() + "\nuser tester\ntopic readwrite #\nuser sfandrei\ntopic read andrei/+/haunt\n")
+        with open(passwords, "w") as f:
+            f.write("sfandrei:sfandrei-secret\ntester:tester-secret\n")
+        os.chmod(acl, 0o600)
+        os.chmod(passwords, 0o600)
+        subprocess.run(["mosquitto_passwd", "-U", passwords], check=True)
         self.up = False
         self.ear = None
 
@@ -88,7 +99,7 @@ class Broker:
         out = open(os.path.join(work, "broker"), "a")
         self.process = subprocess.Popen(["mosquitto", "-c", self.conf], stdout=out, stderr=out)
         for _ in range(100):
-            if subprocess.run(["mosquitto_pub", "-h", "127.0.0.1", "-p", PORT, "-t", "ready", "-m", "1"], stderr=subprocess.DEVNULL).returncode == 0:
+            if subprocess.run(["mosquitto_pub", *TESTER, "-t", "ready", "-m", "1"], stderr=subprocess.DEVNULL).returncode == 0:
                 break
             time.sleep(0.05)
         else:
@@ -104,7 +115,7 @@ class Broker:
                 say("andrei/%s/need" % site, {"run": current[site].name, "kw": current[site].kw}, retain=True)
 
     def listen(self):
-        self.ear = subprocess.Popen(["mosquitto_sub", "-h", "127.0.0.1", "-p", PORT, "-q", "2", "-v", "-t", "storm",
+        self.ear = subprocess.Popen(["mosquitto_sub", *TESTER, "-q", "2", "-v", "-t", "storm",
                                      "-t", "andrei/+/discharge", "-t", "andrei/+/activation", "-t", "andrei/+/reservation"],
                                     stdout=subprocess.PIPE, text=True)
         ready = threading.Event()
@@ -122,27 +133,38 @@ class Broker:
 
 
 class Line:
-    """What the sons take for the server: a wire to it that can be cut, above all while an order is on it."""
+    """What the sons take for the server: a wire to it that can be cut, above all while an order is on it.
+    TLS ends here."""
 
     def __init__(self):
         self.door = socket.create_server(("127.0.0.1", 0))
-        self.address = "127.0.0.1:%d" % self.door.getsockname()[1]
+        self.proof = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        self.proof.load_cert_chain(os.path.join(work, "cert.pem"), os.path.join(work, "key.pem"))
+        self.address = "mqtts://localhost:%d" % self.door.getsockname()[1]
         self.open = set()
         threading.Thread(target=self.accept, daemon=True).start()
 
     def accept(self):
         while True:
             near, _ = self.door.accept()
-            try:
-                far = socket.create_connection(("127.0.0.1", int(PORT)), 2)
-                far.settimeout(None)
-            except OSError:
-                near.close()
-                continue
-            pair = (near, far)
-            self.open.add(pair)
-            threading.Thread(target=self.carry, args=(near, far, pair, True), daemon=True).start()
-            threading.Thread(target=self.carry, args=(far, near, pair, False), daemon=True).start()
+            threading.Thread(target=self.greet, args=(near,), daemon=True).start()
+
+    def greet(self, plain):
+        near = plain
+        try:
+            plain.settimeout(5)
+            near = self.proof.wrap_socket(plain, server_side=True)
+            # With a time limit Python waits outside of its lock, so one thread can read while the other writes.
+            near.settimeout(3600)
+            far = socket.create_connection(("127.0.0.1", int(PORT)), 2)
+            far.settimeout(None)
+        except OSError:
+            near.close()
+            return
+        pair = (near, far)
+        self.open.add(pair)
+        threading.Thread(target=self.carry, args=(near, far, pair, True), daemon=True).start()
+        self.carry(far, near, pair, False)
 
     def carry(self, source, target, pair, out):
         ordered = False
@@ -179,18 +201,27 @@ class Line:
         self.open.discard(pair)
         for s in pair:
             try:
-                s.shutdown(socket.SHUT_RDWR)
+                # The one of the plain socket, because the other thread still uses the TLS on it.
+                socket.socket.shutdown(s, socket.SHUT_RDWR)
             except OSError:
                 pass
             s.close()
 
 
 class Room:
-    """The control room: a NATS server, and an operator who asks and waits for the answer."""
+    """The control room: a NATS server with TLS and accounts, and an operator who asks and waits for the answer."""
+
+    def __init__(self):
+        subprocess.run([os.path.join(HERE, "tools", "certs.sh"), work], check=True)
+        self.ca = os.path.join(work, "ca.pem")
+        self.trust = ssl.create_default_context(cafile=self.ca)
+        self.env = dict(os.environ, NATS_CERT=os.path.join(work, "cert.pem"), NATS_KEY=os.path.join(work, "key.pem"),
+                        DESK_PASSWORD="desk-secret", OPERATOR_PASSWORD="operator-secret", VIEWER_PASSWORD="viewer-secret")
 
     def start(self):
         out = open(os.path.join(work, "nats"), "a")
-        self.process = subprocess.Popen([os.environ.get("NATS_SERVER", "nats-server"), "-a", "127.0.0.1", "-p", str(NATS_PORT)], stdout=out, stderr=out)
+        self.process = subprocess.Popen([os.environ.get("NATS_SERVER", "nats-server"), "-c", os.path.join(HERE, "tools", "nats.conf"),
+                                         "-a", "127.0.0.1", "-p", str(NATS_PORT)], stdout=out, stderr=out, env=self.env)
 
     def put(self, topic, payload):
         threading.Thread(target=self.wait, args=(topic.replace("/", "."), json.dumps(payload).encode()), daemon=True).start()
@@ -204,9 +235,13 @@ class Room:
                 problem("the desk answered %s" % e)
 
     def request(self, subject, body):
-        with socket.create_connection(("127.0.0.1", NATS_PORT), 2) as s:
-            s.settimeout(2.5)
-            s.sendall(b'CONNECT {"verbose":false,"headers":true,"no_responders":true}\r\nSUB _INBOX.x.%d 1\r\nPUB %s _INBOX.x.%d %d\r\n%s\r\n'
+        with socket.create_connection(("127.0.0.1", NATS_PORT), 2) as plain:
+            plain.settimeout(2.5)
+            # What the server says of itself comes before TLS begins, up to the end of the line and no further.
+            while plain.recv(1) not in (b"\n", b""):
+                pass
+            s = self.trust.wrap_socket(plain, server_hostname="localhost")
+            s.sendall(b'CONNECT {"user":"operator","pass":"operator-secret","verbose":false,"headers":true,"no_responders":true}\r\nSUB _INBOX.x.%d 1\r\nPUB %s _INBOX.x.%d %d\r\n%s\r\n'
                       % (id(s), subject.encode(), id(s), len(body), body))
             f = s.makefile("rb")
             while True:
@@ -219,6 +254,8 @@ class Room:
                     text = f.read(int(head.split()[-1]))
                     answer = json.loads(text)
                     return "ok" if answer["ok"] else "refused, " + answer["why"]
+                if head.startswith(b"-ERR"):
+                    raise ValueError(head)
                 if head.startswith(b"PING"):
                     s.sendall(b"PONG\r\n")
 
@@ -236,7 +273,7 @@ reported = {}
 
 def say(topic, payload, retain=False):
     text = payload if isinstance(payload, str) else json.dumps(payload, separators=(",", ":"))
-    args = ["mosquitto_pub", "-h", "127.0.0.1", "-p", PORT, "-q", "1", "-t", topic, "-m", text] + (["-r"] if retain else [])
+    args = ["mosquitto_pub", *TESTER, "-q", "1", "-t", topic, "-m", text] + (["-r"] if retain else [])
     p = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     talkers.append((time.time(), p))
 
@@ -391,7 +428,8 @@ class Father:
     def start(self):
         env = dict(os.environ, HOUR="12", LIMIT_KW="100000", WINDOW_MS="400", PATIENCE_MS="2500", SILENCE_MS="1500",
                    APPROVAL_MS=str(int(APPROVAL * 1000)), DELIVERY_MS=str(int(DELIVERY * 1000)),
-                   NATS_URL="nats://127.0.0.1:%d" % NATS_PORT)
+                   NATS_URL="tls://desk:desk-secret@localhost:%d" % NATS_PORT, NATS_CA=room.ca,
+                   MQTT_USER="sfandrei", MQTT_PASSWORD="sfandrei-secret", MQTT_CA=room.ca)
         env.pop("HAUNTED", None)
         # Then `act` hangs after every order, so all of them end up in doubt.
         self.haunted = stormy and dice.random() < 0.4

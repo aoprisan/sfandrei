@@ -1,0 +1,42 @@
+/// The way to the control room: which NATS server, and whom to trust.
+namespace sfandrei
+
+const NATS: vircolac.Scheme = vircolac.Scheme { plain: "nats", tls: "tls", port: 4222 }
+
+pub struct Room {
+    /// As vircolac takes it: one address, or several with commas. It may hold a password, so never print it.
+    pub url: str,
+    /// Whether any of the addresses is `tls://`.
+    pub tls: bool,
+    /// A file with the certificate authorities to trust. Without one, those that this machine trusts.
+    pub ca: Option<str> = .None,
+}
+
+/// `.Err` with what is wrong, without the address.
+pub fn Room.of(url: str, ca: Option<str>) -> Result<Room, str> {
+    let secure = false
+    for part in url.split(",") {
+        let to = vircolac.Endpoint.parse(part.trim(), NATS) catch { _ => return .Err("NATS_URL is no address") }
+        if to.tls { secure = true; continue }
+        // Whoever listens on the way would have the password, and with it the battery.
+        let here = to.host == "127.0.0.1" || to.host == "localhost" || to.host == "::1"
+        if !to.userinfo.is_empty() && !here { return .Err("NATS_URL has a password, so it has to begin with tls://") }
+    }
+    if ca.is_some() && !secure { return .Err("NATS_CA is of no use unless NATS_URL begins with tls://") }
+    .Ok(Room { url: url.clone(), tls: secure, ca: ca.clone() })
+}
+
+/// From the environment, not from the arguments: everybody on the machine can read those.
+pub fn read_room() -> Result<Option<Room>, str> needs { std.sys.Env } {
+    let url = std.sys.Env.var("NATS_URL") ?? ""
+    if url.is_empty() { return .Ok(.None) }
+    let ca = std.sys.Env.var("NATS_CA")
+    if ca == .Some("") { ca = .None }
+    match Room.of(url, ca) { .Ok(r) => .Ok(.Some(r.clone())), .Err(why) => .Err(why.clone()) }
+}
+
+pub fn Room.trusted(r: Room) -> tls.TrustStore needs { std.sys.Fs, std.sys.TlsRoots } fails { vircolac.ConnError } {
+    let .Some(path) = r.ca else { return vircolac.tls.system_roots()? }
+    let pem = std.sys.Fs.read(path) catch { e => fail vircolac.ConnError.from_io(e, "read $path") }
+    vircolac.tls.roots_from_pem(pem)?
+}
