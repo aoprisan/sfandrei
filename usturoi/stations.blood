@@ -1,0 +1,94 @@
+/// The pretend stations, as one Sparkplug node `line` with a device for each. A device takes a `job`, once, and says in
+/// `jobs` what it knows: a table with the last ones and whether they are done. It repeats all of it, because a command and a
+/// report can get lost. `since` is when it was switched on: it forgets its jobs when it is off.
+namespace usturoi
+
+const GROUP: str = "usturoi"
+const LINE: str = "line"
+const HOST: str = "kitchen"
+/// Jobs that a station remembers.
+const KEPT: u64 = 60
+const REPORT_EVERY: u64 = skeyti.SECOND / 2
+
+struct Pan { job: str, until: i64 }
+
+fn client_of(id: str) -> skeyti.ClientOptions {
+    skeyti.ClientOptions {
+        session: skeyti.Options { connect: skeyti.Connect { client_id: id.clone(), keep_alive: 2 } }
+        backoff: skeyti.Backoff { first: skeyti.SECOND / 5, max: skeyti.SECOND }
+    }
+}
+
+fn reading(name: str, move value: skeyti.sparkplug.Value) -> skeyti.sparkplug.Reading { skeyti.sparkplug.Reading { name: name.clone(), value } }
+
+/// The table of jobs at `now`.
+fn table_of(pans: Vec<Pan>, now: i64) -> skeyti.sparkplug.Value {
+    let columns: Vec<skeyti.sparkplug.Column> = [skeyti.sparkplug.Column { name: "job", kind: .String }, skeyti.sparkplug.Column { name: "done", kind: .Boolean }]
+    let rows: Vec<Vec<skeyti.sparkplug.Value>> = []
+    for p in pans { rows.push([.String(p.job.clone()), .Boolean(p.until <= now)]) }
+    .DataSet(skeyti.sparkplug.DataSet { columns, rows })
+}
+
+/// What such a table says. A row that makes no sense is left out.
+fn jobs_in(v: skeyti.sparkplug.Value) -> Vec<Job> {
+    let jobs: Vec<Job> = []
+    if v is .DataSet(d) {
+        for row in d.rows { if row.len() == 2 && row[0] is .String(name) && row[1] is .Boolean(done) { jobs.push(Job { name: name.clone(), done }) } }
+    }
+    jobs
+}
+
+/// How long the job really takes: what is usual, and up to a tenth more. It depends on the job's name only.
+fn takes(job: str, speed: i64) -> Option<i64> {
+    let slash = job.find("/") ?? { return .None }
+    let dash = job[slash..job.len()].find("-") ?? { return .None }
+    let d = dish_of(job[slash + dash + 1..job.len()].clone()) ?? { return .None }
+    let luck: u64 = 0
+    for i in 0..job.len() { luck = (luck * 31 + job.byte(i).to_u64()) % 101 }
+    .Some(d.usual.to_i64() * (1000 + luck.to_i64()) * MS / speed)
+}
+
+/// Runs the stations until the process is killed.
+fn stations(at: skeyti.Place, speed: i64) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, skeyti.Store } fails { skeyti.sparkplug.EdgeError, skeyti.EncodeError, skeyti.RestoreError, std.sys.IoError } {
+    let options = skeyti.sparkplug.EdgeOptions { group: GROUP, node: LINE, primary_host: .Some(HOST), aliases: true, client: client_of(LINE) }
+    let n = skeyti.sparkplug.EdgeNode.new(at.clone(), move options, [])?
+    errdefer { n.close() }
+    let since = std.sys.Clock.wall().ns
+    let pans: Vec<Vec<Pan>> = []
+    for s in STATIONS {
+        pans.push([])
+        n.add_device(s, [
+            skeyti.sparkplug.Metric { name: "celsius", value: .Double(20.0) }, skeyti.sparkplug.Metric { name: "job", value: .String("") },
+            skeyti.sparkplug.Metric { name: "jobs", value: table_of([], since) }, skeyti.sparkplug.Metric { name: "since", value: .Int64(since) },
+        ])?
+    }
+    let next = std.sys.Clock.now()
+    let told = since
+    while !n.is_stopped() {
+        let news = false
+        if (move n.next(skeyti.SECOND / 20)) is .Some(.Command { device: .Some(device), writes, .. }) && station_of(device) is .Some(s) {
+            for w in writes {
+                if w.name != "job" || !(w.value is .String(_)) { continue }
+                if w.value is .String(job) {
+                    if pans[s].any({ p => p.job == job }) { std.sys.Stdio.eprintln("$device: $job again"); continue }
+                    let .Some(ns) = takes(job, speed) else { continue }
+                    std.sys.Stdio.eprintln("$device: $job")
+                    pans[s].push(Pan { job: job.clone(), until: std.sys.Clock.wall().ns + ns })
+                    if pans[s].len() > KEPT { let _old = try pans[s].remove(0) }
+                    news = true
+                }
+            }
+        }
+        let now = std.sys.Clock.wall().ns
+        for all in pans { if all.any({ p => p.until > told && p.until <= now }) { news = true } }
+        if !news && std.sys.Clock.now() < next { continue }
+        next = std.sys.Clock.now() + REPORT_EVERY
+        told = now
+        for s in 0..STATIONS.len() {
+            let busy = pans[s].any({ p => p.until > now })
+            let celsius: f64 = if STATIONS[s] == "cold" { 4.0 } else if busy { 230.0 } else { 180.0 }
+            n.report(.Some(STATIONS[s]), [reading("celsius", .Double(celsius)), reading("jobs", table_of(pans[s], now))])?
+        }
+    }
+    n.close()
+}

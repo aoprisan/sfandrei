@@ -1,0 +1,83 @@
+/// What the kitchen knows at this moment, for the threads of the orders and for the page. Pure. Nothing here is on disk:
+/// after a restart the stations say everything again, and the orders come back from their journals.
+namespace usturoi
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Heat { pub alive: bool = false, pub celsius: f64 = 0.0, pub since: i64 = 0, pub cooking: u64 = 0 }
+
+@derive(Eq, Show)
+pub struct Job { pub name: str, pub done: bool }
+
+/// How a dish stands: `waits`, `starts`, `cooking`, `done`. Or `away` (its station is gone), `in doubt` (nobody knows whether it
+/// was started) and `lost` (its station was off meanwhile).
+@derive(Eq, Show, std.Json)
+pub struct Bar { pub dish: str, pub station: str, pub start: i64, pub takes: i64, pub stage: str, pub began: i64 = 0, pub ended: i64 = 0 }
+
+@derive(Eq, Show, std.Json)
+pub struct Ticket { pub id: str, pub app: str, pub came: i64, pub ready: i64, pub bars: Vec<Bar>, pub served: i64 = 0 }
+
+/// The page's JSON. Times in it are milliseconds since 1970.
+@derive(Eq, Show, std.Json)
+pub struct Rail { pub now: i64, pub speed: i64, pub orders: bool, pub names: Vec<str>, pub stations: Vec<Heat>, pub tickets: Vec<Ticket> }
+
+/// Served tickets that stay on the rail.
+const SERVED: u64 = 6
+
+pub struct Board { heats: Vec<Heat>, jobs: Vec<Vec<Job>>, tickets: Vec<Ticket>, orders: bool }
+
+pub fn Board.new() -> Board {
+    let heats: Vec<Heat> = []
+    let jobs: Vec<Vec<Job>> = []
+    for _s in STATIONS { heats.push(Heat {}); jobs.push([]) }
+    Board { heats, jobs, tickets: [], orders: false }
+}
+
+/// Whether orders can reach us.
+pub fn Board.reach(mut b: Board, is: bool) { b.orders = is }
+
+/// All that a station says when it is there: it repeats its jobs each time.
+pub fn Board.hear(mut b: Board, station: u64, celsius: f64, since: i64, jobs: Vec<Job>) {
+    let cooking: u64 = 0
+    for j in jobs { if !j.done { cooking += 1 } }
+    b.heats[station] = Heat { alive: true, celsius, since, cooking }
+    b.jobs[station] = jobs.clone()
+}
+
+/// The station is gone. What it said about its jobs no longer counts.
+pub fn Board.lose(mut b: Board, station: u64) { b.heats[station].alive = false }
+
+pub fn Board.word(b: Board, station: u64, job: str) -> Word {
+    if !b.heats[station].alive { return .Away }
+    for j in b.jobs[station] { if j.name == job { return if j.done { .Done } else { .Cooking } } }
+    .Unknown
+}
+
+pub fn Board.heat(b: Board, station: u64) -> Heat { b.heats[station] }
+
+/// Puts the ticket of an order on the rail, or a new one in the place of the old.
+pub fn Board.open(mut b: Board, p: Plan) {
+    let bars: Vec<Bar> = [Bar { dish: c.dish.clone(), station: STATIONS[c.station].clone(), start: c.start / MS, takes: c.takes / MS, stage: "waits" } for c in p.courses]
+    let t = Ticket { id: p.order.id.clone(), app: p.order.app.clone(), came: p.came / MS, ready: p.ready / MS, bars }
+    if b.tickets.find_index({ x => x.id == t.id }) is .Some(i) { b.tickets[i] = t; return }
+    b.tickets.push(t)
+    let over: u64 = 0
+    for x in b.tickets { if x.served > 0 { over += 1 } }
+    if over > SERVED { if b.tickets.find_index({ x => x.served > 0 }) is .Some(i) { let _old = try b.tickets.remove(i) } }
+}
+
+/// How dish number `course` of an order stands since `at`, in nanoseconds.
+pub fn Board.stage(mut b: Board, id: str, course: u64, stage: str, at: i64) {
+    let .Some(i) = b.tickets.find_index({ x => x.id == id }) else { return }
+    if course >= b.tickets[i].bars.len() { return }
+    b.tickets[i].bars[course].stage = stage.clone()
+    if stage == "cooking" && at > 0 { b.tickets[i].bars[course].began = at / MS }
+    if stage == "done" { b.tickets[i].bars[course].ended = at / MS }
+}
+
+pub fn Board.served(mut b: Board, id: str, at: i64) {
+    if b.tickets.find_index({ x => x.id == id }) is .Some(i) { b.tickets[i].served = at / MS }
+}
+
+pub fn Board.rail(b: Board, now: i64, speed: i64) -> Rail {
+    Rail { now: now / MS, speed, orders: b.orders, names: [s.clone() for s in STATIONS], stations: b.heats.clone(), tickets: b.tickets.clone() }
+}

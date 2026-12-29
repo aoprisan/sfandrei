@@ -4,7 +4,17 @@ default: ci
 
 ci:
     blood pkg fetch
-    blood check
+    blood check --all-errors
+    blood test
+    blood lint
+
+# Orders from the app to the page, with crashes; needs mosquitto and nats-server
+orders:
+    tools/orders.py
+
+# The kitchen with its page and a few orders, to look at
+show:
+    tools/show.sh
 
 # The five trials; needs mosquitto and nats-server
 trials:

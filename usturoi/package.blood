@@ -2,6 +2,7 @@
 Package {
     name: "usturoi"
     version: "0.0.0"
+    entry: "usturoi.main"
     toolchain: "0.0.26"
     caps: [.Net, .Clock, .Env, .Process, .Stdio, .Random, .Scheduler, .Fs]
     deps: [

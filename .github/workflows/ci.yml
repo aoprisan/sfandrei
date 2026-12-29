@@ -49,5 +49,7 @@ jobs:
         working-directory: usturoi
         run: |
           blood pkg fetch
-          blood check
+          blood check --all-errors
+          blood test
+          tools/orders.py
           tools/trials.py

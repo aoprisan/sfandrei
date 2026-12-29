@@ -1,0 +1,86 @@
+/// An order, and when each of its dishes has to start. Pure.
+namespace usturoi
+
+pub const MS: i64 = 1_000_000
+
+/// More than anybody orders, and not so much that one order fills the kitchen.
+const MOST_DISHES: u64 = 12
+
+@derive(Eq, Show, std.Json)
+pub struct Order { pub id: str, pub app: str, pub dishes: Vec<str> }
+
+/// Whether `s` can be a part of a file name, a job and a page: small letters, digits and `-`.
+pub fn is_name(s: str) -> bool {
+    if s.is_empty() || s.len() > 40 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-') { return false }
+    }
+    true
+}
+
+/// Reads what an app sent. `.Err` with what is wrong, for a person: it never repeats what was sent.
+pub fn read_order(raw: [u8]) -> Result<Order, str> {
+    if raw.len() > 4096 { return .Err("it is too long") }
+    let o = std.json.decode_bytes<Order>(raw) catch { _ => return .Err("it is no order") }
+    if !is_name(o.id) || !is_name(o.app) { return .Err("its id or its app is no name") }
+    if o.dishes.is_empty() || o.dishes.len() > MOST_DISHES { return .Err("it needs 1 to $MOST_DISHES dishes") }
+    for i in 0..o.dishes.len() { if dish_of(o.dishes[i]).is_none() { return .Err("dish ${i + 1} is not on the menu") } }
+    .Ok(o)
+}
+
+/// One dish of an order. Times are nanoseconds since 1970.
+@derive(Eq, Show, std.Json)
+pub struct Course {
+    pub dish: str,
+    /// Names it at the station. The same in every life, so that a station can tell a repeat.
+    pub job: str,
+    pub station: u64,
+    pub start: i64,
+    /// What the model says it takes, in the kitchen's own time.
+    pub takes: i64,
+}
+
+/// Made once, when the order comes, and kept in its journal. `courses` is in the order in which they start.
+@derive(Eq, Show, std.Json)
+pub struct Plan { pub order: Order, pub came: i64, pub ready: i64, pub courses: Vec<Course> }
+
+/// Everything is to be ready at once, as soon as the slowest dish allows. `takes` has the nanoseconds for each dish of `order`,
+/// and `slack` is how long the way to a station may take.
+pub fn plan(order: Order, takes: [i64], now: i64, slack: i64) -> Plan {
+    let longest: i64 = 0
+    for t in takes { if t > longest { longest = t } }
+    let ready = now + slack + longest
+    let courses: Vec<Course> = []
+    for i in 0..order.dishes.len() {
+        let .Some(d) = dish_of(order.dishes[i]) else { continue }
+        courses.push(Course { dish: order.dishes[i].clone(), job: "${order.id}/${i + 1}-${order.dishes[i]}", station: d.station, start: ready - takes[i], takes: takes[i] })
+    }
+    // The same start keeps the order of the order, so every life has the same steps.
+    courses.sort_by({ a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } })
+    Plan { order: order.clone(), came: now, ready, courses }
+}
+
+/// What a station says about a job, now.
+@derive(Copy, Eq, Show)
+pub enum Word { Away, Unknown, Cooking, Done }
+
+/// What to do about a dish that may have been started before a crash.
+@derive(Copy, Eq, Show)
+pub enum Doubt {
+    /// The station has the job.
+    Started,
+    /// The station would know, and does not.
+    NotStarted,
+    /// Only a person can tell: the station has forgotten, or is away.
+    Ask,
+}
+
+/// `began` is when we tried to start it, and `since` when the station was switched on. It forgets its jobs when it is off.
+pub fn doubt(word: Word, since: i64, began: i64) -> Doubt {
+    match word {
+        .Cooking | .Done => .Started,
+        .Unknown => if since < began { .NotStarted } else { .Ask },
+        .Away => .Ask,
+    }
+}

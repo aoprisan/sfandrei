@@ -219,7 +219,7 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 
 ## A second application
 
-[usturoi](usturoi/README.md), a kitchen on the same libraries, is only beginning: so far there are trials of features that sfandrei does not use.
+[usturoi](usturoi/README.md), a kitchen on the same libraries, cooks its first orders: every dish starts so that all of them are ready at once.
 
 ## Licence
 

@@ -1,0 +1,64 @@
+namespace usturoi
+
+fn some_order() -> Order { Order { id: "owl-1", app: "owl", dishes: ["salad", "steak", "fries", "salad"] } }
+
+test "every dish of an order ends at the same time" {
+    let p = plan(some_order(), [60, 840, 420, 60], 1000, 5)
+    assert p.ready == 1845
+    for c in p.courses { assert c.start + c.takes == p.ready }
+    assert [c.job.clone() for c in p.courses] == ["owl-1/2-steak", "owl-1/3-fries", "owl-1/1-salad", "owl-1/4-salad"]
+}
+
+test "a plan survives the journal" {
+    let p = plan(some_order(), [60, 840, 420, 60], 1000, 5)
+    assert std.json.decode<Plan>(std.json.encode(p))? == p
+}
+
+test "an order from outside" {
+    assert read_order(std.bytes.of_str(std.json.encode(some_order()))) == .Ok(some_order())
+    for bad in ["", "{}", "[]", "{\"id\":\"../x\",\"app\":\"owl\",\"dishes\":[\"salad\"]}", "{\"id\":\"a\",\"app\":\"\",\"dishes\":[\"salad\"]}",
+        "{\"id\":\"a\",\"app\":\"owl\",\"dishes\":[]}", "{\"id\":\"a\",\"app\":\"owl\",\"dishes\":[\"dragon\"]}"] {
+        assert read_order(std.bytes.of_str(bad)) is .Err(_)
+    }
+    let many = some_order()
+    many.dishes = Vec.filled(13, "salad")
+    assert read_order(std.bytes.of_str(std.json.encode(many))) is .Err(_)
+}
+
+test "a doubt is settled only by a station that would know" {
+    assert doubt(.Cooking, 0, 10) == .Started && doubt(.Done, 99, 10) == .Started
+    assert doubt(.Unknown, 5, 10) == .NotStarted
+    // It was off meanwhile, and has forgotten.
+    assert doubt(.Unknown, 11, 10) == .Ask && doubt(.Unknown, 10, 10) == .Ask
+    assert doubt(.Away, 5, 10) == .Ask
+}
+
+test "a station that is gone says nothing about its jobs" {
+    let b = Board.new()
+    assert b.word(0, "a/1-steak") == .Away
+    b.hear(0, 200.0, 7, [Job { name: "a/1-steak", done: false }, Job { name: "b/1-steak", done: true }])
+    assert b.word(0, "a/1-steak") == .Cooking && b.word(0, "b/1-steak") == .Done && b.word(0, "c/1-steak") == .Unknown
+    assert b.heat(0).cooking == 1 && b.word(1, "a/1-steak") == .Away
+    b.lose(0)
+    assert b.word(0, "a/1-steak") == .Away
+}
+
+test "the rail keeps what is open and the last few that were served" {
+    let b = Board.new()
+    for i in 0..20 {
+        let o = some_order()
+        o.id = "owl-$i"
+        b.open(plan(o, [1, 1, 1, 1], i.to_i64(), 0))
+        if i > 0 { b.served(o.id, 5_000_000) }
+    }
+    let r = b.rail(9 * MS, 60)
+    assert r.now == 9 && r.tickets[0].id == "owl-0" && r.tickets[0].served == 0
+    assert r.tickets.len() <= SERVED + 2
+    b.open(plan(some_order(), [1, 1, 1, 1], 0, 0))
+    b.open(plan(some_order(), [1, 1, 1, 1], 0, 0))
+    b.stage("owl-1", 0, "cooking", 3 * MS)
+    b.stage("nobody", 0, "cooking", 3 * MS)
+    b.stage("owl-1", 99, "cooking", 3 * MS)
+    let mine = [t.clone() for t in b.rail(0, 1).tickets if t.id == "owl-1"]
+    assert mine.len() == 1 && mine[0].bars[0].stage == "cooking" && mine[0].bars[0].began == 3
+}
