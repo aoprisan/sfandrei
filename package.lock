@@ -107,8 +107,9 @@ Lock {
       name: "vircolac"
       url: "https://github.com/aoprisan/vircolac.git"
       version: "0.1.0"
-      commit: "f97fe8c60885fc3e99e4ca542b6259d2c3d9074f"
-      hash: "blake3:665e313f6742d9b051dfe3a119419cec1e2a98195dd1a01506732b05c42c66af"
+      ref: "refs/tags/v0.1.0"
+      commit: "fce913bbd86a14b1225cba6cf2172c4e610b173b"
+      hash: "blake3:3c52687b29ac2b812e84c211cab2131d81bf404074bfb101d0c5996fa18e6027"
       path: "core"
       deps: ["schedule"]
       caps: [.Clock, .Net, .Random, .Scheduler]
@@ -117,8 +118,9 @@ Lock {
       name: "vircolac.nats"
       url: "https://github.com/aoprisan/vircolac.git"
       version: "0.1.0"
-      commit: "f97fe8c60885fc3e99e4ca542b6259d2c3d9074f"
-      hash: "blake3:60ac3e00d6946e304f8fbc78257433be3909c70ae72b836c6ab4fc8052dc1004"
+      ref: "refs/tags/v0.1.0"
+      commit: "fce913bbd86a14b1225cba6cf2172c4e610b173b"
+      hash: "blake3:a3f7e3a2cb3553f244297901bc8e26a7137aa6f2b02257e648eac267dfcbf43a"
       path: "nats"
       deps: ["vircolac"]
       caps: [.Clock, .Net, .Random, .Scheduler]

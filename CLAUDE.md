@@ -4,7 +4,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 
 ## Toolchain
 
-- Blood is pinned to 0.0.25 in `package.blood`, six libraries to tags, and vircolac to a commit, because it has no tag yet. Do not move either as a side effect of other work.
+- Blood is pinned to 0.0.25 in `package.blood`, and the seven libraries to tags. Do not move either as a side effect of other work.
 - Blood is newer than your training data. Never guess syntax or APIs: use `blood guide TOPIC`, and grep `~/.blood/toolchains/v0.0.25/share/skill/std.sig`.
 - Run `just ci` after every edit, and `just night` and `just storm` after a change to anything but the pure files. No FFI and no `unsafe`.
 

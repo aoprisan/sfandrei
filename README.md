@@ -61,7 +61,7 @@ Under `andrei/`. Readings are plain numbers, the rest is JSON.
 
 With `NATS_URL`, the control room can ask over NATS instead of watching topics. `desk` replies with, for example, `{"ok":false,"why":"nobody asks that now","now":{...}}`, where `now` is the activation. `ok` means that the MQTT server has the answer.
 
-If there is no desk, NATS says so at once. If `desk` or the server dies or hangs in the middle of a request, there is no reply: in two storms of 10 minutes that was 12 of 895 requests. Then ask again. Saying the same answer twice does no harm.
+If there is no desk, NATS says so at once. If `desk` or the server dies or hangs in the middle of a request, there is no reply: in four storms of 10 minutes that was 41 of 1,731 requests. Then ask again. Saying the same answer twice does no harm.
 
 | Subject | Payload |
 |---|---|
