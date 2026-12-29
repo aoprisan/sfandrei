@@ -29,7 +29,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - **Beat only from the loop that does the work, and in `watch` only if `Plant.is_well`** (ADR 0003).
 - Confirm a message to the server only after its content is in the journal. The session is clean, so nothing unconfirmed comes back: whatever a new life must hear is retained or asked again.
 - **A verdict names its doubt** with `since`. Any answer may come late or twice.
-- **Opening the journal reads all of it.** So never once per run without a beat, and tidy every hour.
+- **Opening the journal reads all of it.** So never once per run: ask an open `Crypt` with `fate`. Beat for each run all the same, and tidy every hour.
 - A new way to die belongs in `tools/storm.py`. Take the guarantee out in a copy and see the storm fail.
 - Every channel is bounded, and the edge empties `wire` before it waits.
 - Network bytes are hostile: refuse by name, never trap, and never log payloads.

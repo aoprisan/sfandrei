@@ -3,10 +3,10 @@ Lock {
     LockedDep {
       name: "draculea"
       url: "https://github.com/aoprisan/draculea.git"
-      version: "0.1.1"
-      ref: "refs/tags/v0.1.1"
-      commit: "0419ddaef39ff08d755bcd0fd867787dbf99a5ab"
-      hash: "blake3:55143d9061f714fdb1af3f427890851986da932e425a34aa4c029a99705ea1d8"
+      version: "0.3.0"
+      ref: "refs/tags/v0.3.0"
+      commit: "7158587e94885b74dce04ef1e7e25f634f0b593a"
+      hash: "blake3:c7dcec8a8a5fc614fe8dc4b6df58078ed648cf67591b22743a224c12f3828d3e"
       caps: [.Clock, .Process, .Scheduler, .Stdio]
     }
     LockedDep {
@@ -67,10 +67,10 @@ Lock {
     LockedDep {
       name: "strigoi"
       url: "https://github.com/aoprisan/strigoi.git"
-      version: "0.4.0"
-      ref: "refs/tags/v0.4.0"
-      commit: "7aef0fa6aeba95d805c05eae806c07a30d2ef603"
-      hash: "blake3:b4b2b572e9c78129c6e4b4458d37724cbe4c57d56f9f7076eeae76b2a27c5ff4"
+      version: "0.6.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "9a263411ab53bd111f33b6e9abe064f7f5e4362c"
+      hash: "blake3:28cdddbb6596bcdf1c067015e574da1488d461b0042f00805d8cb56a3b2e4aa2"
       path: "lib"
       deps: ["kv"]
       caps: [.Clock, .Fs, .Random]
@@ -88,10 +88,10 @@ Lock {
     LockedDep {
       name: "transilvania"
       url: "https://github.com/aoprisan/transilvania.git"
-      version: "0.2.0"
-      ref: "refs/tags/v0.2.0"
-      commit: "51cb7c55bca8f41863c692791b82428802063b73"
-      hash: "blake3:c470bb64535f3647a3ac2f0af6e6c37ead916b623f31455b448d2d81efb890e0"
+      version: "0.3.0"
+      ref: "refs/tags/v0.3.0"
+      commit: "b393ecb9a241a391108b1dfcf1b3ce7a37a9795a"
+      hash: "blake3:77fe5ce3661b619ce381a66a110e18e6c8fdcdec228dd54cd58ed15d2cf14bc8"
     }
     LockedDep {
       name: "verify"

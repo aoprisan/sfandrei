@@ -129,7 +129,7 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 - 33 tests: the messages, what the desk passes on and what it refuses, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
 - The forecast against 100 answers of XGBoost itself, to the last bit.
 - `just night`: the whole program against a real Mosquitto and a real NATS server. CI runs it as well.
-- `just storm`: 45 seconds in CI, an hour every night. Three faults came to light while it was written, and each has a test now: a verdict that came late settled the next doubt and had a battery told twice; nobody heard how a run ended if `act` died right then; and with some hundreds of old runs in the journal, `act` took so long to start that its father killed it every time.
+- `just storm`: 45 seconds in CI, an hour every night. Three faults came to light while it was written, and each has a test now: a verdict that came late settled the next doubt and had a battery told twice; nobody heard how a run ended if `act` died right then; and with some hundreds of old runs in the journal, `act` took so long to start that its father killed it every time. strigoi 0.5 can tell about all runs in one go, so that start is now about 130 times as fast.
 - Three guarantees were taken out one at a time to see a test fail: the order as `.Once`, the beat that asks leikari first, and the report that settles a doubt. The storm fails too without the `.Once`, without the `since` of a verdict, without the last word of the next life, and with a desk that says "ok" but passes nothing on.
 
 ## Limits
