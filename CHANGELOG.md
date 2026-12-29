@@ -28,6 +28,8 @@ You can watch the plant now, and ask it what if. It still needs Blood 0.0.26. **
 - `/whatif` is a question about the model and no forecast: the weather and the model's error stay the same all day.
 - Nobody measured whether pricolici's moving limit beats a fixed one here.
 
+**How it was tested.** 60 tests; the scripted night, with a crowd at the desk, a restart by an admin, a damaged journal and the new pages; the pages in Chromium; two storms of five minutes with logins on both servers: 209 orders, 107 doubts, and no battery was told twice; this version with the server settings of 0.3.0; and 0.3.0 on a small journal of this version.
+
 ## 0.3.0, 29 December 2026
 
 For Blood 0.0.26. The program does the same as 0.2.0. **Read about the journal below before you upgrade.**
