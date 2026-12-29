@@ -2,7 +2,7 @@
 
 **Problem.** An approval over MQTT is a message without an answer. If `act` is away, if the run is over, or if a verdict is about an older doubt, the operator hears nothing and has to watch a topic to find out.
 
-**Decision.** With `NATS_URL` there is a third son, `desk`. It takes questions and answers over NATS (vircolac), passes approvals and verdicts on over MQTT (skeyti), and replies to each: done, or why not. If there is no desk, NATS itself says at once that nobody is there.
+**Decision.** With `NATS_URL` there is a third son, `desk`. It takes questions and answers over NATS (vircolac), passes approvals and verdicts on over MQTT (skeyti), and replies to each: done, or why not. If there is no desk, NATS itself says at once that nobody is there. If either dies or hangs in the middle of a request, there is no reply. The operator sees that too, as a timeout, and can safely ask again: an answer names its run, and a verdict its doubt.
 
 - **A son of its own.** The control room's server may be away for days. `desk` waits for it and beats, and neither `watch` nor `act` notices.
 - **It decides nothing and remembers nothing.** What it knows comes from retained activations. It refuses what `act` would ignore in silence. `act` still checks everything itself, because the desk may be a moment behind.

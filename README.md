@@ -14,7 +14,7 @@ The name: the night of *Sfântul Andrei*, 30 November, is when the strigoi walk 
 | [transilvania](https://github.com/aoprisan/transilvania) | the forecast: a low, a middle and a high load for the next hour |
 | [strigoi](https://github.com/aoprisan/strigoi) | the activation: a journal of steps that outlives the process |
 | [draculea](https://github.com/aoprisan/draculea) | a father that kills and restarts the processes |
-| [vircolac](https://github.com/aoprisan/vircolac) | NATS: the control room asks, and always gets an answer |
+| [vircolac](https://github.com/aoprisan/vircolac) | NATS: the control room asks, and gets an answer or knows that it got none |
 
 **[A picture book of the seven libraries](https://aoprisan.github.io/sfandrei/)** shows what each can do, how they fit together and where they overlap. It is one [file](docs/index.html) that needs nothing else, so it also works offline.
 
@@ -59,7 +59,9 @@ Under `andrei/`. Readings are plain numbers, the rest is JSON.
 
 ## Requests
 
-With `NATS_URL`, the control room can ask over NATS instead of watching topics. Every request gets a reply such as `{"ok":false,"why":"nobody asks that now","now":{...}}`, where `now` is the activation. `ok` means that the MQTT server has the answer.
+With `NATS_URL`, the control room can ask over NATS instead of watching topics. `desk` replies with, for example, `{"ok":false,"why":"nobody asks that now","now":{...}}`, where `now` is the activation. `ok` means that the MQTT server has the answer.
+
+If there is no desk, NATS says so at once. If `desk` or the server dies or hangs in the middle of a request, there is no reply: in two storms of 10 minutes that was 12 of 895 requests. Then ask again. Saying the same answer twice does no harm.
 
 | Subject | Payload |
 |---|---|

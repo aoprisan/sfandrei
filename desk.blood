@@ -9,8 +9,9 @@
 /// news     andrei.SITE.activation, whenever it changes, for whoever listens
 /// ```
 ///
-/// Every request gets an answer, and if there is no desk, NATS says so at once. That is what MQTT cannot do: an
-/// approval published while `act` is away is lost, and nobody hears of it (ADR 0005).
+/// A request gets an answer, and if there is no desk, NATS says so at once. If one of them dies in the middle, the
+/// request times out, and can be made again. That is what MQTT cannot do: an approval published while
+/// `act` is away is lost, and nobody hears of it (ADR 0005).
 namespace sfandrei
 
 const NATS_AGAIN: u64 = 2 * SECOND
