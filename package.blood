@@ -11,9 +11,9 @@ Package {
         Dep { name: "draculea", source: .Git { url: "https://github.com/aoprisan/draculea.git", tag: "v0.3.0" }, caps: [.Clock, .Process, .Scheduler, .Stdio] }
         Dep { name: "strigoi", source: .Git { url: "https://github.com/aoprisan/strigoi.git", tag: "v0.6.0", path: "lib" }, caps: [.Fs, .Clock, .Random] }
         Dep { name: "transilvania", source: .Git { url: "https://github.com/aoprisan/transilvania.git", tag: "v0.3.0" } }
-        Dep { name: "vircolac", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.1.0", path: "core" }, caps: [.Clock, .Net, .Random, .Scheduler] }
-        Dep { name: "vircolac.nats", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.1.0", path: "nats" }, caps: [.Clock, .Net, .Random, .Scheduler] }
-        Dep { name: "vircolac.tls", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.1.0", path: "tls" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
+        Dep { name: "vircolac", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.2.1", path: "core" }, caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "vircolac.nats", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.2.1", path: "nats" }, caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "vircolac.tls", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.2.1", path: "tls" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
     ]
     // What three of them hand on: the disk to strigoi's store, the machine's certificates to the TLS of skeyti, which
     // we do not use, and of vircolac, and the clock to vircolac's schedule.
