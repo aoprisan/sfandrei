@@ -84,7 +84,7 @@ just storm      # the same, and Python 3 on Linux
 1. The forecast crosses the limit, and two sites ask for their battery.
 2. An actor crashes, the process traps, and an actor hangs. Three deaths, and each time somebody else notices.
 3. The operator says yes. The order goes out, and `act` hangs before it can write that down. Its next life does not guess: it finds the battery's report. The battery is told once.
-4. The control room's NATS server dies and comes back, and only `desk` cares. Somebody who may only look tries to answer, and a stranger tries to look; both fail. A site tries to say yes and to give orders over MQTT, and nobody hears it. Then the operator says no at the other site over NATS, and the reservation is given back.
+4. The control room's NATS server dies and comes back, and only `desk` cares. Somebody who may only look tries to answer, and a stranger tries to look; both fail. Over MQTT a meter and a battery try to say yes, to give orders and to throw `act` out, all in vain. Then the operator says no at the other site over NATS, and the reservation is given back.
 5. The broker is killed and forgets everything. It is told again.
 6. The meters go silent. The model goes on with less, and its band gets wider.
 
@@ -112,18 +112,19 @@ That lets anybody on this machine decide. With TLS and accounts on both servers,
 
 ```sh
 mkdir room && tools/certs.sh room                          # or certificates of your own
-(umask 077; printf 'sfandrei:s1\nworld:w1\n' > room/passwords); mosquitto_passwd -U room/passwords
+(umask 077; echo sfandrei:s1 > room/passwords; echo world:w1 > room/sites)
+mosquitto_passwd -U room/passwords; mosquitto_passwd -U room/sites
 export NATS_CERT=room/cert.pem NATS_KEY=room/key.pem DESK_PASSWORD=d1 OPERATOR_PASSWORD=o1 VIEWER_PASSWORD=v1
 nats-server -c tools/nats.conf -a 127.0.0.1 &
 mosquitto -c tools/mosquitto.conf &
 export NATS_CA=room/ca.pem MQTT_CA=room/ca.pem
-MQTT_USER=world MQTT_PASSWORD=w1 ./sfandrei world mqtts://localhost:8883 north=430 east=300 &
+MQTT_USER=world MQTT_PASSWORD=w1 ./sfandrei world mqtts://localhost:8884 north=430 east=300 &
 export MQTT_USER=sfandrei MQTT_PASSWORD=s1 NATS_URL=tls://desk:d1@localhost
 HOUR=12 WINDOW_MS=1000 ./sfandrei mqtts://localhost:8883 journal north east
 NATS_CA=room/ca.pem NATS_URL=tls://operator:o1@localhost ./sfandrei ask north yes   # in a second terminal
 ```
 
-`tools/nats.conf` and `tools/mosquitto.acl` say who may do what. Try them after every change, because Mosquitto accepts a forbidden message and drops it without a word.
+sfandrei uses port 8883, and the meters and batteries use 8884, each with an account of its own. `tools/nats.conf`, `tools/mosquitto.acl` and `tools/sites.acl` say who may do what. Try them after every change, because Mosquitto accepts a forbidden message and drops it without a word.
 
 Settings come from the environment:
 
@@ -155,7 +156,7 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 
 - **"Told once" is a promise of this program, not of the world.** The order goes out at QoS 2, and [skeyti names one case](https://github.com/aoprisan/skeyti#limits) that MQTT leaves open. A battery should still know its runs.
 - **A person can be wrong.** If the verdict on a doubt is "it did not happen" and it did, the battery is told twice.
-- **It is only as safe as the two servers are set up.** The samples in `tools/` have TLS and accounts, and [ADR 0006](docs/adr/0006-who-may-ask.md) says what is left: for example, a site can still throw `act` off the MQTT server.
+- **It is only as safe as the two servers are set up.** The samples in `tools/` have TLS and accounts, and [ADR 0006](docs/adr/0006-who-may-ask.md) says what is left: for example, a battery can lie about what it did.
 - **TLS is Blood's own, and nobody has audited it.**
 - **The forecast is simple.** It shifts the model's answer by today's error. The model has never seen real data.
 - **Only the actors are watched for hanging**, not the threads of the streams.
