@@ -1,10 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.3.0, 29 December 2026
 
-- For Blood 0.0.26, with the releases for it: skeyti 0.3.1, kvisl 0.2.0, leikari 0.2.0, transilvania 0.3.1, strigoi 0.7.0, draculea 0.3.1 and vircolac 0.6.0. sfandrei uses nothing new from them.
-- **May break:** Blood's `kv` rejects table files (`sst-*.sst`) that 0.0.25 wrote. A journal gets its first one after about 8 MB; without one it opens as before. With one, `act` says `Error.Corrupt`, the program ends with exit code 1, and the journal stays as it was, so the old version can go on with it.
-- **How to upgrade such a journal:** let `act` finish what is open, stop sfandrei, wait for the next full hour, and then start with an empty folder. Within the same hour, an empty journal does not know that a run is over: `act` asks again, and with a second yes the battery is told twice.
+For Blood 0.0.26. The program does the same as 0.2.0. **Read about the journal below before you upgrade.**
+
+**What is new.**
+
+- It needs Blood 0.0.26, and no longer compiles with 0.0.25.
+- All seven libraries come from their releases for it: skeyti 0.3.1, kvisl 0.2.0, leikari 0.2.0, transilvania 0.3.1, strigoi 0.7.0, draculea 0.3.1 and vircolac 0.6.0. sfandrei uses nothing new from them.
+
+**Coming from 0.2.0.**
+
+- **A big journal is refused.** Blood's `kv` cannot read table files (`sst-*.sst`) that 0.0.25 wrote. A journal gets its first one after about 8 MB. `act` then says `Error.Corrupt`, the program ends with exit code 1, and the journal stays as it was, so 0.2.0 can go on with it.
+- **How to replace such a journal:** let `act` finish what is open, stop sfandrei, wait for the next full hour, and then start with an empty folder. Within the same hour, an empty journal does not know that a run is over: `act` asks again, and with a second yes the battery is told twice.
+- A journal without a table file needs nothing: what was settled stays settled, and an open question is asked again. 0.2.0 can also open it again afterwards.
+- Topics, messages, logins and the page are as they were.
+
+**How it was tested.** 44 tests; the scripted night; the page in Chromium; two storms of five minutes with logins on both servers: 191 orders, 140 doubts, and no battery was told twice; and a journal of 0.0.25 with 26 MB, which is refused and stays as it was.
+
+**What is open.** Everything from 0.2.0 and 0.1.0, below.
 
 ## 0.2.0, 29 December 2026
 
