@@ -22,7 +22,7 @@ fn until(p: sfandrei.Plant, load: Option<i64>, topic: str, text: str) -> bool ne
 test "a high load calls the battery, and silence is noticed" {
     provide { std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.SystemFs } {
         let m = model()?
-        let (ok, _) = sfandrei.with_plant(quick(["north", "south"]), m) { p =>
+        let (ok, _) = sfandrei.with_plant(quick(["north", "south"]), m, .None) { p =>
             until(p, .Some(500000), "andrei/north/need", "\"run\":\"north-") && until(p, .None, "andrei/north/forecast", "\"silent\":[\"load\"")
         }
         assert ok
@@ -32,7 +32,7 @@ test "a high load calls the battery, and silence is noticed" {
 test "a crash is leikari's business, and the actor comes back" {
     provide { std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.SystemFs } {
         let m = model()?
-        let (ok, exits) = sfandrei.with_plant(quick(["north"]), m) { p =>
+        let (ok, exits) = sfandrei.with_plant(quick(["north"]), m, .None) { p =>
             let before = until(p, .Some(500000), "andrei/north/need", "north-")
             // With no reading on its way any more, nothing but the crash can take the need back within its hour.
             let calm = before && until(p, .None, "andrei/north/forecast", "\"silent\":[\"load\"")
@@ -47,7 +47,7 @@ test "a crash is leikari's business, and the actor comes back" {
 test "more crashes than leikari allows end the plant" {
     provide { std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.SystemFs } {
         let m = model()?
-        let (ended, _) = sfandrei.with_plant(quick(["north"]), m) { p =>
+        let (ended, _) = sfandrei.with_plant(quick(["north"]), m, .None) { p =>
             for _ in 0..4u64 { let _ = p.offer(.Haunted { site: 0, how: .Crash }) }
             !until(p, .None, "nothing", "")
         }

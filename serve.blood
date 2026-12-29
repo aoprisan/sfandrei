@@ -3,9 +3,13 @@
 /// it can do nothing that its two accounts may not (ADR 0007).
 ///
 /// ```text
-/// GET  /             the page, with /app.css and /app.js, from the folder ui
-/// GET  /api/state    a Page (panel.blood), about once a second
-/// POST /api/answer   a Wish: put on its way, and what became of it is in the next state
+/// GET  /                  the page, with /app.css and /app.js, from the folder ui
+/// GET  /flow              the page that draws what goes by, with /flow.css and /flow.js. Both share /common.js
+/// GET  /api/state         a Page (panel.blood), about once a second
+/// GET  /api/flow?after=N  a Flow (traffic.blood) with every move after number N
+/// GET  /whatif            the page that asks for a day in other weather, with /whatif.css and /whatif.js
+/// GET  /api/day?site=0&temperature=-5&cloud=80    a DayAhead (day.blood). It is only calculated, here in the panel
+/// POST /api/answer        a Wish: put on its way, and what became of it is in the next state
 /// ```
 ///
 /// Any website that is open in the operator's browser can send requests to this machine. So `/api` wants the secret
@@ -14,15 +18,19 @@ namespace sfandrei
 
 const PORT: i64 = 8080
 const LOOK: u64 = 100 * MS
+/// How often the page reads the desk's book of earlier runs.
+const READ_AGAIN: u64 = 10 * SECOND
 
 /// What all threads of the page share.
 shareable service Glass {
     fn look(at: u64) -> Page
+    fn flow(after: u64, at: u64) -> Flow
     fn note(m: skeyti.Message, at: u64)
     fn online(is: bool, at: u64)
     fn reach(why: str, at: u64)
-    fn wish(w: Wish) -> Result<(), str>
+    fn wish(w: Wish, at: u64) -> Result<(), str>
     fn next() -> Option<Wish>
+    fn recall(site: u64, past: Vec<Past>)
     fn became(w: Wish, state: str, why: str, at: u64)
     fn stop()
     fn is_over() -> bool
@@ -35,18 +43,23 @@ layer Glass.Pane(names: Vec<str>): Glass {
     let over: std.sync.Shared<std.sync.Mutex<bool>> = std.sync.Shared.new_mutex(false)
 
     fn look(at: u64) -> Page { std.sync.Shared.with_mutex(panel, { p => p.page(at) }) }
+    fn flow(after: u64, at: u64) -> Flow { std.sync.Shared.with_mutex(panel, { p => p.flow(after, at) }) }
     fn note(m: skeyti.Message, at: u64) { std.sync.Shared.with_mutex(panel, { mut p => p.note(m, at) }) }
     fn online(is: bool, at: u64) { std.sync.Shared.with_mutex(panel, { mut p => p.online(is, at) }) }
     fn reach(why: str, at: u64) { std.sync.Shared.with_mutex(panel, { mut p => p.reach(why, at) }) }
-    fn wish(w: Wish) -> Result<(), str> { std.sync.Shared.with_mutex(panel, { mut p => p.wish(w) }) }
+    fn wish(w: Wish, at: u64) -> Result<(), str> { std.sync.Shared.with_mutex(panel, { mut p => p.wish(w, at) }) }
     fn next() -> Option<Wish> { std.sync.Shared.with_mutex(panel, { mut p => p.next() }) }
+    fn recall(site: u64, past: Vec<Past>) { std.sync.Shared.with_mutex(panel, { mut p => p.traffic.recall(site, past.clone()) }) }
     fn became(w: Wish, state: str, why: str, at: u64) { std.sync.Shared.with_mutex(panel, { mut p => p.became(w, state, why, at) }) }
     fn stop() { std.sync.Shared.with_mutex(over, { mut o => o = true }) }
     fn is_over() -> bool { std.sync.Shared.with_mutex(over, { o => o }) }
 }
 
-/// The three files of the page, read once.
-pub struct Files { pub html: str, pub css: str, pub js: str }
+/// What it takes to answer `/api/day`: the model that `watch` has, unless somebody gave this program another one.
+pub struct Oracle { pub model: Option<transilvania.BandForest>, pub battery: i64, pub ahead: i64 }
+
+/// The files of the three pages, read once. `flow.css` and `whatif.css` come on top of `app.css`.
+pub struct Files { pub html: str, pub css: str, pub js: str, pub common: str, pub flow_html: str, pub flow_css: str, pub flow_js: str, pub whatif_html: str, pub whatif_css: str, pub whatif_js: str }
 
 priv fn dressed(move r: http.Response, kind: str) -> http.Response {
     r.with_content_type(kind)
@@ -59,13 +72,22 @@ priv fn dressed(move r: http.Response, kind: str) -> http.Response {
 
 priv fn refuse(status: u16, why: str) -> http.Response { dressed(http.Response.error_json(status, "refused", why), "application/json") }
 
-layer App(files: Files, port: u16, secret: str): http.App needs { Glass, std.sys.Clock } {
+layer App(files: Files, port: u16, secret: str, oracle: Oracle): http.App needs { Glass, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 0)?
         b.add(.Get, "/app.css", 1)?
         b.add(.Get, "/app.js", 2)?
         b.add(.Get, "/api/state", 3)?
         b.add(.Post, "/api/answer", 4)?
+        b.add(.Get, "/flow", 5)?
+        b.add(.Get, "/flow.css", 6)?
+        b.add(.Get, "/flow.js", 7)?
+        b.add(.Get, "/api/flow", 8)?
+        b.add(.Get, "/common.js", 9)?
+        b.add(.Get, "/whatif", 10)?
+        b.add(.Get, "/whatif.css", 11)?
+        b.add(.Get, "/whatif.js", 12)?
+        b.add(.Get, "/api/day", 13)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -77,17 +99,43 @@ layer App(files: Files, port: u16, secret: str): http.App needs { Glass, std.sys
             0 => return dressed(http.Response.text(200, files.html.clone()), "text/html; charset=utf-8"),
             1 => return dressed(http.Response.text(200, files.css.clone()), "text/css; charset=utf-8"),
             2 => return dressed(http.Response.text(200, files.js.clone()), "text/javascript; charset=utf-8"),
+            5 => return dressed(http.Response.text(200, files.flow_html.clone()), "text/html; charset=utf-8"),
+            6 => return dressed(http.Response.text(200, files.flow_css.clone()), "text/css; charset=utf-8"),
+            7 => return dressed(http.Response.text(200, files.flow_js.clone()), "text/javascript; charset=utf-8"),
+            9 => return dressed(http.Response.text(200, files.common.clone()), "text/javascript; charset=utf-8"),
+            10 => return dressed(http.Response.text(200, files.whatif_html.clone()), "text/html; charset=utf-8"),
+            11 => return dressed(http.Response.text(200, files.whatif_css.clone()), "text/css; charset=utf-8"),
+            12 => return dressed(http.Response.text(200, files.whatif_js.clone()), "text/javascript; charset=utf-8"),
             _ => (),
         }
         let said = req.bearer() ?? ""
         if !std.crypto.ct_eq(std.bytes.of_str(said), std.bytes.of_str(secret)) { return refuse(401, "open the link that sfandrei panel printed") }
         if req.route_id == 3 { return dressed(http.Response.json(200, Glass.look(now())), "application/json") }
+        if req.route_id == 8 { return dressed(http.Response.json(200, Glass.flow(after_of(req.query()), now())), "application/json") }
+        if req.route_id == 13 {
+            let .Some(w) = wished(req.query()) else { return refuse(400, "that is no weather to ask about") }
+            let sites = Glass.look(now()).sites
+            if w.site >= sites.len() { return refuse(404, "no such site") }
+            let .Some(model) = oracle.model else { return refuse(409, "this program has no model. MODEL names one") }
+            let next = moment((std.sys.Clock.wall().ns / SECOND.to_i64() + oracle.ahead * 3600).to_u64(), .None).next(.None)
+            let .Some(day) = ahead(model, sites[w.site], next.weekday, w, oracle.battery) else { return refuse(409, "there is no forecast yet") }
+            return dressed(http.Response.json(200, day), "application/json")
+        }
         let wish = std.json.decode_bytes<Wish>(req.body_bytes()) catch { _ => return refuse(400, "that is no answer") }
-        match Glass.wish(wish) {
+        match Glass.wish(wish, now()) {
             .Ok(_) => dressed(http.Response.text(202, "{}"), "application/json"),
             .Err(why) => refuse(409, why),
         }
     }
+}
+
+/// The number in `after=N`. Anything else asks for everything that is still there.
+pub fn after_of(query: [u8]) -> u64 {
+    let head = std.bytes.of_str("after=")
+    if query.len() <= head.len() || query.len() > head.len() + 18 || query[0..head.len()] != head { return 0 }
+    let n: u64 = 0
+    for b in query[head.len()..query.len()] { if b < '0' || b > '9' { return 0 }; n = n * 10 + (b - '0').to_u64() }
+    n
 }
 
 /// Listens to the plant until it is over.
@@ -95,10 +143,10 @@ priv fn overhear(server: Server, login: Login, names: Vec<str>)
     needs { Glass, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.TlsRoots, std.sys.Random, skeyti.Store }
 {
     let all: Vec<skeyti.Subscription> = []
-    for son in SHOWN { all.push(skeyti.Subscription { filter: "$ROOT/$son", qos: 1 }) }
+    for son in SHOWN { all.push(skeyti.Subscription { filter: "$ROOT/$son", qos: 1 }); all.push(skeyti.Subscription { filter: vitals_of(son), qos: 0 }) }
     for n in names {
         for leaf in ["load", "temperature", "cloud"] { all.push(skeyti.Subscription { filter: topic_of(n, leaf), qos: 0 }) }
-        for leaf in ["forecast", "activation"] { all.push(skeyti.Subscription { filter: topic_of(n, leaf), qos: 1 }) }
+        for leaf in ["forecast", "activation", "need", "why", "approval", "verdict", "reservation", "discharge", "battery", "chronicle", "ledger", "restart"] { all.push(skeyti.Subscription { filter: topic_of(n, leaf), qos: 1 }) }
     }
     let w = Wire.overhear(server, "panel", login, move all) catch { _ => { complain("panel", "cannot start"); Glass.stop(); return } }
     while !Glass.is_over() && !w.is_stopped() {
@@ -111,14 +159,16 @@ priv fn overhear(server: Server, login: Login, names: Vec<str>)
 }
 
 /// Sends what the operator says, one after the other, until it is over.
-priv fn speak(room: Room) needs { Glass, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.sys.TlsRoots, std.tasks.Tasks } {
-    if !room.tls { provide { vircolac.Transport.Tcp } { connect(room.url) }; return }
+priv fn speak(room: Room, names: Vec<str>) needs { Glass, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.sys.TlsRoots, std.tasks.Tasks } {
+    if !room.tls { provide { vircolac.Transport.Tcp } { connect(room.url, names) }; return }
     let roots = room.trusted() catch { e => { Glass.reach("no certificates to trust: $e", now()); return } }
-    provide { vircolac.Transport.Tcp, vircolac.tls.Tls(roots) } { connect(room.url) }
+    provide { vircolac.Transport.Tcp, vircolac.tls.Tls(roots) } { connect(room.url, names) }
 }
 
-priv fn connect(url: str) needs { Glass, std.sys.Clock, std.sys.Random, std.tasks.Tasks, vircolac.Transport } {
+priv fn connect(url: str, names: Vec<str>) needs { Glass, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.tasks.Tasks, vircolac.Transport } {
     let options = vircolac.nats.Options { name: "sfandrei panel", discover: false, connect_timeout: std.time.seconds(2), keep_alive: vircolac.KeepAlive { every: std.time.seconds(5) } }
+    let read_at: u64 = 0
+    let book_said = ""
     while !Glass.is_over() {
         try {
             let client = vircolac.nats.Client.open(url, options)?
@@ -128,7 +178,21 @@ priv fn connect(url: str) needs { Glass, std.sys.Clock, std.sys.Random, std.task
                 defer client.close(move io)
                 while !Glass.is_over() {
                     match client.status() {
-                        .Connected => { Glass.reach("", now()); if Glass.next() is .Some(w) { pass(client, w); continue } },
+                        .Connected => { Glass.reach("", now()); if Glass.next() is .Some(w) { pass(client, w); continue }
+                            // Without a book there are no earlier runs to show, and nothing else is missing.
+                            if now() >= read_at {
+                                let wait = try { for i in 0..names.len() { Glass.recall(i, look_up(client, names[i])?) }; READ_AGAIN } catch {
+                                    // The server knows of no book so far: the desk begins one when the first run is over.
+                                    vircolac.nats.Error.Api { .. } => READ_AGAIN,
+                                    e => {
+                                        let why = client.last_error() ?? "$e"
+                                        if why != book_said { complain("panel", "cannot read the desk's book: $why"); book_said = why }
+                                        BOOK_AGAIN
+                                    },
+                                }
+                                read_at = now() + wait
+                            }
+                        },
                         .Reconnecting(why) => give_up(plain(why)),
                         .Stopped(why) => fail why,
                     }
@@ -156,7 +220,8 @@ priv fn give_up(why: str) needs { Glass, std.sys.Clock } {
 }
 
 priv fn pass(client: vircolac.nats.Client, w: Wish) needs { Glass, std.sys.Clock, std.tasks.Tasks } {
-    let (leaf, payload) = if w.word == "yes" || w.word == "no" { ("approval", std.json.encode(Approval { run: w.run.clone(), yes: w.word == "yes" })) }
+    let (leaf, payload) = if w.word == "restart" { ("restart", "now") } else if w.is_admin() { ("haunt", w.word.clone()) }
+        else if w.word == "yes" || w.word == "no" { ("approval", std.json.encode(Approval { run: w.run.clone(), yes: w.word == "yes" })) }
         else { ("verdict", std.json.encode(Verdict { run: w.run.clone(), since: w.since, happened: w.word == "happened" })) }
     let (state, why) = try {
         let r = put(client, w.site, leaf, payload)?
@@ -179,10 +244,21 @@ pub fn panel(args: Vec<str>, signals: std.sys.SignalWatcher) -> u8
     for n in names { if !is_site_name(n) { complain("panel", "$n is no name for a site"); return 2 } }
     let wrong: Option<str> = .None
     let port = number("PANEL_PORT", PORT, 1, 65535, mut wrong).to_u16()
-    if wrong is .Some(_) { complain("panel", "PANEL_PORT makes no sense"); return 2 }
+    let battery = number("BATTERY_KW", 100, LEAST_KW, 1000000, mut wrong)
+    let hours_ahead = number("UTC_OFFSET", 0, -12, 14, mut wrong)
+    if wrong is .Some(name) { complain("panel", "$name makes no sense"); return 2 }
+    // Without a model everything but the question about other weather goes on.
+    let path = std.sys.Env.var("MODEL") ?? "model/load.json"
+    let model: Option<transilvania.BandForest> = .None
+    match (try std.sys.Fs.read(path)) {
+        .Ok(raw) => { model = .Some(load_model(raw) catch { BadModel { why } => { complain("panel", "$path: $why"); return 2 } }) },
+        .Err(_) => complain("panel", "cannot read $path, so nobody can ask about other weather"),
+    }
     let dir = std.sys.Env.var("UI") ?? "ui"
     let files = try {
-        Files { html: std.sys.Fs.read_text("$dir/index.html")?, css: std.sys.Fs.read_text("$dir/app.css")?, js: std.sys.Fs.read_text("$dir/app.js")? }
+        Files { html: std.sys.Fs.read_text("$dir/index.html")?, css: std.sys.Fs.read_text("$dir/app.css")?, js: std.sys.Fs.read_text("$dir/app.js")?, common: std.sys.Fs.read_text("$dir/common.js")?,
+            flow_html: std.sys.Fs.read_text("$dir/flow.html")?, flow_css: std.sys.Fs.read_text("$dir/flow.css")?, flow_js: std.sys.Fs.read_text("$dir/flow.js")?,
+            whatif_html: std.sys.Fs.read_text("$dir/whatif.html")?, whatif_css: std.sys.Fs.read_text("$dir/whatif.css")?, whatif_js: std.sys.Fs.read_text("$dir/whatif.js")? }
     } catch { _ => { complain("panel", "cannot read the page in the folder $dir. UI names another one"); return 2 } }
     let secret = std.enc.hex_str(std.sys.Random.bytes(16) catch { _ => { complain("panel", "no random numbers"); return FAILED } })
     let listener = http.listen(port) catch { std.sys.IoError { kind, .. } => { complain("panel", "port $port: ${kind.message()}"); return FAILED } }
@@ -192,9 +268,9 @@ pub fn panel(args: Vec<str>, signals: std.sys.SignalWatcher) -> u8
         let code = 0u8
         scope {
             let ear = fork { overhear(server, login, names) }
-            let mouth = fork { if room is .Some(r) { speak(r) } }
+            let mouth = fork { if room is .Some(r) { speak(r, names) } }
             complain("panel", "open http://127.0.0.1:$port/#$secret")
-            provide { App(files, port, secret) } {
+            provide { App(files, port, secret, Oracle { model: move model, battery, ahead: hours_ahead }) } {
                 http.serve_on_signals(listener, signals, http.ServeOptions { drain_ms: 500, tick_ms: .Some(200) }, { _ => if Glass.is_over() { .Stop } else { .Continue } }) catch {
                     std.sys.IoError { kind, .. } => { complain("panel", kind.message()); code = FAILED },
                     _ => { code = FAILED },

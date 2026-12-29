@@ -215,13 +215,17 @@ class Room:
         subprocess.run([os.path.join(HERE, "tools", "certs.sh"), work], check=True)
         self.ca = os.path.join(work, "ca.pem")
         self.trust = ssl.create_default_context(cafile=self.ca)
-        self.env = dict(os.environ, NATS_CERT=os.path.join(work, "cert.pem"), NATS_KEY=os.path.join(work, "key.pem"),
+        self.env = dict(os.environ, NATS_STORE=os.path.join(work, "book"), NATS_CERT=os.path.join(work, "cert.pem"), NATS_KEY=os.path.join(work, "key.pem"),
                         DESK_PASSWORD="desk-secret", OPERATOR_PASSWORD="operator-secret", VIEWER_PASSWORD="viewer-secret")
 
     def start(self):
         out = open(os.path.join(work, "nats"), "a")
         self.process = subprocess.Popen([os.environ.get("NATS_SERVER", "nats-server"), "-c", os.path.join(HERE, "tools", "nats.conf"),
                                          "-a", "127.0.0.1", "-p", str(NATS_PORT)], stdout=out, stderr=out, env=self.env)
+        # Without a control room the storm would go on and blame the desk for its silence.
+        time.sleep(0.2)
+        if self.process.poll() is not None:
+            raise Failed("the NATS server does not start: " + open(os.path.join(work, "nats")).read()[-300:])
 
     def put(self, topic, payload):
         threading.Thread(target=self.wait, args=(topic.replace("/", "."), json.dumps(payload).encode()), daemon=True).start()

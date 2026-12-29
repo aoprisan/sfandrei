@@ -1,0 +1,46 @@
+namespace sfandrei.tests
+
+fn tile(temperature: Option<i64>) -> sfandrei.Tile {
+    sfandrei.Tile {
+        name: "north", load: .Some(390000), temperature, cloud: .Some(400), age: 0, now: sfandrei.Activation { run: "", kw: 0, stage: "", ask: "", since: 0 }, since: 0, points: [],
+        forecast: .Some(sfandrei.Forecast { hour: 18, low: 355, mid: 380, high: 409, limit: 400, silent: if temperature.is_none() { ["temperature"] } else { [] } }),
+    }
+}
+
+test "the day begins with the plant's own forecast, and cold makes it dearer" {
+    provide { std.sys.SystemFs } {
+        let m = model()?
+        let .Some(same) = sfandrei.ahead(m, tile(.Some(4000)), 6, sfandrei.Wished { site: 0, temperature: 4, cloud: 40 }, 100) else { assert false; return }
+        assert same.hours.len() == 24 && same.limit == 400 && same.battery == 100
+        assert same.hours[0].hour == 18 && same.hours[0].weekday == 6 && same.hours[0].mid == 380
+        // Midnight, and Sunday becomes Monday.
+        assert same.hours[6].hour == 0 && same.hours[6].weekday == 0
+        for h in same.hours { assert h.high == h.usual && h.low <= h.mid && h.mid <= h.high }
+        let .Some(cold) = sfandrei.ahead(m, tile(.Some(4000)), 6, sfandrei.Wished { site: 0, temperature: -10, cloud: 100 }, 100) else { assert false; return }
+        for i in 0..24u64 {
+            let h = cold.hours[i]
+            assert h.mid > same.hours[i].mid && h.usual == same.hours[i].usual
+            assert h.need == if h.high >= 405 { h.high - 400 } else { 0 }
+        }
+        assert cold.hours[18].hour == 12 && cold.hours[18].need > 0
+    }
+}
+
+test "a silent thermometer does not stop the day, but a missing forecast does" {
+    provide { std.sys.SystemFs } {
+        let m = model()?
+        let w = sfandrei.Wished { site: 0, temperature: 20, cloud: 0 }
+        assert sfandrei.ahead(m, tile(.None), 0, w, 100).is_some()
+        let t = tile(.Some(4000))
+        t.forecast = .None
+        assert sfandrei.ahead(m, t, 0, w, 100).is_none()
+    }
+}
+
+test "only weather that the model knows is asked for" {
+    assert sfandrei.wished(b"site=1&temperature=-10&cloud=100") == .Some(sfandrei.Wished { site: 1, temperature: -10, cloud: 100 })
+    for q in ["", "site=1", "site=1&temperature=-11&cloud=0", "site=1&temperature=27&cloud=0", "site=1&temperature=5&cloud=101", "site=-1&temperature=5&cloud=1", "site=1&cloud=1&temperature=5",
+        "site=1&temperature=nan&cloud=1", "site=1&temperature=5&cloud=1&x=1", "site=1&temperature=&cloud=1", "site=99999999999999999999&temperature=5&cloud=1"] {
+        assert sfandrei.wished(std.bytes.of_str(q)).is_none()
+    }
+}

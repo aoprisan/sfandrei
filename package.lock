@@ -57,6 +57,15 @@ Lock {
       caps: [.Clock, .Random, .Scheduler]
     }
     LockedDep {
+      name: "pricolici"
+      url: "https://github.com/aoprisan/pricolici.git"
+      version: "0.2.1"
+      ref: "refs/tags/v0.2.1"
+      commit: "acddc2232fa12130cfba3adc8dbd9a31045f2743"
+      hash: "blake3:600a28249112ce61269a6d3fcbcd1f669989e72a2595fc2a8121352da3734bae"
+      path: "core"
+    }
+    LockedDep {
       name: "schedule"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

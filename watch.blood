@@ -4,6 +4,9 @@ namespace sfandrei
 /// The exit code of a son that wants another life.
 const FAILED: u8 = 1
 
+/// How often each son says how it is.
+const VITALS: u64 = 2 * SECOND
+
 /// Between the network and the plant. Answers the exit code.
 priv fn run_watch(p: Plant, s: Settings, mut w: Wire, signals: std.sys.SignalWatcher) -> u8
     needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals, skeyti.Store }
@@ -11,13 +14,16 @@ priv fn run_watch(p: Plant, s: Settings, mut w: Wire, signals: std.sys.SignalWat
     // A message the plant had no room for. No other is handed on until it has.
     let held: Option<Inbound> = .None
     let asked = false
+    let born = now()
+    let due = born
+    let v = WatchVitals { lives: s.lives(born), readings: 0, said: 0, crashes: 0, restarts: 0, stuck: [], haunted: s.haunted }
     loop {
         // Only for a plant in which everybody gets through the work (ADR 0003).
         if p.is_well() { draculea.beat() }
         // Always first: this keeps the plant from standing still while we wait for room in it.
         loop {
             match move p.take() {
-                .Message(m) => w.state(move m),
+                .Message(m) => { v.said += 1; w.state(move m) },
                 .Nothing => break,
                 .End => {
                     if !asked { complain("watch", "leikari gave up on the sites") }
@@ -25,11 +31,22 @@ priv fn run_watch(p: Plant, s: Settings, mut w: Wire, signals: std.sys.SignalWat
                 },
             }
         }
-        while p.next_crash() is .Some(c) { complain("watch", "leikari: the actor of ${s.names[c.path[0]]} crashed (${c.reason}): ${c.verdict}") }
+        while p.next_crash() is .Some(c) { v.crashes += 1; due = 0; complain("watch", "leikari: the actor of ${s.names[c.path[0]]} crashed (${c.reason}): ${c.verdict}") }
+        if now() >= due {
+            v.lives = s.lives(born)
+            v.stuck = [s.names[i].clone() for i in p.stuck()]
+            w.state(Outgoing { topic: vitals_of("watch"), payload: std.json.encode(v) })
+            due = now() + VITALS
+        }
         if !asked && is_asked(signals) { asked = true; p.finish() }
         if w.is_stopped() { complain("watch", "gave up on the server"); return FAILED }
         if held is .Some(m) {
             if !p.offer(m) { std.sys.Clock.sleep(std.time.nanos(MS)); continue }
+            match m {
+                .Reading { .. } => { v.readings += 1 },
+                .Restart(site) => { v.restarts += 1; due = 0; complain("watch", "leikari: the actor of ${s.names[site]} starts over, as somebody wished") },
+                .Haunted { .. } => (),
+            }
             held = .None
         }
         if w.take() is .Some(h) {
@@ -53,14 +70,20 @@ pub fn watch(s: Settings, signals: std.sys.SignalWatcher) -> u8
     draculea.beat()
     let raw = std.sys.Fs.read(s.model) catch { std.sys.IoError { kind, .. } => { complain("watch", "${s.model}: ${kind.message()}"); return FAILED } }
     let model = load_model(raw) catch { BadModel { why } => { complain("watch", "${s.model}: $why"); return FAILED } }
+    let reasons: Option<transilvania.Forest> = .None
+    if s.reasons is .Some(path) {
+        let text = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => { complain("watch", "$path: ${kind.message()}"); return FAILED } }
+        reasons = .Some(load_reasons(text) catch { BadModel { why } => { complain("watch", "$path: $why"); return FAILED } })
+    }
     let filters: Vec<skeyti.Subscription> = []
     for n in s.names {
         // A lost reading is replaced by the next one.
         for k in [Kind.Load, Kind.Temperature, Kind.Cloud] { filters.push(skeyti.Subscription { filter: topic_of(n, k.word()), qos: 0 }) }
+        filters.push(skeyti.Subscription { filter: topic_of(n, "restart"), qos: 1 })
         if s.haunted { filters.push(skeyti.Subscription { filter: topic_of(n, "haunt"), qos: 0 }) }
     }
     let w = Wire.open(s.server, "watch", move filters) catch { _ => { complain("watch", "cannot start"); return FAILED } }
-    let (code, _) = with_plant(s, model) { p => run_watch(p, s, mut w, signals) }
+    let (code, _) = with_plant(s, model, reasons) { p => run_watch(p, s, mut w, signals) }
     w.close()
     code
 }

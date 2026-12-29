@@ -22,6 +22,10 @@ ci: fetch check test
 night:
     tools/night.sh
 
+# The whole plant on this machine, to look at: prints the links and runs until Ctrl-C; needs mosquitto and nats-server
+show:
+    tools/show.sh
+
 # Random deaths for some seconds: `just storm 45`, or `just storm 45 SEED`
 storm *args:
     tools/storm.py {{args}}

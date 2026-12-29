@@ -32,18 +32,22 @@ pub struct Point { pub ago: u64, pub load: i64 }
 @derive(Eq, Show, std.Json)
 pub struct Happening { pub ago: u64, pub site: str, pub text: str }
 
-/// An answer that was given on the page.
+/// An answer that was given on the page, or something an admin wants.
 @derive(Eq, Show, std.Json)
 pub struct Wish {
     /// From the page, so that it finds its own again.
     pub id: str,
     pub site: str,
-    /// `yes`, `no`, `happened` or `nothing`.
+    /// `yes`, `no`, `happened` or `nothing`. For an admin `restart`, and in a haunted night `crash`, `trap` or `hang`.
     pub word: str,
     /// The run and the doubt that the operator saw. What stands now may be another one, and nobody has said yes to that.
+    /// Empty for what an admin wants, because that is about the site and not about a run.
     pub run: str,
     pub since: i64,
 }
+
+/// Whether this is about a site's actor, and no answer to a question.
+pub fn Wish.is_admin(w: Wish) -> bool { w.word == "restart" || w.word == "crash" || w.word == "trap" || w.word == "hang" }
 
 /// What became of a [[Wish]]. `state` is `sending`, `ok`, `refused` or `unknown`. It says which question was answered:
 /// a yes that was passed on is no answer to the doubt that came of it.
@@ -87,12 +91,13 @@ pub struct Panel {
     priv events: Vec<(u64, str, str)>,
     priv wishes: Vec<Wish>,
     priv outcomes: Vec<Outcome>,
+    pub traffic: Traffic,
 }
 
 const SHOWN: [str; 3] = ["watch", "act", "desk"]
 
 pub fn Panel.new(names: Vec<str>) -> Panel {
-    Panel { names: names.clone(), seen: [Seen {} for _ in 0..names.len()], sons: ["", "", ""], mqtt: false, room: "no NATS_URL, so this page can only look", events: [], wishes: [], outcomes: [] }
+    Panel { names: names.clone(), seen: [Seen {} for _ in 0..names.len()], sons: ["", "", ""], mqtt: false, room: "no NATS_URL, so this page can only look", events: [], wishes: [], outcomes: [], traffic: Traffic.new(names.len()) }
 }
 
 priv fn Panel.tell(mut p: Panel, at: u64, site: str, text: str) {
@@ -104,7 +109,7 @@ priv fn Panel.tell(mut p: Panel, at: u64, site: str, text: str) {
 pub fn Panel.online(mut p: Panel, is: bool, at: u64) {
     if p.mqtt == is { return }
     p.mqtt = is
-    if !is { p.sons = ["", "", ""] }
+    if !is { p.sons = ["", "", ""]; for son in SHOWN { p.traffic.forget(son) } }
     p.tell(at, "", if is { "The MQTT server is there" } else { "The MQTT server is away" })
 }
 
@@ -120,11 +125,14 @@ pub fn Panel.note(mut p: Panel, m: skeyti.Message, at: u64) {
         if m.topic != "$ROOT/${SHOWN[i]}" { continue }
         let word = if m.payload == std.bytes.of_str("online") { "online" } else { "offline" }
         if p.sons[i] == word { return }
+        if word == "offline" { p.traffic.forget(SHOWN[i]) }
+        if !m.retain { p.traffic.went(at, word, "", SHOWN[i]) }
         // The first word is how things stand, and no news.
         if !p.sons[i].is_empty() || word == "offline" { p.tell(at, "", if word == "online" { "${SHOWN[i]} is back" } else { "${SHOWN[i]} is gone" }) }
         p.sons[i] = word
         return
     }
+    p.traffic.note(p.names, m, at)
     let .Some((site, leaf)) = address(p.names, m.topic) else { return }
     match leaf {
         "forecast" => {
@@ -163,10 +171,12 @@ priv fn Panel.measure(mut p: Panel, site: u64, kind: Kind, milli: i64, at: u64) 
 }
 
 /// Puts an answer on its way. `.Err` if it makes no sense, or if the same one is there already.
-pub fn Panel.wish(mut p: Panel, w: Wish) -> Result<(), str> {
+pub fn Panel.wish(mut p: Panel, w: Wish, at: u64) -> Result<(), str> {
     if w.id.is_empty() || w.id.len() > 40 { return .Err("no id") }
-    if !p.names.contains(w.site) || slot_of(w.site, w.run).is_none() { return .Err("no such site or run") }
-    if w.word != "yes" && w.word != "no" && w.word != "happened" && w.word != "nothing" { return .Err("no such answer") }
+    if !p.names.contains(w.site) { return .Err("no such site") }
+    if w.is_admin() { if !w.run.is_empty() || w.since != 0 { return .Err("that is not about a run") } }
+    else if slot_of(w.site, w.run).is_none() { return .Err("no such run") }
+    else if w.word != "yes" && w.word != "no" && w.word != "happened" && w.word != "nothing" { return .Err("no such answer") }
     if !p.room.is_empty() { return .Err("no way to the desk: ${p.room}") }
     for o in p.outcomes {
         if o.id == w.id { return .Err("this one is known") }
@@ -174,6 +184,7 @@ pub fn Panel.wish(mut p: Panel, w: Wish) -> Result<(), str> {
     }
     p.wishes.push(w.clone())
     p.outcomes.push(Outcome.of(w, "sending", ""))
+    p.traffic.went(at, "wish", w.site, w.word)
     if p.outcomes.len() > ANSWERS { let _ = try p.outcomes.remove(0) }
     .Ok(())
 }
@@ -186,11 +197,19 @@ pub fn Panel.became(mut p: Panel, w: Wish, state: str, why: str, at: u64) {
     for i in 0..p.outcomes.len() {
         if p.outcomes[i].id == w.id { p.outcomes[i] = Outcome.of(w, state, why) }
     }
+    p.traffic.went(at, state, w.site, if why.is_empty() { w.word.clone() } else { "${w.word}: $why" })
     let more = if why.is_empty() { "" } else { ": $why" }
     p.tell(at, w.site, "you said ${w.word}, ${if state == "ok" { "passed on" } else { state.clone() }}$more")
 }
 
 priv fn ago(t: u64, at: u64) -> u64 { if t == 0 || t > at { 0 } else { (at - t) / MS } }
+
+/// The same without the points, and with what has gone by since number `after`.
+pub fn Panel.flow(p: Panel, after: u64, at: u64) -> Flow {
+    let page = p.page(at)
+    for i in 0..page.sites.len() { page.sites[i].points = [] }
+    p.traffic.flow(move page, after, at)
+}
 
 pub fn Panel.page(p: Panel, at: u64) -> Page {
     let sites: Vec<Tile> = []

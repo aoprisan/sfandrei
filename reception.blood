@@ -1,0 +1,124 @@
+/// Who is served at the desk, and in which order. pricolici says how many requests may wait, and keeps places free for the
+/// answers of operators. So a crowd of questions gets a quick no, and a yes still gets through (ADR 0008). Pure: the time is
+/// an argument.
+namespace sfandrei
+
+/// Whoever asks gives up after five seconds. If a request takes this long, there is too much to do.
+const SLOW: u64 = 2 * SECOND
+
+/// How many places there are at first, and at most.
+const PLACES: u64 = 32
+const MOST_PLACES: u64 = 128
+
+/// A request that was let in. The compiler wants it back at [[Reception.leave]].
+pub linear struct Guest<T> { pub what: T, priv permit: pricolici.Permit, priv came: u64 }
+
+pub linear struct Reception<T> {
+    priv limiter: pricolici.Limiter,
+    // Two stacks make a queue: who comes goes on the first, and when the second is empty, the first is turned over onto it.
+    priv answers_in: Vec<Guest<T>>,
+    priv answers: Vec<Guest<T>>,
+    priv questions_in: Vec<Guest<T>>,
+    priv questions: Vec<Guest<T>>,
+}
+
+pub fn Reception.new<T: std.Storable>() -> Reception<T> fails { pricolici.ConfigError } {
+    let limiter = pricolici.Limiter.new(pricolici.Config {
+        id: 1,
+        // One more place after each busy second that went well, and a tenth less when one request in a hundred was slow.
+        algorithm: .Aimd(pricolici.AimdConfig {}),
+        initial_limit: PLACES, min_limit: 8, max_limit: MOST_PLACES,
+        // A quarter of the places is for answers. Questions may use what is left.
+        shares: pricolici.Shares { critical: 250, high: 0, normal: 0, low: 0 },
+        window: pricolici.WindowConfig { window_ns: SECOND, window_max_ns: 5 * SECOND },
+    })?
+    Reception {
+        limiter: move limiter,
+        answers_in: Vec.new_linear<Guest<T>>(), answers: Vec.new_linear<Guest<T>>(),
+        questions_in: Vec.new_linear<Guest<T>>(), questions: Vec.new_linear<Guest<T>>(),
+    }
+}
+
+/// Lets `what` in to wait, or gives it back if there is no room. `urgent` is for the answers of operators.
+pub fn Reception.come<T: std.Storable>(mut r: Reception<T>, move what: T, urgent: bool, at: u64) -> Option<T> {
+    match move r.limiter.acquire(at, if urgent { .Critical } else { .Low }) {
+        .Granted(permit) => {
+            let guest = Guest { what: move what, permit: move permit, came: at }
+            if urgent { r.answers_in.push_linear(move guest) } else { r.questions_in.push_linear(move guest) }
+            .None
+        },
+        .Shed(_) => .Some(move what),
+    }
+}
+
+/// How many wait.
+pub fn Reception.waiting<T: std.Storable>(r: Reception<T>) -> u64 {
+    r.answers_in.len_linear() + r.answers.len_linear() + r.questions_in.len_linear() + r.questions.len_linear()
+}
+
+/// The next one: answers first, and whoever came first of the same kind.
+pub fn Reception.next<T: std.Storable>(mut r: Reception<T>) -> Guest<T> fails { std.NotFound } {
+    if r.answers.is_empty_linear() { turn_over(mut r.answers_in, mut r.answers) }
+    if !r.answers.is_empty_linear() { return r.answers.pop_linear()? }
+    if r.questions.is_empty_linear() { turn_over(mut r.questions_in, mut r.questions) }
+    r.questions.pop_linear()?
+}
+
+priv fn turn_over<T: std.Storable>(mut from: Vec<Guest<T>>, mut to: Vec<Guest<T>>) {
+    while !from.is_empty_linear() {
+        match move (try from.pop_linear()) { .Ok(g) => to.push_linear(move g), .Err(_) => return }
+    }
+}
+
+/// `guest` has its reply. `well` is false if nobody knows what became of it.
+pub fn Reception.leave<T: std.Storable>(mut r: Reception<T>, move guest: Guest<T>, well: bool, at: u64) -> T {
+    let Guest { what, permit, came } = move guest
+    let slow = at > came && at - came > SLOW
+    match move r.limiter.release(move permit, at, if slow || !well { .Overload } else { .Success }) {
+        .Done => (),
+        // Cannot be: there is only one limiter.
+        .Foreign(stray) => pricolici.Permit.abandon(move stray),
+    }
+    move what
+}
+
+/// What pricolici thinks of the day so far.
+pub fn Reception.look<T: std.Storable>(r: Reception<T>) -> pricolici.Snapshot { r.limiter.snapshot() }
+
+/// How many requests of one kind found no room.
+pub fn turned_away(s: pricolici.Snapshot, urgent: bool) -> u64 {
+    let p = if urgent { pricolici.Priority.Critical } else { pricolici.Priority.Low }
+    let n: u64 = 0
+    for why in [pricolici.ShedReason.LimitReached, pricolici.ShedReason.ShareExhausted, pricolici.ShedReason.ModeShedding, pricolici.ShedReason.Testing] { n += s.sheds_of(why, p) }
+    n
+}
+
+/// Sends everybody home who still waits. That says nothing about how busy we are.
+pub fn Reception.empty<T: std.Storable>(mut r: Reception<T>, at: u64) {
+    while r.waiting() > 0 {
+        match move (try r.next()) {
+            .Ok(g) => {
+                let Guest { permit, .. } = move g
+                match move r.limiter.release(move permit, at, .Ignored) { .Done => (), .Foreign(stray) => pricolici.Permit.abandon(move stray) }
+            },
+            .Err(_) => return,
+        }
+    }
+}
+
+/// Answers how many still waited.
+pub fn Reception.close<T: std.Storable>(move r: Reception<T>) -> u64 {
+    let Reception { limiter, answers_in, answers, questions_in, questions } = move r
+    drop_all(move answers_in)
+    drop_all(move answers)
+    drop_all(move questions_in)
+    drop_all(move questions)
+    pricolici.Limiter.close(move limiter)
+}
+
+priv fn drop_all<T: std.Storable>(move line: Vec<Guest<T>>) {
+    for g in move line {
+        let Guest { permit, .. } = move g
+        pricolici.Permit.abandon(move permit)
+    }
+}

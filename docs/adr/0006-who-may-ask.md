@@ -17,7 +17,7 @@
 
 **What is left.**
 
-- **Mosquitto does not tell when it forbids something.** It says yes to the sender and drops the message. If the rules forbid the order itself, `act` takes it for sent, hears nothing from the battery, and writes down that nothing was delivered. So try the rules after every change.
+- **Mosquitto tells only the sender that asks for a receipt.** Since sfandrei speaks MQTT 5, `act` hears that its order was forbidden, and says "forbidden" instead of waiting for a battery that never heard it. A message at QoS 0 is still dropped without a word, and so is a subscription that matches nothing you may read. So try the rules after every change.
 - An account at the door of the sites must not be called like a son, such as `sfandrei-act`. It would have that client id.
 - A device can lie about itself: a meter about the load, a battery about what it did.
 - Nothing limits how much a device sends.

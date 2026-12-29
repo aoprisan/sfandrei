@@ -59,7 +59,7 @@ test "the forecast follows the meter, and a silent one is said to be silent" {
 }
 
 fn outlook(slot: u64, high: i64) -> sfandrei.Outlook {
-    sfandrei.Outlook { slot, hour: 0, low: 0, mid: 0, high, limit: 400, silent: [false, false, false] }
+    sfandrei.Outlook { slot, hour: 0, weekday: 0, low: 0, mid: 0, high, limit: 400, silent: [false, false, false] }
 }
 
 test "a need stands for its hour, and asks for no more than the battery has" {
@@ -75,4 +75,32 @@ test "a need stands for its hour, and asks for no more than the battery has" {
     assert s.needed == .Some((8, 50))
     s.decide(outlook(9, 300), limits)
     assert s.needed == .None
+}
+
+fn reasons() -> transilvania.Forest needs { std.sys.Fs } fails { std.sys.IoError, sfandrei.BadModel } {
+    sfandrei.load_reasons(std.sys.Fs.read("model/why.json")?)?
+}
+
+test "what moved the forecast is what XGBoost says, and it all adds up" {
+    provide { std.sys.SystemFs } {
+        let f = reasons()?
+        let checked: u64 = 0
+        for line in std.sys.Fs.read_text("model/why.txt")?.lines() {
+            if line.starts_with("#") { continue }
+            let cells: Vec<f32> = []
+            for w in line.split(" ") { cells.push(if w == "nan" { std.f32.NAN } else { std.num.parse_f64(w)?.to_f32() }) }
+            let r = f.explain(cells.slice(0, 4))?
+            for i in 0..4u64 { assert r.columns[i] == cells[4 + i] }
+            assert r.base == cells[8]
+            checked += 1
+        }
+        assert checked == 100
+        let m = model()?
+        let s = told(430)
+        let .Some(o) = s.outlook(m, sfandrei.moment(MONDAY_NOON, .Some(12)), .Some(12), sfandrei.Limits {}) else { assert false; return }
+        let .Some(w) = s.why(f, o) else { assert false; return }
+        assert w.mid == 430 && w.usual + w.hour + w.weekday + w.temperature + w.cloud + w.today == 430
+        // The model's data have a peak at noon.
+        assert w.hour > 20
+    }
 }

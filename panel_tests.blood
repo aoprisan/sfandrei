@@ -68,40 +68,41 @@ test "without the MQTT server the page does not claim that a son lives" {
 
 test "an answer goes out once, with the run that the operator saw" {
     let p = at_panel()
-    assert p.wish(wish("a", "north", "yes")) == .Ok(())
-    assert p.wish(wish("a", "north", "yes")) == .Err("this one is known")
-    assert p.wish(wish("b", "north", "no")) == .Err("an answer is on its way already")
+    assert p.wish(wish("a", "north", "yes"), S) == .Ok(())
+    assert p.wish(wish("a", "north", "yes"), S) == .Err("this one is known")
+    assert p.wish(wish("b", "north", "no"), S) == .Err("an answer is on its way already")
     assert p.page(S).answers[0].state == "sending" && p.page(S).answers[0].run == "north-7"
     let .Some(w) = p.next() else { assert false; return }
     assert w == wish("a", "north", "yes") && p.next().is_none()
     p.became(w, "refused", "nobody asks that now", 2 * S)
     let a = p.page(2 * S).answers[0]
     assert a.state == "refused" && a.why == "nobody asks that now"
-    assert p.wish(wish("b", "north", "no")) == .Ok(())
+    assert p.wish(wish("b", "north", "no"), S) == .Ok(())
 }
 
 test "the page refuses answers that make no sense, or that would have to wait" {
     let p = at_panel()
-    assert p.wish(wish("", "north", "yes")).is_err()
-    assert p.wish(wish("a", "west", "yes")).is_err()
-    assert p.wish(wish("a", "north", "maybe")).is_err()
+    assert p.wish(wish("", "north", "yes"), S).is_err()
+    assert p.wish(wish("a", "west", "yes"), S).is_err()
+    assert p.wish(wish("a", "north", "maybe"), S).is_err()
     let other = wish("a", "north", "yes")
     other.run = "south-2-7"
-    assert p.wish(other).is_err()
+    assert p.wish(other, S).is_err()
     p.reach("Closed", 2 * S)
-    assert p.wish(wish("a", "north", "yes")) == .Err("no way to the desk: Closed")
+    assert p.wish(wish("a", "north", "yes"), S) == .Err("no way to the desk: Closed")
     assert p.next().is_none()
 }
 
 // `http.call` can bring in tasks that only the VM runs, so `blood test --release` has to leave this one out.
 @tag("vm")
 test "only whoever has the key gets anything from the page, and only under our own name" {
-    let files = sfandrei.Files { html: "<p>", css: "p{}", js: "1" }
+    let files = sfandrei.Files { html: "<p>", css: "p{}", js: "1", common: "3", flow_html: "<b>", flow_css: "b{}", flow_js: "2", whatif_html: "<i>", whatif_css: "i{}", whatif_js: "4" }
+    let oracle = sfandrei.Oracle { model: .None, battery: 100, ahead: 0 }
     let here = "Host: 127.0.0.1:8080\r\n"
     let key = "${here}Authorization: Bearer secret\r\n"
     provide { std.sys.Clock.Live, sfandrei.Glass.Pane(names()) } {
         sfandrei.Glass.reach("", S)
-        provide { sfandrei.App(files, 8080, "secret") } {
+        provide { sfandrei.App(files, 8080, "secret", oracle) } {
             assert http.call(.Get, "/", here).status == 200
             assert http.call(.Get, "/", here).header("content-security-policy") is .Some(p) && p.contains("frame-ancestors 'none'") && !p.contains("unsafe")
             assert http.call(.Get, "/", "Host: evil.example:8080\r\n").status == 421
@@ -109,7 +110,14 @@ test "only whoever has the key gets anything from the page, and only under our o
             assert http.call(.Get, "/api/state", here).status == 401
             assert http.call(.Get, "/api/state", "${here}Authorization: Bearer secre\r\n").status == 401
             assert http.call(.Get, "/api/state", key).status == 200
+            assert http.call(.Get, "/flow", here).status == 200 && http.call(.Get, "/api/flow", here).status == 401
+            assert http.call(.Get, "/api/flow?after=3", key).status == 200
             assert http.call(.Get, "/api/answer", key).status == 405
+            let day = "/api/day?site=0&temperature=5&cloud=50"
+            assert http.call(.Get, "/whatif", here).status == 200 && http.call(.Get, day, here).status == 401
+            assert http.call(.Get, "/api/day?site=0", key).status == 400 && http.call(.Get, "/api/day?site=9&temperature=5&cloud=50", key).status == 404
+            // This one has no model.
+            assert http.call(.Get, day, key).status == 409
             let yes = std.json.encode(wish("a", "north", "yes"))
             assert http.call(.Post, "/api/answer", here, yes).status == 401
             assert sfandrei.Glass.next().is_none()
@@ -132,4 +140,63 @@ test "the meter of the demo swings around its middle" {
     }
     assert low == 415000 && high == 445000
     assert sfandrei.load_at("430", 5) == .Some("430") && sfandrei.load_at("4~5", 0).is_none() && sfandrei.load_at("4~1~1", 0).is_none()
+}
+
+test "the flow has each message once, and only those that somebody just said" {
+    let p = at_panel()
+    // Everything so far was retained.
+    assert p.flow(0, S).moves.is_empty()
+    for i in 0..40 { p.note(from("andrei/north/load", "431.5", false), 2 * S + i * S / 10) }
+    let four = p.flow(0, 6 * S)
+    assert four.moves.len() == 4 && four.last == 4 && four.moves[0].text == "432 kW" && four.moves[0].ago == 4000
+    p.note(from("andrei/north/need", "{\"run\":\"north-7\",\"kw\":31}", false), 6 * S)
+    p.note(from("andrei/north/need", "{\"run\":", false), 6 * S)
+    p.note(from("andrei/act", "offline", false), 6 * S)
+    let next = p.flow(four.last, 6 * S)
+    assert [m.kind.clone() for m in next.moves] == ["need", "offline"]
+    assert next.moves[0].text == "31 kW too much" && next.moves[0].site == "north" && next.moves[1].text == "act"
+    assert p.flow(next.last, 6 * S).moves.is_empty()
+    for i in 0..1000 { p.note(from("andrei/act", if i % 2 == 0 { "online" } else { "offline" }, false), 7 * S) }
+    let all = p.flow(0, 8 * S)
+    assert all.moves.len() == 400 && all.moves[399].n == all.last
+}
+
+test "what a son says about himself counts only while he is there" {
+    let p = at_panel()
+    let v = sfandrei.ActVitals { lives: sfandrei.Lives { life: 3, died: "signal 9", up: 4 }, open: 1, orders: 2, look: 700 }
+    p.note(from("andrei/vitals/act", std.json.encode(v), true), 2 * S)
+    p.note(from("andrei/vitals/desk", "{}", true), 2 * S)
+    assert p.flow(0, 2 * S).act == .Some(v) && p.flow(0, 2 * S).desk.is_none()
+    p.note(from("andrei/north/ledger", "{\"calls\":3,\"refusals\":1,\"kw\":93,\"last\":\"north-6\"}", true), 2 * S)
+    assert p.flow(0, 2 * S).depths[0].ledger is .Some(l) && l.kw == 93
+    p.note(from("andrei/act", "offline", true), 3 * S)
+    assert p.flow(0, 3 * S).act.is_none()
+}
+
+test "what an admin wants is about a site, and shows on its way there and back" {
+    let p = at_panel()
+    let w = wish("a", "north", "restart")
+    assert p.wish(w, S).is_err()
+    w.run = ""
+    assert p.wish(w, S) == .Ok(())
+    p.became(w, "refused", "watch is away", 2 * S)
+    assert [m.kind.clone() for m in p.flow(0, 2 * S).moves] == ["wish", "refused"]
+    assert p.flow(0, 2 * S).moves[1].text == "restart: watch is away"
+}
+
+test "a page that asks for nonsense gets everything" {
+    assert sfandrei.after_of(b"after=12") == 12
+    for q in ["", "after=", "after=1x", "before=3", "after=99999999999999999999"] { assert sfandrei.after_of(std.bytes.of_str(q)) == 0 }
+}
+
+test "the desk's book has runs that are over, and nobody trusts what is in it" {
+    let over = sfandrei.Activation { run: "north-7", kw: 9, stage: "settled", ask: "", since: 0 }
+    assert sfandrei.Past.of(over) is .Some(p) && p.kw == 9
+    over.stage = "called off"
+    assert sfandrei.Past.of(over) is .Some(p) && p.kw == 0
+    over.stage = "asking"
+    assert sfandrei.Past.of(over).is_none()
+    let line = sfandrei.Past { run: "north-7", kw: 9, stage: "settled" }
+    assert sfandrei.read_past(std.bytes.of_str(std.json.encode(line)), 5) == .Some(sfandrei.Past { run: "north-7", kw: 9, stage: "settled", at: 5 })
+    assert sfandrei.read_past(std.bytes.of_str("{\"run\":"), 5).is_none()
 }

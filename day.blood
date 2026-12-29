@@ -1,0 +1,66 @@
+/// The next day of a site in weather that somebody wishes for: `/whatif` of the panel. It asks the same model as `watch`,
+/// but nobody acts on the answer, and nothing of it leaves the panel (ADR 0011). Pure.
+namespace sfandrei
+
+/// The weather that the model has seen often enough. Beyond it, trees say the same as at the edge.
+pub const COLDEST: i64 = -10
+pub const WARMEST: i64 = 26
+
+const HOURS: u64 = 24
+
+/// What the page asks for: which site, whole degrees, and percent of the sky.
+@derive(Copy, Eq, Show)
+pub struct Wished { pub site: u64, pub temperature: i64, pub cloud: i64 }
+
+/// One hour in kW. `need` is what the battery would have to give, and may be more than it has. `usual` is the high end in
+/// the weather that the site has now.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Hour { pub hour: u64, pub weekday: u64, pub low: i64, pub mid: i64, pub high: i64, pub need: i64, pub usual: i64 }
+
+@derive(Eq, Show, std.Json)
+pub struct DayAhead { pub site: str, pub limit: i64, pub battery: i64, pub hours: Vec<Hour> }
+
+/// Reads `site=0&temperature=-5&cloud=80`, in this order and nothing else.
+pub fn wished(query: [u8]) -> Option<Wished> {
+    let text = std.text.from_utf8_slice(query) catch { _ => return .None }
+    let parts: Vec<str> = [p.clone() for p in text.split("&")]
+    if parts.len() != 3 { return .None }
+    let site = value(parts[0], "site=", 0, MOST_SITES.to_i64())?
+    let temperature = value(parts[1], "temperature=", COLDEST, WARMEST)?
+    let cloud = value(parts[2], "cloud=", 0, 100)?
+    .Some(Wished { site: site.to_u64(), temperature, cloud })
+}
+
+priv fn value(part: str, name: str, least: i64, most: i64) -> Option<i64> {
+    if !part.starts_with(name) || part.len() > name.len() + 4 { return .None }
+    let n = std.num.parse_i64(part[name.len()..part.len()]) catch { _ => return .None }
+    if n < least || n > most { .None } else { .Some(n) }
+}
+
+/// The 24 hours that begin with the one of the forecast in `t`. The weather stays as wished all the time, and so does
+/// what the plant's forecast is off by today. So the first hour in the present weather is the forecast itself.
+///
+/// `weekday` is that of the first hour. `.None` without a forecast: nobody knows the limit then.
+pub fn ahead(model: transilvania.BandForest, t: Tile, weekday: u64, w: Wished, battery: i64) -> Option<DayAhead> {
+    let f = t.forecast.clone()?
+    let present: (Option<i64>, Option<i64>) = (if f.silent.contains("temperature") { .None } else { t.temperature }, if f.silent.contains("cloud") { .None } else { t.cloud })
+    let shift = f.mid.to_f64() - guess(model, f.hour, weekday, present.0, present.1)?.mid
+    let hours: Vec<Hour> = []
+    for i in 0..HOURS {
+        let hour = (f.hour + i) % 24
+        let day = (weekday + (f.hour + i) / 24) % 7
+        let b = guess(model, hour, day, .Some(w.temperature * 1000), .Some(w.cloud * 10))?
+        let high = whole(b.high + shift)
+        let over = high - f.limit
+        hours.push(Hour { hour, weekday: day, low: whole(b.low + shift), mid: whole(b.mid + shift), high,
+            need: if over < LEAST_KW { 0 } else { over }, usual: whole(guess(model, hour, day, present.0, present.1)?.high + shift) })
+    }
+    .Some(DayAhead { site: t.name.clone(), limit: f.limit, battery, hours })
+}
+
+/// In weather that never was, the three values may contradict each other. Then they are put in order: a hole in the day
+/// would help nobody, and nothing is decided by it. `watch` does not do that.
+priv fn guess(model: transilvania.BandForest, hour: u64, weekday: u64, temperature: Option<i64>, cloud: Option<i64>) -> Option<transilvania.Band> {
+    let row: Vec<f32> = [hour.to_f32(), weekday.to_f32(), column(temperature), column(cloud)]
+    try { .Some(model.predict_sorted(row)?) } catch { _ => .None }
+}

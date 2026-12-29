@@ -42,6 +42,11 @@ pub fn Outbox.sent(mut o: Outbox, slot: u64, ticket: u64) {
     o.slots[slot].flying = .Some(ticket)
 }
 
+/// The topic of publish number `ticket`, while it is on its way.
+pub fn Outbox.topic(o: Outbox, ticket: u64) -> Option<str> {
+    if o.slots.find_index({ s => s.flying == .Some(ticket) }) is .Some(i) { .Some(o.slots[i].message.topic.clone()) } else { .None }
+}
+
 /// Publish number `ticket` has ended. Unless the server `has_it`, the topic is due again, with the
 /// message that is the newest by now.
 pub fn Outbox.ended(mut o: Outbox, ticket: u64, has_it: bool) {

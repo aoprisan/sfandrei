@@ -1,0 +1,55 @@
+/// The book of the desk: how each run ended, in a bucket of NATS JetStream, so that the page can show earlier nights.
+/// It is a convenience. Nobody decides anything by it, strigoi's journal is what counts, and a server without JetStream
+/// is no reason to do anything else worse (ADR 0009).
+namespace sfandrei
+
+const BOOK: str = "andrei"
+/// So many runs of each site are kept, and none for longer than a month.
+const MONTH: i64 = 30 * 86400
+/// How long one call may take. Nobody is served meanwhile, and the father waits for a beat.
+const BOOK_PATIENCE: u64 = 700 * MS
+/// After a failure the book is left alone for so long.
+const BOOK_AGAIN: u64 = 60 * SECOND
+
+/// One line of the book. `at` is in milliseconds since 1970, and is the server's time.
+@derive(Eq, Show, std.Json)
+pub struct Past { pub run: str, pub kw: u64, pub stage: str, pub at: i64 = 0 }
+
+priv fn shelf() -> vircolac.nats.JetStream { vircolac.nats.JetStream { limit: std.time.nanos(BOOK_PATIENCE) } }
+
+/// Writes `past` down, unless it is the last line already: after a restart the desk hears the end of the last run again.
+priv fn write_down(client: vircolac.nats.Client, site: str, past: Past) needs { std.sys.Stdio, std.tasks.Tasks } fails { vircolac.nats.Error } {
+    let js = shelf()
+    let book = js.create_bucket(client, vircolac.nats.BucketConfig { name: BOOK, description: "How the runs of sfandrei ended", history: 24, max_age: .Some(std.time.seconds(MONTH)) })?
+    // Three calls in a row would be too long a silence for the father.
+    draculea.beat()
+    if book.get(client, site)? is .Some(last) {
+        let same = read_past(last.value, 0) is .Some(old) && old.run == past.run
+        if same { return }
+    }
+    draculea.beat()
+    let _ = book.put(client, site, std.bytes.of_str(std.json.encode(past)))?
+}
+
+/// What is in the book about `site`, the newest first. What makes no sense is left out.
+priv fn look_up(client: vircolac.nats.Client, site: str) -> Vec<Past> needs { std.tasks.Tasks } fails { vircolac.nats.Error } {
+    let js = shelf()
+    let book = js.bucket(client, BOOK)?
+    let all: Vec<Past> = []
+    for e in book.history(client, site)? {
+        if read_past(e.value, (e.time / MS).to_i64()) is .Some(p) { all.push(p.clone()) }
+    }
+    all.reverse()
+    all
+}
+
+pub fn read_past(raw: [u8], at: i64) -> Option<Past> {
+    let p = std.json.decode_bytes<Past>(raw) catch { _ => return .None }
+    p.at = at
+    .Some(p)
+}
+
+/// The line for a site, if its run is over.
+pub fn Past.of(a: Activation) -> Option<Past> {
+    if a.stage == "settled" || a.stage == "called off" { .Some(Past { run: a.run.clone(), kw: if a.stage == "settled" { a.kw } else { 0 }, stage: a.stage.clone() }) } else { .None }
+}
