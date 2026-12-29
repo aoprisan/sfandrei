@@ -1,0 +1,11 @@
+export PATH := env_var('HOME') + "/.blood/bin:" + env_var('PATH')
+
+default: ci
+
+ci:
+    blood pkg fetch
+    blood check
+
+# The five trials; needs mosquitto and nats-server
+trials:
+    tools/trials.py

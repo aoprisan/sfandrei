@@ -1,0 +1,24 @@
+/// A pretend kitchen that times every dish of an order. For now only small trials of the features it will need.
+Package {
+    name: "usturoi"
+    version: "0.0.0"
+    toolchain: "0.0.26"
+    caps: [.Net, .Clock, .Env, .Process, .Stdio, .Random, .Scheduler, .Fs]
+    deps: [
+        Dep { name: "skeyti", source: .Git { url: "https://github.com/aoprisan/skeyti.git", tag: "v0.3.1" }, caps: [.Net, .Clock, .Fs, .Random] }
+        Dep { name: "strigoi", source: .Git { url: "https://github.com/aoprisan/strigoi.git", tag: "v0.7.0", path: "lib" }, caps: [.Fs, .Clock, .Random] }
+        Dep { name: "transilvania", source: .Git { url: "https://github.com/aoprisan/transilvania.git", tag: "v0.3.1" } }
+        Dep { name: "pricolici", source: .Git { url: "https://github.com/aoprisan/pricolici.git", tag: "v0.2.1", path: "core" }, caps: [] }
+        Dep { name: "pricolici_tasks", source: .Git { url: "https://github.com/aoprisan/pricolici.git", tag: "v0.2.1", path: "tasks" }, caps: [.Clock] }
+        Dep { name: "pricolici_http", source: .Git { url: "https://github.com/aoprisan/pricolici.git", tag: "v0.2.1", path: "http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "vircolac", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.6.0", path: "core" }, caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "vircolac.nats", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.6.0", path: "nats" }, caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["strigoi", "kv"], caps: [.Fs] }
+        Grant { via: ["vircolac", "schedule"], caps: [.Clock] }
+        Grant { via: ["skeyti", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

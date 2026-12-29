@@ -1,0 +1,119 @@
+/// orders send URL COUNT
+/// orders work URL DIR NAME
+/// orders left URL
+///
+/// Trial: do several workers share one stream of orders, and does another go on with the orders of one that dies or hangs?
+///
+/// The stream keeps an order until a worker says it is done, and gives it to somebody else after a second of silence. So an
+/// order can come twice, and the journal in DIR has to know what was done. `send` sends every order twice, as a shop would
+/// that got no answer. The stove is the file DIR/stove.
+namespace usturoi.trials.orders
+
+const STREAM: str = "USTUROI_TRIAL"
+const WORKERS: str = "cooks"
+
+fn write(dir: str, line: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = std.sys.Fs.open("$dir/stove", .Append)?
+    let done = try std.sys.Fs.write_all(f, std.bytes.of_str("$line\n"))
+    std.sys.Fs.close(move f)?
+    done?
+}
+
+enum End { Done, Busy, Broken { why: str } }
+
+/// One order, however often it comes.
+fn cook(dir: str, order: str, who: str) -> End needs { std.sys.Fs, std.sys.Clock } {
+    try {
+        std.sys.Fs.make_dir_all("$dir/$order")?
+        let l = strigoi.rise("$dir/$order", order)?
+        defer strigoi.Life.rest(move l) ?? ()
+        for d in l.chronicle()? {
+            if d.state != .Started { continue }
+            // In doubt: what a cook would do, look at the stove.
+            let lit = std.sys.Fs.read_text("$dir/stove")?.contains("fire $order by ")
+            if lit { l.settle(d.name, true)? } else { l.clear(d.name)? }
+        }
+        let _ = strigoi.step(mut l, "fire", .Once) { =>
+            write(dir, "fire $order by $who")?
+            std.sys.Clock.sleep(std.time.millis(60))
+            true
+        }?
+        l.amen()?
+        .Done
+    } catch {
+        // The one who had the order before is still there: frozen, or slow.
+        strigoi.Halt.Store(.Locked) => .Busy
+        std.sys.IoError { kind, .. } => .Broken { why: kind.message() }
+        std.Malformed { .. } => .Broken { why: "the stove cannot be read" }
+        e => .Broken { why: "$e" }
+    }
+}
+
+fn work(js: vircolac.nats.JetStream, c: vircolac.nats.Client, dir: str, who: str) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { vircolac.nats.Error } {
+    // Only one ahead: what a worker holds, nobody else can take.
+    let flow = js.flow(c, STREAM, WORKERS, vircolac.nats.FlowOptions { ahead: 1 })?
+    defer c.end_flow(move flow)
+    let count: u64 = 0
+    let again: u64 = 0
+    let busy: u64 = 0
+    while true {
+        let got = try flow.next_within(c, std.time.seconds(3))
+        match got {
+            .Err(.Conn(.Timeout)) => break
+            .Err(e) => fail e
+            .Ok(.None) => break
+            .Ok(.Some(d)) => {
+                let order = std.text.from_utf8_lossy(d.message.payload)
+                if d.attempt > 1 { again += 1 }
+                match cook(dir, order, who) {
+                    .Done => { d.ack_confirmed(c, std.time.seconds(2))?; count += 1 }
+                    .Busy => { d.retry(c, std.time.millis(300))?; busy += 1 }
+                    .Broken { why } => { std.sys.Stdio.eprintln("$who: $order: $why"); d.retry(c, std.time.seconds(1))? }
+                }
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("$who: $count orders, $again came again, $busy times somebody else had it")
+}
+
+fn run(a: [str]) needs { vircolac.Transport, std.tasks.Tasks, std.sys.Random, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { vircolac.nats.Error, std.Malformed, std.Overflow } {
+    let count = if a[0] == "send" { std.num.parse_u64(a[2])? } else { 0 }
+    let c = vircolac.nats.Client.open(a[1], vircolac.nats.Options { name: "usturoi trial" })?
+    defer vircolac.nats.Client.release(move c)
+    scope {
+        let io = fork { c.run() }
+        defer c.close(move io)
+        let js = vircolac.nats.JetStream {}
+        if a[0] == "send" {
+            js.create_stream(c, vircolac.nats.StreamConfig { name: STREAM, subjects: ["trial.orders"], retention: .WorkQueue })?
+            js.create_consumer(c, STREAM, vircolac.nats.ConsumerConfig { name: WORKERS, ack_wait: .Some(std.time.seconds(1)) })?
+            let twice: u64 = 0
+            for i in 0..count {
+                for _again in 0u64..2 {
+                    let m = vircolac.nats.NewMessage { subject: "trial.orders", payload: std.bytes.of_str("order-$i"), id: .Some("order-$i") }
+                    if js.publish_with(c, m)?.duplicate { twice += 1 }
+                }
+            }
+            std.sys.Stdio.eprintln("sent ${count * 2}, the stream kept ${js.stream(c, STREAM)?.messages} and knew $twice already")
+        } else if a[0] == "work" {
+            work(js, c, a[2], a[3])?
+        } else {
+            std.sys.Stdio.eprintln("left: ${js.stream(c, STREAM)?.messages}")
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, vircolac.Transport.Tcp } {
+        let a = std.os.args()
+        if !(a.len() == 3 && a[0] == "send" || a.len() == 4 && a[0] == "work" || a.len() == 2 && a[0] == "left") {
+            std.sys.Stdio.eprintln("usage: orders send URL COUNT | work URL DIR NAME | left URL")
+            return 2
+        }
+        try { run(a)?; 0 } catch {
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("orders: COUNT is a number"); 2 }
+            std.Overflow { .. } => { std.sys.Stdio.eprintln("orders: COUNT is too large"); 2 }
+            e => { std.sys.Stdio.eprintln("orders: $e"); 1 }
+        }
+    }
+}

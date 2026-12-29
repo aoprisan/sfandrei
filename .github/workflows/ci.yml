@@ -45,3 +45,9 @@ jobs:
           QUIET=1 tools/night.sh
       - name: A short storm
         run: tools/storm.py 45
+      - name: The trials of usturoi
+        working-directory: usturoi
+        run: |
+          blood pkg fetch
+          blood check
+          tools/trials.py
