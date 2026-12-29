@@ -16,7 +16,7 @@ For Blood 0.0.26. The program does the same as 0.2.0. **Read about the journal b
 - A journal without a table file needs nothing: what was settled stays settled, and an open question is asked again. 0.2.0 can also open it again afterwards.
 - Topics, messages, logins and the page are as they were.
 
-**How it was tested.** 44 tests; the scripted night; the page in Chromium; and a journal of 0.0.25 with 26 MB, which is refused and stays as it was.
+**How it was tested.** 44 tests; the scripted night; the page in Chromium; two storms of five minutes with logins on both servers: 191 orders, 140 doubts, and no battery was told twice; and a journal of 0.0.25 with 26 MB, which is refused and stays as it was.
 
 **What is open.** Everything from 0.2.0 and 0.1.0, below.
 
