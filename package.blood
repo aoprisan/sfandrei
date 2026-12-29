@@ -1,13 +1,14 @@
 Package {
     name: "sfandrei"
     version: "0.2.0"
-    toolchain: "0.0.25"
+    toolchain: "0.0.26"
     entry: "sfandrei.main"
     caps: [.Net, .Clock, .Env, .Process, .Stdio, .Random, .Scheduler, .Fs]
     deps: [
         Dep { name: "skeyti", source: .Git { url: "https://github.com/aoprisan/skeyti.git", tag: "v0.3.0" }, caps: [.Net, .Clock, .Fs, .Random] }
-        Dep { name: "kvisl", source: .Git { url: "https://github.com/aoprisan/kvisl.git", tag: "v0.1.0" } }
-        Dep { name: "leikari", source: .Git { url: "https://github.com/aoprisan/leikari.git", tag: "v0.1.0" }, caps: [.Clock, .Random, .Scheduler] }
+        // kvisl and leikari have no release for Blood 0.0.26 yet, so these two are commits.
+        Dep { name: "kvisl", source: .Git { url: "https://github.com/aoprisan/kvisl.git", rev: "e837be9d348c72e4d26043e42e91fb0449452a3b" } }
+        Dep { name: "leikari", source: .Git { url: "https://github.com/aoprisan/leikari.git", rev: "0802ae4b5a5cc574a9839717ba6a353f5ea5ba29" }, caps: [.Clock, .Random, .Scheduler] }
         Dep { name: "draculea", source: .Git { url: "https://github.com/aoprisan/draculea.git", tag: "v0.3.0" }, caps: [.Clock, .Process, .Scheduler, .Stdio] }
         Dep { name: "strigoi", source: .Git { url: "https://github.com/aoprisan/strigoi.git", tag: "v0.6.0", path: "lib" }, caps: [.Fs, .Clock, .Random] }
         Dep { name: "transilvania", source: .Git { url: "https://github.com/aoprisan/transilvania.git", tag: "v0.3.0" } }
@@ -15,12 +16,12 @@ Package {
         Dep { name: "vircolac.nats", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.4.0", path: "nats" }, caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "vircolac.tls", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.4.0", path: "tls" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        // For the certificates that the desk and the room trust. skeyti and vircolac.tls bring it along anyway.
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
     ]
-    // What three of them hand on: the disk to strigoi's store, the machine's certificates to the TLS of skeyti, which
-    // we do not use, and of vircolac, and the clock to vircolac's schedule.
+    // What three of them hand on: the disk to strigoi's store, the clock to vircolac's schedule, and the network to the TLS
+    // of http, which we do not use.
     grants: [
-        // Counts for vircolac as well: there is one grant for each package.
-        Grant { via: ["skeyti", "tls"], caps: [.Fs] }
         Grant { via: ["strigoi", "kv"], caps: [.Fs] }
         Grant { via: ["vircolac", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }

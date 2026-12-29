@@ -78,7 +78,7 @@ If there is no desk, NATS says so at once. If `desk` or the server dies or hangs
 ## Try it
 
 ```sh
-just setup      # install Blood 0.0.25
+just setup      # install Blood 0.0.26
 just night      # needs curl, openssl, mosquitto, its clients and nats-server
 just storm      # the same, and Python 3 on Linux
 ```
