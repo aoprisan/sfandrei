@@ -15,7 +15,7 @@ The name: the night of *Sfântul Andrei*, 30 November, is when the strigoi walk 
 | [strigoi](https://github.com/aoprisan/strigoi) | the activation: a journal of steps that outlives the process |
 | [draculea](https://github.com/aoprisan/draculea) | a father that kills and restarts the two processes |
 
-**[A picture book of the six libraries](docs/index.html)** shows what each can do, how they fit together and where they overlap. Download the file and open it.
+**[A picture book of the six libraries](https://aoprisan.github.io/sfandrei/)** shows what each can do, how they fit together and where they overlap. It is one [file](docs/index.html) that needs nothing else, so it also works offline.
 
 ## How it fits together
 

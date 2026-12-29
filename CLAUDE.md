@@ -16,7 +16,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi 
 - `wire.blood`: the MQTT client with an outbox, for both sons. `father.blood`: draculea. `world.blood`: pretend meters and batteries.
 - `model/`: `load.json` and `cases.txt` are made by `train.py`. Never edit them by hand.
 - `tools/night.sh`: the demo and the end-to-end test.
-- `docs/index.html`: the picture book about the libraries. Change it when a library's features change.
+- `docs/index.html`: the picture book about the libraries. Change it when a library's features change. It loads nothing from outside, fonts included, and `pages.yml` publishes it from `main`.
 
 ## Rules
 
