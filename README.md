@@ -45,8 +45,8 @@ Under `andrei/`. Readings are plain numbers, the rest is JSON.
 | `watch` | `SITE/forecast` | `{"hour":18,"low":380,"mid":402,"high":431,"limit":400,"silent":[]}` |
 | `watch` | `SITE/need` | `{"run":"north-499590","kw":31}`; `kw` is 0 if there is none |
 | operator | `SITE/approval` | `{"run":"north-499590","yes":true}` |
-| operator | `SITE/verdict` | `{"run":"north-499590","happened":true}`, for an order in doubt |
-| `act` | `SITE/activation` | `{"run":"north-499590","kw":31,"stage":"asking","ask":"Take 31 kW from the battery?"}` |
+| operator | `SITE/verdict` | `{"run":"north-499590","since":1798525200000000,"happened":true}`, for an order in doubt; `since` is the one in the activation |
+| `act` | `SITE/activation` | `{"run":"north-499590","kw":31,"stage":"asking","ask":"Take 31 kW from the battery?","since":0}`; `since` names an order in doubt, and is 0 otherwise |
 | `act` | `SITE/reservation` | `{"run":"north-499590","kw":31,"state":"held"}`, then `settled` or `released` |
 | `act` | `SITE/discharge` | `{"run":"north-499590","kw":31}`: an order, at QoS 2 and never retained |
 | battery | `SITE/battery` | `{"run":"north-499590","kw":31}`: what it did, retained |
@@ -57,6 +57,7 @@ Under `andrei/`. Readings are plain numbers, the rest is JSON.
 ```sh
 just setup      # install Blood 0.0.25
 just night      # needs mosquitto and its clients
+just storm      # the same, and Python 3 on Linux
 ```
 
 `just night` tells the whole story in about ten seconds, plus the build, and checks every part of it:
@@ -67,6 +68,8 @@ just night      # needs mosquitto and its clients
 4. The operator says no at the other site, and the reservation is given back.
 5. The broker is killed and forgets everything. It is told again.
 6. The meters go silent. The model goes on with less, and its band gets wider.
+
+`just storm` has no story. For 45 seconds, or as many as you say, it kills, stops and haunts the sons, the father and the broker at random, and cuts the line between them, most often just when an order is on it. It plays the forecast, the operator and batteries that obey everything. Then it gets calm, every activation has to come to its right end, and no battery may have been told twice. If it fails it prints its seed: `just storm 45 SEED` gives a similar storm.
 
 By hand:
 
@@ -95,10 +98,11 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 
 ## What is checked
 
-- 26 tests: the messages, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
+- 29 tests: the messages, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
 - The forecast against 100 answers of XGBoost itself, to the last bit.
 - `just night`: the whole program against a real Mosquitto. CI runs it as well.
-- Three guarantees were taken out one at a time to see a test fail: the order as `.Once`, the beat that asks leikari first, and the report that settles a doubt.
+- `just storm`: 45 seconds in CI, an hour every night. Three faults came to light while it was written, and each has a test now: a verdict that came late settled the next doubt and had a battery told twice; nobody heard how a run ended if `act` died right then; and with some hundreds of old runs in the journal, `act` took so long to start that its father killed it every time.
+- Three guarantees were taken out one at a time to see a test fail: the order as `.Once`, the beat that asks leikari first, and the report that settles a doubt. The storm fails too without the `.Once`, without the `since` of a verdict, and without the last word of the next life.
 
 ## Limits
 
@@ -109,6 +113,7 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 - **Only the actors are watched for hanging**, not the threads of the streams.
 - **One activation at a time for each battery.** The next one waits.
 - **If one son dies too often, both go**, with exit code 1. Something outside, such as systemd, has to take it from there.
+- **`act` forgets an ended run after a day.** Whoever wants to keep the chronicle has to copy it.
 - One thread for each site, so at most 20 sites.
 
 ## Development

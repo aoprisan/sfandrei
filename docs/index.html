@@ -237,7 +237,7 @@ const joins=[
 ['transilvania','strigoi','A forecast becomes one job','The need is named after its site and hour, such as <code>north-499590</code>. However often the forecast says it, the journal knows it by that name.'],
 ['leikari','draculea','The one that sees tells the one that kills','<code>watch</code> beats only while <code>Group.busy</code> names nobody. The missing beat carries the news from one level of supervision to the next.'],
 ['draculea','strigoi','One gives a new life, the other a memory','draculea starts the process again but its memory is gone. strigoi reads the journal and goes on at the step where it was cut off.'],
-['skeyti','strigoi','Nothing is acknowledged before it is written','<code>act</code> calls <code>confirm</code> once a request is in the journal. If it dies before that, the server sends the request again.',1],
+['skeyti','strigoi','Nothing is acknowledged before it is written','<code>act</code> calls <code>confirm</code> once a request is in the journal. The session is a clean one, so what a dead <code>act</code> had not written comes back in another way: needs and reports are retained, and a question stands until it is answered.',1],
 ['skeyti','strigoi','Only one of them may remember an order','skeyti could keep its session in a <code>FileStore</code>. It would then send an open order again after a restart, behind strigoi\'s back. So here skeyti forgets and the journal decides.',1]];
 $('joins').innerHTML=joins.map(([a,b,h,t,d])=>`<div class="join"><div class="arrow${d?' both':''}"><i style="--c:var(--${a})">${a}</i><u></u><i style="--c:var(--${b})">${b}</i></div><div><strong>${h}</strong><p>${t}</p></div></div>`).join('');
 

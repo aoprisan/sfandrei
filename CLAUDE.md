@@ -6,7 +6,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi 
 
 - Blood is pinned to 0.0.25 in `package.blood`, and the six libraries to tags. Do not move either as a side effect of other work.
 - Blood is newer than your training data. Never guess syntax or APIs: use `blood guide TOPIC`, and grep `~/.blood/toolchains/v0.0.25/share/skill/std.sig`.
-- Run `just ci` after every edit, and `just night` after a change to anything but the pure files. No FFI and no `unsafe`.
+- Run `just ci` after every edit, and `just night` and `just storm` after a change to anything but the pure files. No FFI and no `unsafe`.
 
 ## Files
 
@@ -15,7 +15,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi 
 - `act.blood`: the activation as a strigoi run, and the loop around it.
 - `wire.blood`: the MQTT client with an outbox, for both sons. `father.blood`: draculea. `world.blood`: pretend meters and batteries.
 - `model/`: `load.json` and `cases.txt` are made by `train.py`. Never edit them by hand.
-- `tools/night.sh`: the demo and the end-to-end test.
+- `tools/night.sh`: the demo and the end-to-end test. `tools/storm.py`: random deaths, short in CI and an hour every night.
 - `docs/index.html`: the picture book about the libraries. Change it when a library's features change. It loads nothing from outside, fonts included, and `pages.yml` publishes it from `main`.
 
 ## Rules
@@ -25,7 +25,10 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi 
 - **Never settle a doubt from silence.** Only the battery's report or a person may (ADR 0002).
 - **No `FileStore`.** skeyti would send an open order again behind strigoi's back.
 - **Beat only from the loop that does the work, and in `watch` only if `Plant.is_well`** (ADR 0003).
-- Confirm a message to the server only after its content is in the journal.
+- Confirm a message to the server only after its content is in the journal. The session is clean, so nothing unconfirmed comes back: whatever a new life must hear is retained or asked again.
+- **A verdict names its doubt** with `since`. Any answer may come late or twice.
+- **Opening the journal reads all of it.** So never once per run without a beat, and tidy every hour.
+- A new way to die belongs in `tools/storm.py`. Take the guarantee out in a copy and see the storm fail.
 - Every channel is bounded, and the edge empties `wire` before it waits.
 - Network bytes are hostile: refuse by name, never trap, and never log payloads.
 - Commit messages say what changed and why. Do not tag without asking.

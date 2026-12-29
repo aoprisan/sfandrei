@@ -63,7 +63,8 @@ pub fn Wire.is_stopped(w: Wire) -> bool { w.client.is_stopped() }
 /// The oldest message that has come and not been taken.
 pub fn Wire.take(mut w: Wire) -> Option<Heard> { if w.heard.is_empty() { .None } else { try { .Some(w.heard.remove(0)?) } catch { _ => .None } } }
 
-/// Tells the server that a message is dealt with. Until then it would come again to our next life.
+/// Tells the server that a message is dealt with. Our next life does not hear it again even without this,
+/// because the session is a clean one: what it must hear is retained, or is asked again.
 pub fn Wire.confirm(mut w: Wire, h: Heard) { if h.receipt is .Some(r) { let _ = w.client.confirm(r) } }
 
 /// Lets the client work until something happens, but not for longer than [[TURN]].

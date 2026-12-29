@@ -21,3 +21,7 @@ ci: fetch check test
 # One night with everything that can go wrong; needs mosquitto and its clients
 night:
     tools/night.sh
+
+# Random deaths for some seconds: `just storm 45`, or `just storm 45 SEED`
+storm *args:
+    tools/storm.py {{args}}

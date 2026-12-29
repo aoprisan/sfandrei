@@ -7,8 +7,8 @@
 /// watch     andrei/SITE/forecast     {"hour":18,"low":380,"mid":402,"high":431,"limit":400,"silent":[]}         retained
 ///           andrei/SITE/need         {"run":"north-498321","kw":31}, or {"run":"","kw":0} for none             retained
 /// operator  andrei/SITE/approval     {"run":"north-498321","yes":true}
-///           andrei/SITE/verdict      {"run":"north-498321","happened":true}
-/// act       andrei/SITE/activation   {"run":"north-498321","kw":31,"stage":"asking","ask":"..."}                retained
+///           andrei/SITE/verdict      {"run":"north-498321","since":1794000000000000,"happened":true}
+/// act       andrei/SITE/activation   {"run":"north-498321","kw":31,"stage":"asking","ask":"...","since":0}      retained
 ///           andrei/SITE/reservation  {"run":"north-498321","kw":31,"state":"held"}  the grid's                 retained
 ///           andrei/SITE/discharge    {"run":"north-498321","kw":31}                 the battery's: an order, so never retained
 /// battery   andrei/SITE/battery      {"run":"north-498321","kw":31}                 what it did                retained
@@ -105,9 +105,10 @@ pub struct Need { pub run: str, pub kw: u64 }
 @derive(Eq, Show, std.Json)
 pub struct Approval { pub run: str, pub yes: bool }
 
-/// What a person found out about an order in doubt.
+/// What a person found out about an order in doubt. `since` is the one in the [[Activation]] that asked: an order
+/// that is sent again can be in doubt again, and what was said about the first one is not true of the second.
 @derive(Eq, Show, std.Json)
-pub struct Verdict { pub run: str, pub happened: bool }
+pub struct Verdict { pub run: str, pub since: i64, pub happened: bool }
 
 /// An order to the battery, and its report of what it did.
 @derive(Eq, Show, std.Json)
@@ -117,7 +118,14 @@ pub struct Order { pub run: str, pub kw: u64 }
 pub struct Reservation { pub run: str, pub kw: u64, pub state: str }
 
 @derive(Eq, Show, std.Json)
-pub struct Activation { pub run: str, pub kw: u64, pub stage: str, pub ask: str }
+pub struct Activation {
+    pub run: str,
+    pub kw: u64,
+    pub stage: str,
+    pub ask: str,
+    /// When the order in doubt began, in microseconds since 1970: that names it. 0 if there is no doubt.
+    pub since: i64,
+}
 
 /// Something for `act`.
 @derive(Eq, Show)
