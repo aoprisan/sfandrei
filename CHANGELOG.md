@@ -2,8 +2,7 @@
 
 ## Unreleased
 
-- For Blood 0.0.26. kvisl and leikari are taken from commits, because they have no release for it yet.
-- vircolac 0.6.0. sfandrei uses nothing new from it.
+- For Blood 0.0.26, with the releases for it: skeyti 0.3.1, kvisl 0.2.0, leikari 0.2.0, transilvania 0.3.1, strigoi 0.7.0, draculea 0.3.1 and vircolac 0.6.0. sfandrei uses nothing new from them.
 - **May break:** Blood's `kv` rejects table files (`sst-*.sst`) that 0.0.25 wrote. A journal gets its first one after about 8 MB; without one it opens as before. With one, `act` says `Error.Corrupt`, the program ends with exit code 1, and the journal stays as it was, so the old version can go on with it.
 - **How to upgrade such a journal:** let `act` finish what is open, stop sfandrei, wait for the next full hour, and then start with an empty folder. Within the same hour, an empty journal does not know that a run is over: `act` asks again, and with a second yes the battery is told twice.
 

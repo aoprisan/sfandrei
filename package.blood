@@ -5,13 +5,12 @@ Package {
     entry: "sfandrei.main"
     caps: [.Net, .Clock, .Env, .Process, .Stdio, .Random, .Scheduler, .Fs]
     deps: [
-        Dep { name: "skeyti", source: .Git { url: "https://github.com/aoprisan/skeyti.git", tag: "v0.3.0" }, caps: [.Net, .Clock, .Fs, .Random] }
-        // kvisl and leikari have no release for Blood 0.0.26 yet, so these two are commits.
-        Dep { name: "kvisl", source: .Git { url: "https://github.com/aoprisan/kvisl.git", rev: "e837be9d348c72e4d26043e42e91fb0449452a3b" } }
-        Dep { name: "leikari", source: .Git { url: "https://github.com/aoprisan/leikari.git", rev: "0802ae4b5a5cc574a9839717ba6a353f5ea5ba29" }, caps: [.Clock, .Random, .Scheduler] }
-        Dep { name: "draculea", source: .Git { url: "https://github.com/aoprisan/draculea.git", tag: "v0.3.0" }, caps: [.Clock, .Process, .Scheduler, .Stdio] }
-        Dep { name: "strigoi", source: .Git { url: "https://github.com/aoprisan/strigoi.git", tag: "v0.6.0", path: "lib" }, caps: [.Fs, .Clock, .Random] }
-        Dep { name: "transilvania", source: .Git { url: "https://github.com/aoprisan/transilvania.git", tag: "v0.3.0" } }
+        Dep { name: "skeyti", source: .Git { url: "https://github.com/aoprisan/skeyti.git", tag: "v0.3.1" }, caps: [.Net, .Clock, .Fs, .Random] }
+        Dep { name: "kvisl", source: .Git { url: "https://github.com/aoprisan/kvisl.git", tag: "v0.2.0" } }
+        Dep { name: "leikari", source: .Git { url: "https://github.com/aoprisan/leikari.git", tag: "v0.2.0" }, caps: [.Clock, .Random, .Scheduler] }
+        Dep { name: "draculea", source: .Git { url: "https://github.com/aoprisan/draculea.git", tag: "v0.3.1" }, caps: [.Clock, .Process, .Scheduler, .Stdio] }
+        Dep { name: "strigoi", source: .Git { url: "https://github.com/aoprisan/strigoi.git", tag: "v0.7.0", path: "lib" }, caps: [.Fs, .Clock, .Random] }
+        Dep { name: "transilvania", source: .Git { url: "https://github.com/aoprisan/transilvania.git", tag: "v0.3.1" } }
         Dep { name: "vircolac", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.6.0", path: "core" }, caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "vircolac.nats", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.6.0", path: "nats" }, caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "vircolac.tls", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.6.0", path: "tls" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
