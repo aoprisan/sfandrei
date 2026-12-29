@@ -144,7 +144,7 @@ function draw(c) {
 
 function render() {
   const p = page
-  const sons = [['MQTT', p.mqtt, p.mqtt ? 'there' : 'away'], ...['watch', 'act', 'desk'].map(n => [n, p[n] === 'online' ? true : p[n] ? false : null, p[n] === 'online' ? 'on' : p[n] ? 'gone' : 'unknown']), ['Your line', !p.room, p.room ? 'closed' : 'open']]
+  const sons = [['MQTT', p.mqtt, p.mqtt ? 'there' : 'away'], ...['watch', 'act', 'desk'].map(n => [n, p[n] === 'online' ? true : p[n] ? false : null, p[n] === 'online' ? 'on' : p[n] ? 'gone' : 'unknown']), [p.you ? `${p.you}, your line` : 'Your line', !p.room, p.room ? 'closed' : 'open']]
   if ($('sons').children.length !== sons.length) $('sons').replaceChildren(...sons.map(() => document.createElement('li')))
   for (const [i, [name, ok, word]] of sons.entries()) { const li = $('sons').children[i]; put(li, `${name} ${word}`); li.className = ok ? 'good' : ok === false ? 'bad' : '' }
 

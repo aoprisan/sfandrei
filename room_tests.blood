@@ -36,3 +36,11 @@ test "the same goes for the MQTT server" {
     assert no_server("mqtts://broker.example", true, .None) != "" && no_server("http://a:80", false, .None) != ""
     if sfandrei.Server.of("mqtts://broker.example:8883", true, .None) is .Ok(s) { assert s.tls && s.address == "broker.example:8883" } else { assert false }
 }
+
+fn who(url: str) -> str { match sfandrei.Room.of(url, .None) { .Ok(r) => r.who.clone(), .Err(why) => why.clone() } }
+
+test "the name comes from a user with a password, and a token is never taken for one" {
+    assert who("tls://ana:pw@nats.example") == "ana"
+    assert who("tls://ana:pw@a.example,tls://ana:pw@b.example") == "ana"
+    for url in ["tls://s3cret-token@nats.example", "nats://127.0.0.1", "tls://an.a:pw@nats.example", "tls://*:pw@nats.example"] { assert who(url) == "" }
+}

@@ -24,14 +24,14 @@ const newId = () => [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.to
 
 // What each stage means for a person: the step it is at (of four), the words, and whether it waits for us.
 function stage(s) {
-  const { stage: now, kw: much, ask: question } = s.now
+  const { stage: now, kw: much, ask: question, by } = s.now
   switch (now) {
     case '': return { at: -1, chip: 'All quiet', kind: 'good', text: 'The battery is not needed.' }
     case 'asking': return { at: 1, chip: 'Waits for you', kind: 'bad', wants: true, text: question || `Take ${much} kW from the battery?` }
     case 'in doubt': return { at: 2, chip: 'In doubt', kind: 'bad', wants: true, text: `${question} Go and look: only a person can know.` }
-    case 'discharging': return { at: 2, chip: 'Discharging', kind: '', text: `The battery was told to give ${much} kW. Waiting for its report.` }
-    case 'settled': return { at: 4, chip: 'Settled', kind: 'good', text: `The battery gave ${much} kW, and the grid was told.` }
-    case 'called off': return { at: -1, chip: 'Called off', kind: '', text: 'No battery this time. What was reserved is given back.' }
+    case 'discharging': return { at: 2, chip: 'Discharging', kind: '', text: `${by ? `${by} said yes. ` : ''}The battery was told to give ${much} kW. Waiting for its report.` }
+    case 'settled': return { at: 4, chip: 'Settled', kind: 'good', text: `${by ? `${by} said yes. ` : ''}The battery gave ${much} kW, and the grid was told.` }
+    case 'called off': return { at: -1, chip: 'Called off', kind: '', text: `${by ? `${by} said no. ` : ''}No battery this time. What was reserved is given back.` }
     case 'forbidden': return { at: 2, chip: 'Forbidden', kind: 'bad', text: question }
     case 'stuck': return { at: -1, chip: 'Stuck', kind: 'bad', text: question }
     default: return { at: 0, chip: now[0].toUpperCase() + now.slice(1), kind: '', text: question }
@@ -76,7 +76,7 @@ function sure(s, w) {
   const admin = ADMIN.includes(w)
   // What is asked now. If that changes while the question is open, the question goes.
   asked = { site: s.name, run: admin ? '' : s.now.run, since: admin ? 0 : s.now.since, stage: s.now.stage, word: w.word, admin }
-  put($('sure-title'), w.title(s)); put($('sure-text'), w.text); put($('sure-yes'), w.sure)
+  put($('sure-title'), w.title(s)); put($('sure-text'), page.you ? `${w.text} You answer as ${page.you}.` : w.text); put($('sure-yes'), w.sure)
   $('sure').showModal()
   $('sure-no').focus()
 }

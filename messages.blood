@@ -7,9 +7,9 @@
 /// watch     andrei/SITE/forecast     {"hour":18,"low":380,"mid":402,"high":431,"limit":400,"silent":[]}         retained
 ///           andrei/SITE/need         {"run":"north-498321","kw":31}, or {"run":"","kw":0} for none             retained
 ///           andrei/SITE/why          {"mid":402,"usual":277,"hour":51,"weekday":4,"temperature":17,"cloud":3,"today":50}   retained
-/// operator  andrei/SITE/approval     {"run":"north-498321","yes":true}
-///           andrei/SITE/verdict      {"run":"north-498321","since":1794000000000000,"happened":true}
-/// act       andrei/SITE/activation   {"run":"north-498321","kw":31,"stage":"asking","ask":"...","since":0}      retained
+/// operator  andrei/SITE/approval     {"run":"north-498321","yes":true,"by":"ana"}
+///           andrei/SITE/verdict      {"run":"north-498321","since":1794000000000000,"happened":true,"by":"ana"}
+/// act       andrei/SITE/activation   {"run":"north-498321","kw":31,"stage":"asking","ask":"...","since":0,"by":""}   retained
 ///           andrei/SITE/reservation  {"run":"north-498321","kw":31,"state":"held"}  the grid's                 retained
 ///           andrei/SITE/discharge    {"run":"north-498321","kw":31}                 the battery's: an order, so never retained
 ///           andrei/SITE/chronicle    {"run":"north-498321","steps":[{"name":"need","state":"done","began":..,"ended":..}]}  retained
@@ -111,12 +111,17 @@ pub fn decode_reading(names: Vec<str>, m: skeyti.Message) -> Result<Inbound, Ref
 pub struct Need { pub run: str, pub kw: u64 }
 
 @derive(Eq, Show, std.Json)
-pub struct Approval { pub run: str, pub yes: bool }
+pub struct Approval {
+    pub run: str,
+    pub yes: bool,
+    /// Who says so. Over NATS the server has checked it, and `desk` writes it here (ADR 0012). Empty if nobody can say.
+    pub by: str = "",
+}
 
 /// What a person found out about an order in doubt. `since` is the one in the [[Activation]] that asked: an order
 /// that is sent again can be in doubt again, and what was said about the first one is not true of the second.
 @derive(Eq, Show, std.Json)
-pub struct Verdict { pub run: str, pub since: i64, pub happened: bool }
+pub struct Verdict { pub run: str, pub since: i64, pub happened: bool, pub by: str = "" }
 
 /// An order to the battery, and its report of what it did.
 @derive(Eq, Show, std.Json)
@@ -133,6 +138,14 @@ pub struct Activation {
     pub ask: str,
     /// When the order in doubt began, in microseconds since 1970: that names it. 0 if there is no doubt.
     pub since: i64,
+    /// Who said yes or no. Empty before that, if nobody answered in time, and if nobody can say who it was.
+    pub by: str = "",
+}
+
+/// For a list of what happened. The stages after the answer say whose it was.
+pub fn Activation.words(a: Activation) -> str {
+    let much = if a.kw == 0 { a.stage.clone() } else { "${a.stage}, ${a.kw} kW" }
+    if a.by.is_empty() { much } else { "$much. ${a.by} said ${if a.stage == "called off" { "no" } else { "yes" }}" }
 }
 
 /// What moved the forecast, in kW. All but `mid` add up to `mid`.
@@ -235,13 +248,13 @@ pub fn decode_request(names: Vec<str>, m: skeyti.Message) -> Result<Request, Ref
         "approval" => {
             if m.retain { return .Err(.Retained) }
             let approval = std.json.decode_bytes<Approval>(m.payload) catch { _ => return .Err(.Unreadable) }
-            if slot_of(name, approval.run).is_none() { return .Err(.Unreadable) }
+            if slot_of(name, approval.run).is_none() || !is_signature(approval.by) { return .Err(.Unreadable) }
             .Ok(.Approved(move approval))
         },
         "verdict" => {
             if m.retain { return .Err(.Retained) }
             let verdict = std.json.decode_bytes<Verdict>(m.payload) catch { _ => return .Err(.Unreadable) }
-            if slot_of(name, verdict.run).is_none() { return .Err(.Unreadable) }
+            if slot_of(name, verdict.run).is_none() || !is_signature(verdict.by) { return .Err(.Unreadable) }
             .Ok(.Judged(move verdict))
         },
         _ => .Err(.UnknownTopic),
@@ -303,6 +316,9 @@ pub fn is_site_name(name: str) -> bool {
     }
     true
 }
+
+/// Whether this can stand for who said something. It goes into the journal, the log and the page.
+priv fn is_signature(by: str) -> bool { by.is_empty() || is_site_name(by) }
 
 /// One message to publish that holds the whole state of its topic, never a change of one.
 @derive(Eq, Hash, Show)

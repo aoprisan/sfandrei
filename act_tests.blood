@@ -37,7 +37,7 @@ test "yes: reserved, discharged once, and settled with what the battery gave" {
         sfandrei.admit("/j", need())?
         assert look(mut f, sfandrei.Word {})? == "asking"
         assert look(mut f, sfandrei.Word {})? == "asking"
-        assert look(mut f, sfandrei.Word { yes: .Some(true) })? == "discharging"
+        assert look(mut f, sfandrei.Word { yes: .Some(sfandrei.Answer { yes: true }) })? == "discharging"
         assert look(mut f, sfandrei.Word { given: .Some(28) })? == "settled"
         assert f.log == ["held 30", "discharge 30", "settled 28"]
         // The need is retained, so it comes again and again.
@@ -50,8 +50,8 @@ test "no: what was reserved is given back" {
     provide { std.sys.MemFs, std.sys.Clock.Live } {
         let f = Field {}
         sfandrei.admit("/j", need())?
-        assert look(mut f, sfandrei.Word { yes: .Some(false) })? == "asking"
-        assert look(mut f, sfandrei.Word { yes: .Some(false) })? == "called off"
+        assert look(mut f, sfandrei.Word { yes: .Some(sfandrei.Answer { yes: false }) })? == "asking"
+        assert look(mut f, sfandrei.Word { yes: .Some(sfandrei.Answer { yes: false }) })? == "called off"
         assert f.log == ["held 30", "released 30"]
         assert sfandrei.risen("/j", ["north"], { => () })?.open.is_empty()
     }
@@ -62,7 +62,7 @@ fn lose(mut f: Field) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt }
     sfandrei.admit("/j", need())?
     let _ = look(mut f, sfandrei.Word {})?
     f.next = .Unknown
-    let stage = look(mut f, sfandrei.Word { yes: .Some(true) })?
+    let stage = look(mut f, sfandrei.Word { yes: .Some(sfandrei.Answer { yes: true }) })?
     assert stage == "in doubt"
     f.next = .Done
 }
@@ -126,7 +126,7 @@ test "the next life says how the last run of a site ended, and does nothing else
             let f = Field {}
             sfandrei.admit("/j", sfandrei.Need { run: run.clone(), kw: 30 })?
             let last = ""
-            for word in [sfandrei.Word {}, sfandrei.Word { yes: .Some(yes) }, sfandrei.Word { given: .Some(28) }] {
+            for word in [sfandrei.Word {}, sfandrei.Word { yes: .Some(sfandrei.Answer { yes: yes }) }, sfandrei.Word { given: .Some(28) }] {
                 if last != "called off" { last = sfandrei.visit(run, settings(), word, { d => f.hear(d) })?.stage.clone() }
             }
             let back = sfandrei.risen("/j", ["north", "south"], { => () })?
@@ -149,7 +149,7 @@ test "an ended run is kept while its need can come again, and forgotten after a 
             sfandrei.admit("/j", sfandrei.Need { run: run.clone(), kw: 30 })?
             let _ = sfandrei.visit(run, settings(), sfandrei.Word {}, { d => f.hear(d) })?
         }
-        let _ = sfandrei.visit("north-9", settings(), sfandrei.Word { yes: .Some(false) }, { d => f.hear(d) })?
+        let _ = sfandrei.visit("north-9", settings(), sfandrei.Word { yes: .Some(sfandrei.Answer { yes: false }) }, { d => f.hear(d) })?
         assert sfandrei.visit("north-9", settings(), sfandrei.Word {}, { d => f.hear(d) })?.over
         for (hours, left) in [(2i64, 2u64), (23, 1)] {
             std.sys.Clock.TestControl.advance(std.time.seconds(hours * 3600))
@@ -167,7 +167,7 @@ test "an order that surely never left is no doubt" {
         let f = Field { next: .Never }
         sfandrei.admit("/j", need())?
         let _ = look(mut f, sfandrei.Word {})?
-        assert look(mut f, sfandrei.Word { yes: .Some(true) })? == "waiting for the network"
+        assert look(mut f, sfandrei.Word { yes: .Some(sfandrei.Answer { yes: true }) })? == "waiting for the network"
         f.next = .Done
         assert look(mut f, sfandrei.Word {})? == "discharging"
         assert f.log == ["held 30", "discharge 30"]
@@ -186,7 +186,7 @@ test "no answer in time is a no, and no report in time is nothing delivered" {
         let other = "north-8"
         sfandrei.admit("/j", sfandrei.Need { run: other.clone(), kw: 30 })?
         assert sfandrei.visit(other, t, sfandrei.Word {}, { d => f.hear(d) })?.stage == "asking"
-        assert sfandrei.visit(other, t, sfandrei.Word { yes: .Some(true) }, { d => f.hear(d) })?.stage == "settled"
+        assert sfandrei.visit(other, t, sfandrei.Word { yes: .Some(sfandrei.Answer { yes: true }) }, { d => f.hear(d) })?.stage == "settled"
         assert f.log[f.log.len() - 1] == "settled 0"
     }
 }
@@ -201,7 +201,7 @@ test "whatever is cut off, the battery hears at most one order" {
             sfandrei.admit("/j", sfandrei.Need { run: run.clone(), kw: 30 })?
             let calls: u64 = 0
             for _ in 0..12u64 {
-                let word = sfandrei.Word { yes: .Some(true), given: if log.contains("discharge") { .Some(30) } else { .None } }
+                let word = sfandrei.Word { yes: .Some(sfandrei.Answer { yes: true }), given: if log.contains("discharge") { .Some(30) } else { .None } }
                 let _ = sfandrei.visit(run, settings(), word, { d =>
                     log.push(match d { .Reserve { state, .. } => state.clone(), .Discharge(_) => "discharge" })
                     calls += 1
@@ -222,7 +222,7 @@ test "an order that the server forbids leaves no doubt, and goes out once it is 
         sfandrei.admit("/j", need())?
         let _ = look(mut f, sfandrei.Word {})?
         f.next = .Refused
-        assert look(mut f, sfandrei.Word { yes: .Some(true) })? == "forbidden"
+        assert look(mut f, sfandrei.Word { yes: .Some(sfandrei.Answer { yes: true }) })? == "forbidden"
         assert look(mut f, sfandrei.Word {})? == "forbidden"
         f.next = .Done
         assert look(mut f, sfandrei.Word {})? == "discharging"
@@ -249,4 +249,30 @@ test "the ledger counts each run once, however often it is told" {
         // A battery is no run, so nobody takes it for one.
         assert sfandrei.risen("/j", ["north"], { => () })?.open.is_empty()
     }
+}
+
+test "the journal knows who said yes, and the next life says so again" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        let f = Field {}
+        sfandrei.admit("/j", need())?
+        assert sfandrei.visit(RUN, settings(), sfandrei.Word {}, { d => f.hear(d) })?.by == ""
+        let ana = sfandrei.Word { yes: .Some(sfandrei.Answer { yes: true, by: "ana" }) }
+        f.next = .Unknown
+        let p = sfandrei.visit(RUN, settings(), ana, { d => f.hear(d) })?
+        assert p.stage == "in doubt" && p.by == "ana"
+        // Ben is too late, and changes nothing.
+        let ben = sfandrei.Word { yes: .Some(sfandrei.Answer { yes: false, by: "ben" }), given: .Some(28) }
+        let q = sfandrei.visit(RUN, settings(), ben, { d => f.hear(d) })?
+        assert q.stage == "discharging" && q.by == "ana"
+        assert sfandrei.visit(RUN, settings(), sfandrei.Word { given: .Some(28) }, { d => f.hear(d) })?.stage == "settled"
+        assert sfandrei.visit(RUN, settings(), sfandrei.Word {}, { d => f.hear(d) })?.by == "ana"
+    }
+}
+
+test "an answer without a name is on disk as it was before there were names" {
+    assert std.json.encode(sfandrei.Answer { yes: true }) == "true"
+    assert std.json.decode<sfandrei.Answer>("false")? == sfandrei.Answer { yes: false }
+    let ana = sfandrei.Answer { yes: false, by: "ana" }
+    assert std.json.decode<sfandrei.Answer>(std.json.encode(ana))? == ana
+    for text in ["7", "{}", "{\"yes\":true}", "[true]", ""] { assert (try std.json.decode<sfandrei.Answer>(text)).is_err() }
 }

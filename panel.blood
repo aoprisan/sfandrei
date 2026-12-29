@@ -66,6 +66,8 @@ pub struct Page {
     pub mqtt: bool,
     /// Empty if there is a way to the desk, and otherwise why not.
     pub room: str,
+    /// The name that the answers from this page are signed with. Empty if there is none.
+    pub you: str,
     pub sites: Vec<Tile>,
     pub events: Vec<Happening>,
     pub answers: Vec<Outcome>,
@@ -88,6 +90,7 @@ pub struct Panel {
     priv sons: Vec<str>,
     pub mqtt: bool,
     pub room: str,
+    priv you: str,
     priv events: Vec<(u64, str, str)>,
     priv wishes: Vec<Wish>,
     priv outcomes: Vec<Outcome>,
@@ -96,8 +99,8 @@ pub struct Panel {
 
 const SHOWN: [str; 3] = ["watch", "act", "desk"]
 
-pub fn Panel.new(names: Vec<str>) -> Panel {
-    Panel { names: names.clone(), seen: [Seen {} for _ in 0..names.len()], sons: ["", "", ""], mqtt: false, room: "no NATS_URL, so this page can only look", events: [], wishes: [], outcomes: [], traffic: Traffic.new(names.len()) }
+pub fn Panel.new(names: Vec<str>, you: str) -> Panel {
+    Panel { names: names.clone(), seen: [Seen {} for _ in 0..names.len()], sons: ["", "", ""], mqtt: false, room: "no NATS_URL, so this page can only look", you: you.clone(), events: [], wishes: [], outcomes: [], traffic: Traffic.new(names.len()) }
 }
 
 priv fn Panel.tell(mut p: Panel, at: u64, site: str, text: str) {
@@ -146,7 +149,7 @@ pub fn Panel.note(mut p: Panel, m: skeyti.Message, at: u64) {
             if !same {
                 // The first one is retained: it is from before we looked, and no news.
                 if !m.retain { p.seen[site].changed = at }
-                if !m.retain || p.seen[site].now.is_some() { p.tell(at, p.names[site].clone(), if a.kw == 0 { a.stage.clone() } else { "${a.stage}, ${a.kw} kW" }) }
+                if !m.retain || p.seen[site].now.is_some() { p.tell(at, p.names[site].clone(), a.words()) }
             }
             p.seen[site].now = .Some(move a)
         },
@@ -229,7 +232,7 @@ pub fn Panel.page(p: Panel, at: u64) -> Page {
         events.push(Happening { ago: ago(t, at), site, text })
     }
     Page {
-        watch: p.sons[0].clone(), act: p.sons[1].clone(), desk: p.sons[2].clone(), mqtt: p.mqtt, room: p.room.clone(),
+        watch: p.sons[0].clone(), act: p.sons[1].clone(), desk: p.sons[2].clone(), mqtt: p.mqtt, room: p.room.clone(), you: p.you.clone(),
         sites, events, answers: p.outcomes.clone(),
     }
 }

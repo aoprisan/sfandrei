@@ -16,7 +16,7 @@
 **What is left.**
 
 - Everybody who gets the link before the program ends can answer, and so can every program of the same user.
-- The page has no login of its own, and the plant still cannot say which operator said yes.
+- The page has no login of its own: it answers with the name in its `NATS_URL` ([0012](0012-who-said-yes.md)), whoever sits in front of it.
 - The history is in memory. After a new start the chart begins again.
 
 **Checked by** `panel_tests.blood`, and by `tools/night.sh`, which answers through the page and tries it without the key.

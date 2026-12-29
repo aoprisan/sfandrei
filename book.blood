@@ -13,7 +13,7 @@ const BOOK_AGAIN: u64 = 60 * SECOND
 
 /// One line of the book. `at` is in milliseconds since 1970, and is the server's time.
 @derive(Eq, Show, std.Json)
-pub struct Past { pub run: str, pub kw: u64, pub stage: str, pub at: i64 = 0 }
+pub struct Past { pub run: str, pub kw: u64, pub stage: str, pub by: str = "", pub at: i64 = 0 }
 
 priv fn shelf() -> vircolac.nats.JetStream { vircolac.nats.JetStream { limit: std.time.nanos(BOOK_PATIENCE) } }
 
@@ -51,5 +51,5 @@ pub fn read_past(raw: [u8], at: i64) -> Option<Past> {
 
 /// The line for a site, if its run is over.
 pub fn Past.of(a: Activation) -> Option<Past> {
-    if a.stage == "settled" || a.stage == "called off" { .Some(Past { run: a.run.clone(), kw: if a.stage == "settled" { a.kw } else { 0 }, stage: a.stage.clone() }) } else { .None }
+    if a.stage == "settled" || a.stage == "called off" { .Some(Past { run: a.run.clone(), kw: if a.stage == "settled" { a.kw } else { 0 }, stage: a.stage.clone(), by: a.by.clone() }) } else { .None }
 }

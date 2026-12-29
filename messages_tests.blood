@@ -49,3 +49,12 @@ test "any bytes at all are read without a trap" {
         true
     }
 }
+
+test "a name that is none does not get into the journal, and messages without one are still read" {
+    let bad = std.json.encode(sfandrei.Approval { run: "north-7", yes: true, by: "ana\nact: all is well" })
+    assert sfandrei.decode_request(names(), from("andrei/north/approval", bad, false)) == .Err(.Unreadable)
+    let old = std.json.decode<sfandrei.Activation>("{\"run\":\"north-7\",\"kw\":9,\"stage\":\"settled\",\"ask\":\"\",\"since\":0}")?
+    assert old.by == "" && old.words() == "settled, 9 kW"
+    old.by = "ana"
+    assert old.words() == "settled, 9 kW. ana said yes"
+}

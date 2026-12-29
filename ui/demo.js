@@ -10,7 +10,7 @@
   const son = up => ({ on: true, life: 1, died: '', born: Date.now() - up })
   const sons = { watch: son(90000), act: son(90000), desk: son(90000) }
   const desk = { limit: 32, waiting: 0, served: 41, away: 0 }, count = { readings: 1080, said: 120, crashes: 0, restarts: 0, orders: 2 }
-  const sites = NAMES.map((name, i) => ({ name, i, now: { run: '', kw: 0, stage: '', ask: '', since: 0 }, changed: 0, steps: [], past: Array.from({ length: 2 + (i < 2) }, (_, k) => ({ run: `${name}-${498998 - k}`, kw: k === 1 && i % 2 ? 0 : [21, 24, 45][k], stage: k === 1 && i % 2 ? 'called off' : 'settled', at: Date.now() - (k + 1) * 86400000 + i * 2400000 })), need: 0, slot: 499000, quiet: Date.now() + 2500 + i * 9000, ledger: { calls: 2 - (i > 1), refusals: i % 2, kw: [66, 71, 24][i], last: '' }, f: null, why: null }))
+  const sites = NAMES.map((name, i) => ({ name, i, now: { run: '', kw: 0, stage: '', ask: '', since: 0, by: '' }, changed: 0, steps: [], past: Array.from({ length: 2 + (i < 2) }, (_, k) => ({ run: `${name}-${498998 - k}`, kw: k === 1 && i % 2 ? 0 : [21, 24, 45][k], stage: k === 1 && i % 2 ? 'called off' : 'settled', by: ['ana', 'ben'][(k + i) % 2], at: Date.now() - (k + 1) * 86400000 + i * 2400000 })), need: 0, slot: 499000, quiet: Date.now() + 2500 + i * 9000, ledger: { calls: 2 - (i > 1), refusals: i % 2, kw: [66, 71, 24][i], last: '' }, f: null, why: null }))
   const at = (ms, act) => { later.push([Date.now() + ms, act]); later.sort((a, b) => a[0] - b[0]) }
   const went = (kind, site, text) => { moves.push({ n: ++n, t: Date.now(), kind, site, text }); if (moves.length > 400) moves.shift() }
   const tell = (site, text) => { events.unshift({ t: Date.now(), site, text }); events.length = Math.min(events.length, 60) }
@@ -31,21 +31,24 @@
   }
   function turn(s, stage, question = '') {
     s.now = { ...s.now, stage, ask: question, since: stage === 'in doubt' ? Date.now() * 1000 : 0 }; s.changed = Date.now()
-    went('activation', s.name, `${stage}, ${s.now.kw} kW`); tell(s.name, `${stage}, ${s.now.kw} kW`)
+    const text = `${stage}, ${s.now.kw} kW${s.now.by && `. ${s.now.by} said ${stage === 'called off' ? 'no' : 'yes'}`}`
+    went('activation', s.name, text); tell(s.name, text)
   }
   function begin(s) {
-    s.slot++; s.steps = []; s.now = { run: `${s.name}-${s.slot}`, kw: s.need, stage: '', ask: '', since: 0 }
+    s.slot++; s.steps = []; s.now = { run: `${s.name}-${s.slot}`, kw: s.need, stage: '', ask: '', since: 0, by: '' }
     step(s, 'need', 'done')
     at(500, () => { step(s, 'reserve', 'done'); went('reservation', s.name, `${s.now.kw} kW held`) })
     at(1100, () => { step(s, 'approval', 'awaiting'); turn(s, 'asking', `Take ${s.now.kw} kW from the battery?`); const run = s.now.run; at(16000, () => { if (s.now.run === run && s.now.stage === 'asking' && !busy(s)) say(s, 'yes', false) }) })
   }
   const busy = s => answers.some(a => a.site === s.name && a.state === 'sending')
-  // `mine` is an answer from this page. Otherwise another operator gave it.
+  // `mine` is an answer from this page. Otherwise ben gave it.
   function say(s, word, mine) {
+    const who = mine ? 'ana' : 'ben'
     if (!mine) desk.served++
-    if (word === 'yes') { went('approval', s.name, 'yes'); step(s, 'approval', 'done'); at(600, () => order(s)) }
-    if (word === 'no') { went('approval', s.name, 'no'); step(s, 'approval', 'done'); at(700, () => { went('reservation', s.name, `${s.now.kw} kW released`); turn(s, 'called off'); finish(s, false) }) }
-    if (word === 'happened' || word === 'nothing') { went('verdict', s.name, word === 'happened' ? 'it happened' : 'it did not happen'); step(s, 'discharge', 'done'); if (word === 'happened') at(900, () => settle(s)); else at(600, () => order(s, true)) }
+    if (word === 'yes' || word === 'no') s.now = { ...s.now, by: who }
+    if (word === 'yes') { went('approval', s.name, `${who} says yes`); step(s, 'approval', 'done'); at(600, () => order(s)) }
+    if (word === 'no') { went('approval', s.name, `${who} says no`); step(s, 'approval', 'done'); at(700, () => { went('reservation', s.name, `${s.now.kw} kW released`); turn(s, 'called off'); finish(s, false) }) }
+    if (word === 'happened' || word === 'nothing') { went('verdict', s.name, `${who} says ${word === 'happened' ? 'it happened' : 'it did not happen'}`); step(s, 'discharge', 'done'); if (word === 'happened') at(900, () => settle(s)); else at(600, () => order(s, true)) }
   }
   function order(s, again) {
     count.orders++; step(s, 'discharge', 'started'); went('discharge', s.name, `discharge ${s.now.kw} kW`)
@@ -58,7 +61,7 @@
   function finish(s, called) {
     const l = s.ledger
     s.ledger = { calls: l.calls + called, refusals: l.refusals + !called, kw: l.kw + (called ? s.now.kw : 0), last: s.now.run }
-    s.past = [{ run: s.now.run, kw: called ? s.now.kw : 0, stage: called ? 'settled' : 'called off', at: Date.now() }, ...s.past]
+    s.past = [{ run: s.now.run, kw: called ? s.now.kw : 0, stage: called ? 'settled' : 'called off', by: s.now.by, at: Date.now() }, ...s.past]
     at(800, () => went('ledger', s.name, `${s.ledger.calls} ${s.ledger.calls === 1 ? 'call' : 'calls'}, ${s.ledger.kw} kW in all`)); s.quiet = Date.now() + 24000
   }
   function die(name, cause, then) {
@@ -90,7 +93,7 @@
 
   const lives = x => ({ life: x.life, died: x.died, up: Math.round((Date.now() - x.born) / 1000) })
   const page = points => ({
-    watch: sons.watch.on ? 'online' : 'offline', act: sons.act.on ? 'online' : 'offline', desk: sons.desk.on ? 'online' : 'offline', mqtt: true, room: '',
+    watch: sons.watch.on ? 'online' : 'offline', act: sons.act.on ? 'online' : 'offline', desk: sons.desk.on ? 'online' : 'offline', mqtt: true, room: '', you: 'ana',
     sites: sites.map(s => ({
       name: s.name, load: Math.round(kw(s.i, Date.now()) * 1000), temperature: 4500, cloud: 400, age: Date.now() % 250, forecast: s.f, now: s.now, since: s.changed ? Date.now() - s.changed : 0,
       points: points ? Array.from({ length: 300 }, (_, k) => ({ ago: (299 - k) * 2000, load: Math.round(kw(s.i, Date.now() - (299 - k) * 2000) * 1000) })) : [],
