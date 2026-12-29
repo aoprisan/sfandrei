@@ -57,6 +57,12 @@ button:hover{border-color:var(--ink)}button[aria-pressed=true]{background:var(--
 .arrow.both u::before{content:"";position:absolute;left:-1px;top:-5px;border:6px solid transparent;border-right-color:var(--ink);border-left:0}
 .join p{margin:3px 0}.join strong{font-size:19px}
 .pickone{grid-template-columns:minmax(0,200px) minmax(0,1fr);gap:4px 24px;padding:16px 0}
+/* the map of overlaps */
+.map{display:grid;grid-template-columns:minmax(120px,1.3fr) repeat(6,minmax(0,1fr));margin:26px 0 8px;font-size:16px;line-height:1.25}
+.map>*{padding:11px 8px;border-bottom:1px solid var(--line);display:flex;align-items:center}
+.map .h{color:var(--c);font-weight:700;align-items:flex-end}.map a{color:var(--ink);font-weight:700;padding-left:0}
+.map .y::before{content:"";flex:none;width:13px;height:13px;border-radius:50%;background:var(--c);margin-right:8px}
+@media(max-width:900px){.map{grid-template-columns:minmax(0,1fr) repeat(6,34px);font-size:15px}.map>*{padding:11px 0}.map .h{writing-mode:vertical-rl;transform:rotate(180deg);align-items:center;justify-self:center;border:0}.map .y{justify-content:center}.map .y::before{margin:0}.map .y span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 /* overlaps */
 .ov{padding:30px 0;border-top:1px solid var(--line)}.ov h3{margin-bottom:4px}
 .cmp{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:3px;margin:16px 0 12px}
@@ -158,7 +164,12 @@ act: north-499590: settled</pre>
 <section class="band deep" id="overlap"><div class="in">
 <h2>Overlaps: the same word, a different job</h2>
 <p class="lead">Several of the six restart, remember, wait or notice silence. They do it at different levels, so the word alone does not tell you which one you need.</p>
+<div class="map" id="map"></div>
+<p>transilvania shares nothing with the others. leikari is in six of the seven rows. Four of them it shares with strigoi, and the same question tells the two apart each time: memory or disk?</p>
 <div id="ovs"></div>
+<h3 style="margin-top:44px">Where the seams gave way</h3>
+<p><code>just storm</code> kills, hangs and disconnects at random. Three faults came to light while it was written. None was inside a library: each sat between two of them, where both had kept their promise.</p>
+<div id="seams"></div>
 </div></section>
 
 <section class="band" id="survive"><div class="in">
@@ -221,7 +232,7 @@ const libs=[
 {n:'strigoi',m:'Romanian for someone who will not stay dead',w:'Durable execution without a server: a job made of named steps, with a journal on disk.',
  svg:svg('Life one finishes two steps and dies in the third; life two skips the first two and halts at the third in doubt',T(14,30,'life 1','start')+T(14,122,'life 2','start')+['reserve','approval','discharge','settle'].map((t,i)=>{const x=72+i*92;return B(x,12,84,30,i<2?'var(--strigoi)':'none',i===2?'var(--red)':'currentColor')+T(x+42,32,t,'middle',i<2?'style="fill:#10222a"':'')+(i<2?B(x,104,84,30,'none','var(--strigoi)')+T(x+42,124,'skipped'):i===2?B(x,104,84,30,'var(--red)','var(--red)')+T(x+42,124,'in doubt','middle','style="fill:#1c0906"'):B(x,104,84,30)+T(x+42,124,'waits'))}).join('')+`<path d="M292 48l-8 16h12l-8 18" stroke="var(--red)" stroke-width="3" fill="none"/>`+T(312,72,'killed here','start')+T(220,168,'finished steps give back their recorded result')),
  cap:'A <code>.Once</code> step that was cut off is never repeated on its own. A <code>.Retry</code> step is.',
- f:[['<code>step</code> with <code>.Once</code> or <code>.Retry</code>',1],['<code>omen_until</code>: a question with a deadline',1],['<code>answer</code>, <code>settle</code>, <code>clear</code>',1],['<code>unwind</code> and <code>undo</code>: give a run up',1],['<code>amen</code>: finish a run for good',1],['<code>chronicle</code>: every step with its times',1],['Undead actors: a state and mailbox on disk',0],['Séances: actors that ask with a deadline',0],['<code>haunt</code>: tries that are counted on disk',0],['<code>sleep_until</code>: a wait that outlives a restart',0],['<code>bury</code> and <code>autumn</code>: remove finished runs',0],['<code>child</code>: a part of a run with its own names',0],['<code>molt</code>: change the steps of old runs',0],['<code>key</code>: an idempotency key for each step',0],['Encrypted journals, unaudited',0],['<code>tend</code>, the sexton: a command for people',0]],
+ f:[['<code>step</code> with <code>.Once</code> or <code>.Retry</code>',1],['<code>omen_until</code>: a question with a deadline',1],['<code>answer</code>, <code>settle</code>, <code>clear</code>',1],['<code>unwind</code> and <code>undo</code>: give a run up',1],['<code>amen</code>: finish a run for good',1],['<code>chronicle</code>: every step with its times',1],['Undead actors: a state and mailbox on disk',0],['Séances: actors that ask with a deadline',0],['<code>haunt</code>: tries that are counted on disk',0],['<code>sleep_until</code>: a wait that outlives a restart',0],['<code>autumn</code> and <code>bury</code>: remove finished runs',1],['<code>child</code>: a part of a run with its own names',0],['<code>molt</code>: change the steps of old runs',0],['<code>key</code>: an idempotency key for each step',0],['Encrypted journals, unaudited',0],['<code>tend</code>, the sexton: a command for people',0]],
  p:'The start of a step is on disk before its work begins, and its result before <code>step</code> returns.',l:'One process for each journal at a time, and one step at a time.'},
 {n:'draculea',m:'Romanian for "son of Dracul"',w:'A father process that watches, kills and restarts a son process.',
  svg:svg('A father hears regular beats from the first son; the beats stop, the son is killed, and a second life begins',B(14,14,100,36,'none','var(--draculea)')+T(64,37,'father')+`<path d="M14 120H426" stroke="currentColor" stroke-opacity=".5"/>`+[40,70,100,130,160].map(x=>`<path d="M${x} 120V92" stroke="var(--draculea)" stroke-width="4"/>`).join('')+T(100,144,'life 1: beats')+`<path d="M172 106H262" stroke="var(--red)" stroke-width="3" stroke-dasharray="6 5"/>`+T(217,92,'silence','middle','style="fill:var(--red)"')+`<path d="M266 90l16 26m0-26l-16 26" stroke="var(--red)" stroke-width="4"/>`+T(276,144,'SIGKILL')+[320,350,380,410].map(x=>`<path d="M${x} 120V92" stroke="var(--draculea)" stroke-width="4"/>`).join('')+T(366,144,'life 2')+T(220,176,'three lives in a minute by default, then exile')),
@@ -249,7 +260,22 @@ const ovs=[
 ['Waiting',[['kvisl','<code>every</code>: ticks at even times, never a burst.'],['leikari','<code>Timers</code>: a message to yourself. In memory.'],['strigoi','<code>sleep_until</code>, <code>send_at</code>, <code>omen_until</code>: a deadline on disk that outlives a restart.']],'Seconds go into memory, hours onto disk. strigoi\'s sleeps do not beat, so keep them out of a son that draculea watches.'],
 ['Dropping repeats',[['kvisl','<code>dedup</code> and <code>changes_by</code>: the same value again. In memory.'],['skeyti','QoS 2: the same packet again, within a session.'],['strigoi','The same run id or letter id again, also after a restart.']],'Only a name that means the same tomorrow survives a restart. That is why a need here is named after its hour.'],
 ['Choosing by a key',[['kvisl','<code>send_by</code>: a number picks the consumer.'],['skeyti','<code>Routes</code>: MQTT filters pick your handlers.'],['leikari','<code>Pool</code>: a number picks one of thousands of actors.']],'They follow each other: topic, then stream, then actor.']];
-$('ovs').innerHTML=ovs.map(([h,c,r])=>`<article class="ov"><h3>${h}</h3><div class="cmp">${c.map(([n,t])=>`<div style="--c:var(--${n})"><b>${n}</b><span>${t}</span></div>`).join('')}</div><p class="rule"><b>Rule:</b> ${r}</p></article>`).join('');
+const names=libs.map(l=>l.n), words=[
+{skeyti:'a connection',kvisl:'a source',leikari:'an actor',strigoi:'a step',draculea:'a process'},
+{leikari:'in memory',strigoi:'on disk'},
+{skeyti:'what was said',leikari:'what is waiting',strigoi:'what was done'},
+{skeyti:'of a server',kvisl:'of a key',leikari:'of an actor',draculea:'of a process'},
+{kvisl:'ticks',leikari:'timers',strigoi:'deadlines'},
+{skeyti:'of a packet',kvisl:'of a value',strigoi:'of a run'},
+{skeyti:'by topic',kvisl:'by number',leikari:'by number'}];
+$('map').innerHTML='<div class="h"></div>'+names.map(n=>`<div class="h" style="--c:var(--${n})">${n}</div>`).join('')+ovs.map(([h],i)=>`<a href="#overlap-${i}">${h}</a>`+names.map(n=>words[i][n]?`<div class="y" style="--c:var(--${n})"><span>${words[i][n]}</span></div>`:'<div></div>').join('')).join('');
+$('ovs').innerHTML=ovs.map(([h,c,r],i)=>`<article class="ov" id="overlap-${i}"><h3>${h}</h3><div class="cmp">${c.map(([n,t])=>`<div style="--c:var(--${n})"><b>${n}</b><span>${t}</span></div>`).join('')}</div><p class="rule"><b>Rule:</b> ${r}</p></article>`).join('');
+
+const seams=[
+['skeyti','strigoi','A late answer met a new doubt','"It did not happen" sends the order again, and that one can be in doubt as well. The same answer, heard twice, then cleared the second doubt too, and the battery was told twice. Now an answer names the doubt that it is about.'],
+['strigoi','skeyti','Done on disk, but never said','<code>act</code> died after the journal had closed the run and before the server heard so. The retained question stood there for good. Now the next life says once how the last run of each site ended.'],
+['strigoi','draculea','Reading took longer than patience','Each look at a run reads the whole journal. With some hundreds of old runs, the start took longer than the father waits for a beat, so he killed it every time. Now it beats for each run, and forgets ended ones after a day.']];
+$('seams').innerHTML=seams.map(([a,b,h,t])=>`<div class="join"><div class="arrow both"><i style="--c:var(--${a})">${a}</i><u></u><i style="--c:var(--${b})">${b}</i></div><div><strong>${h}</strong><p>${t}</p></div></div>`).join('');
 
 const surv=[
 ['An actor says it failed','leikari, at once','That actor\'s state, and the message it was handling','Its mailbox, all other actors'],
