@@ -1,0 +1,220 @@
+/// The third son, if `NATS_URL` is set: the desk between the plant, which speaks MQTT, and the control room, which
+/// speaks NATS. It remembers nothing that is not retained, and it decides nothing.
+///
+/// ```text
+/// request  andrei.SITE.ask       anything                                                  how things stand
+///          andrei.SITE.approval  {"run":"north-498321","yes":true}                         passed on, or why not
+///          andrei.SITE.verdict   {"run":"north-498321","since":1794000000000000,"happened":true}
+/// reply    {"ok":true,"why":"","now":{"run":"north-498321","kw":31,"stage":"asking","ask":"...","since":0}}
+/// news     andrei.SITE.activation, whenever it changes, for whoever listens
+/// ```
+///
+/// Every request gets an answer, and if there is no desk, NATS says so at once. That is what MQTT cannot do: an
+/// approval published while `act` is away is lost, and nobody hears of it (ADR 0005).
+namespace sfandrei
+
+const NATS_AGAIN: u64 = 2 * SECOND
+const AT_ONCE: u64 = 16
+
+/// What the control room gets back.
+@derive(Eq, Show, std.Json)
+pub struct Reply {
+    /// Whether the request was carried out. For an answer: whether the MQTT server has it. What `act` made of it is in
+    /// the next activation.
+    pub ok: bool,
+    pub why: str,
+    /// The activation as we know it. `run` is empty if there is none.
+    pub now: Activation,
+}
+
+/// What the desk knows, all of it from retained messages.
+pub struct Board { priv names: Vec<str>, priv shown: Vec<Option<Activation>>, priv act_is_there: bool }
+
+pub fn Board.new(names: Vec<str>) -> Board {
+    Board { names: names.clone(), shown: [Option.None for _ in 0..names.len()], act_is_there: false }
+}
+
+/// Takes a message from MQTT, and answers the place of the site it changed.
+pub fn Board.note(mut b: Board, m: skeyti.Message) -> Option<u64> {
+    if m.topic == "$ROOT/act" { b.act_is_there = m.payload == std.bytes.of_str("online"); return .None }
+    let .Some((site, leaf)) = address(b.names, m.topic) else { return .None }
+    if leaf != "activation" { return .None }
+    let new = std.json.decode_bytes<Activation>(m.payload) catch { _ => return .None }
+    if slot_of(b.names[site], new.run).is_none() || b.shown[site] == .Some(new.clone()) { return .None }
+    b.shown[site] = .Some(move new)
+    .Some(site)
+}
+
+pub fn Board.now(b: Board, site: u64) -> Activation {
+    if b.shown[site] is .Some(a) { a.clone() } else { Activation { run: "", kw: 0, stage: "nothing to do", ask: "", since: 0 } }
+}
+
+/// What to do about a request.
+@derive(Eq, Show)
+pub enum Task {
+    /// Only say how things stand.
+    Tell { site: u64 },
+    /// Pass this on to `act`.
+    Pass { site: u64, out: Outgoing },
+    Refuse { site: Option<u64>, why: str },
+}
+
+/// Reads a request. Subject and payload are from the network. Whatever `act` would ignore in silence is refused here
+/// by name.
+pub fn Board.read(b: Board, subject: str, payload: [u8]) -> Task {
+    // The names of sites have no dots, so the subject and the topic say the same.
+    let topic = std.text.join(subject.split("."), "/")
+    let .Some((site, leaf)) = address(b.names, topic) else { return .Refuse { site: .None, why: "no such site" } }
+    if leaf == "ask" { return .Tell { site } }
+    if leaf != "approval" && leaf != "verdict" { return .Refuse { site: .Some(site), why: "no such request" } }
+    let wish = match decode_request(b.names, skeyti.Message { topic: topic.clone(), payload: payload.to_vec() }) {
+        .Ok(r) => r,
+        .Err(why) => return .Refuse { site: .Some(site), why: "$why" },
+    }
+    let now = b.now(site)
+    let why = match wish {
+        .Approved(a) => if a.run == now.run && now.stage == "asking" { "" } else { "nobody asks that now" },
+        .Judged(v) => if v.run == now.run && now.stage == "in doubt" && v.since == now.since { "" } else { "that is not in doubt now" },
+        _ => "no such request",
+    }
+    if !why.is_empty() { return .Refuse { site: .Some(site), why } }
+    // MQTT would take it and lose it.
+    if !b.act_is_there { return .Refuse { site: .Some(site), why: "act is away, say it again later" } }
+    let text = match wish { .Approved(a) => std.json.encode(a), .Judged(v) => std.json.encode(v), _ => "" }
+    .Pass { site, out: Outgoing { topic, payload: text } }
+}
+
+priv fn news(client: vircolac.nats.Client, mut w: Wire, mut b: Board) {
+    while w.take() is .Some(h) {
+        let changed = b.note(h.message)
+        w.confirm(h)
+        // Without a connection nobody would hear it, and it would only pile up. Whoever missed it can ask.
+        if changed is .Some(site) && client.status() is .Connected {
+            let _ = try client.publish("$ROOT.${b.names[site]}.activation", std.bytes.of_str(std.json.encode(b.now(site))))
+        }
+    }
+}
+
+priv fn answer(m: vircolac.nats.Message, client: vircolac.nats.Client, mut w: Wire, b: Board)
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, skeyti.Store }
+{
+    // Without a way back we could not say what became of it.
+    if m.reply.is_none() { return }
+    let reply = match b.read(m.subject, m.payload) {
+        .Tell(site) => Reply { ok: true, why: "", now: b.now(site) },
+        .Refuse { site, why } => Reply { ok: false, why: why.clone(), now: if site is .Some(i) { b.now(i) } else { Board.new([""]).now(0) } },
+        .Pass { site, out } => {
+            let sent = if w.is_online() { w.deliver(out.topic, out.payload) } else { Sent.Never }
+            let why = match sent {
+                .Done => "",
+                .Never => "the MQTT server is away, say it again later",
+                .Unknown => "nobody knows whether it arrived, so ask before you say it again",
+            }
+            Reply { ok: sent == .Done, why, now: b.now(site) }
+        },
+    }
+    let _ = try client.respond(m, std.bytes.of_str(std.json.encode(reply)))
+}
+
+/// Works for the control room until the connection or our time is over.
+priv fn serve(client: vircolac.nats.Client, mut w: Wire, mut b: Board, signals: std.sys.SignalWatcher)
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks, skeyti.Store, vircolac.Transport }
+    fails { vircolac.nats.Error }
+{
+    scope {
+        let io = fork { client.run() }
+        defer client.close(move io)
+        let mail = client.subscribe("$ROOT.*.*", vircolac.nats.SubscribeOptions { capacity: 64 })?
+        defer client.unsubscribe(move mail)
+        while !w.is_stopped() {
+            draculea.beat()
+            if is_asked(signals) { fail .Conn(.Cancelled) }
+            w.turn()
+            news(client, mut w, mut b)
+            // A few at a time, so that no crowd of questions keeps us from the MQTT server.
+            for _ in 0..AT_ONCE {
+                let m = mail.next_within(std.time.millis(1)) catch { vircolac.nats.Error.Conn(.Timeout) => { break }, e => fail e }
+                let .Some(request) = m else { fail client.stopped() ?? .Conn(.Closed) }
+                draculea.beat()
+                answer(request, client, mut w, b)
+            }
+        }
+    }
+}
+
+pub fn desk(s: Settings, signals: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, std.sys.Random, std.tasks.Tasks, skeyti.Store, vircolac.Transport }
+{
+    draculea.beat()
+    let url = s.nats ?? { complain("desk", "no NATS_URL"); return FAILED }
+    let all: Vec<skeyti.Subscription> = [skeyti.Subscription { filter: "$ROOT/act", qos: 1 }]
+    for n in s.names { all.push(skeyti.Subscription { filter: topic_of(n, "activation"), qos: 1 }) }
+    let w = Wire.open(s.server, "desk", move all) catch { _ => { complain("desk", "cannot start"); return FAILED } }
+    let b = Board.new(s.names)
+    // Shorter than the father's patience, because opening does not beat.
+    let options = vircolac.nats.Options {
+        name: "sfandrei desk", echo: false,
+        connect_timeout: std.time.millis(500), close_timeout: std.time.millis(500),
+        keep_alive: vircolac.KeepAlive { every: std.time.seconds(5) },
+    }
+    let due: u64 = 0
+    let asked = false
+    let said = ""
+    while !w.is_stopped() && !asked {
+        draculea.beat()
+        if is_asked(signals) { asked = true; continue }
+        w.turn()
+        while w.take() is .Some(h) { let _ = b.note(h.message); w.confirm(h) }
+        if now() < due { continue }
+        // The control room's server may be away for days. That is no reason to die, and even less to take the others along.
+        let why = try {
+            let client = vircolac.nats.Client.open(url, options)?
+            defer vircolac.nats.Client.release(move client)
+            complain("desk", "vircolac: the control room is there")
+            said = ""
+            serve(client, mut w, mut b, signals)?
+            ""
+        } catch {
+            vircolac.nats.Error.Conn(.Cancelled) => { asked = true; "" },
+            e => "$e",
+        }
+        if !why.is_empty() && why != said { complain("desk", "vircolac: no control room: $why"); said = why.clone() }
+        due = now() + NATS_AGAIN
+    }
+    if !asked { complain("desk", "gave up on the server") }
+    w.close()
+    if asked { 0 } else { FAILED }
+}
+
+/// The control room itself, as a command: `sfandrei ask NATS_URL SITE [yes|no|happened|nothing]`. It asks first and answers
+/// what it was told, so nobody has to copy the name of a run or of a doubt.
+pub fn ask(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Random, std.tasks.Tasks, vircolac.Transport } {
+    let client = vircolac.nats.Client.open(args[0], vircolac.nats.Options { name: "sfandrei ask" }) catch { e => { complain("ask", "$e"); return FAILED } }
+    defer vircolac.nats.Client.release(move client)
+    scope {
+        let io = fork { client.run() }
+        defer client.close(move io)
+        let r = try {
+            let first = put(client, args[1], "ask", "")?
+            let run = first.now.run.clone()
+            let word = if args.len() > 2 { args[2].clone() } else { "" }
+            if !first.ok || word.is_empty() { first }
+            else if word == "yes" || word == "no" { put(client, args[1], "approval", std.json.encode(Approval { run, yes: word == "yes" }))? }
+            else { put(client, args[1], "verdict", std.json.encode(Verdict { run, since: first.now.since, happened: word == "happened" }))? }
+        } catch {
+            vircolac.nats.Error.NoResponders => { complain("ask", "nobody is at the desk"); return FAILED },
+            e => { complain("ask", "$e"); return FAILED },
+        }
+        let n = r.now
+        let head = if r.ok { "ok" } else { "refused: ${r.why}" }
+        let who = if n.run.is_empty() { args[1].clone() } else { n.run.clone() }
+        let more = if n.ask.is_empty() { "" } else { ": ${n.ask}" }
+        let _ = try std.sys.Stdio.write_out("$head\n$who: ${n.stage}$more\n")
+        if r.ok { 0 } else { FAILED }
+    }
+}
+
+priv fn put(client: vircolac.nats.Client, site: str, leaf: str, payload: str) -> Reply needs { std.tasks.Tasks } fails { vircolac.nats.Error } {
+    let m = client.request("$ROOT.$site.$leaf", std.bytes.of_str(payload), std.time.seconds(5))?
+    std.json.decode_bytes<Reply>(m.payload) catch { _ => Reply { ok: false, why: "the answer makes no sense", now: Board.new([""]).now(0) } }
+}

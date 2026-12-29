@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Six libraries, one night</title>
-<meta name="claude:search" content="An illustrated guide to six Blood libraries (skeyti, kvisl, leikari, transilvania, strigoi, draculea) and the sample app sfandrei that uses them all. The reader picks a failure and sees which library notices it, then compares features, connections and overlaps. Dark night-time look with a moonlit village. Also: architecture explainer, library comparison, feature map.">
+<title>Seven libraries, one night</title>
+<meta name="claude:search" content="An illustrated guide to seven Blood libraries (skeyti, kvisl, leikari, transilvania, strigoi, draculea, vircolac) and the sample app sfandrei that uses them all. The reader picks a failure and sees which library notices it, then compares features, connections and overlaps. Dark night-time look with a moonlit village. Also: architecture explainer, library comparison, feature map.">
 <style>
 :root{color-scheme:dark;--bg:#10222a;--deep:#0a171d;--up:#193039;--line:#35525d;--ink:#eef4ec;--soft:#b5c6c6;--red:#ff6657;
---skeyti:#7cc8ff;--kvisl:#4fdcc4;--leikari:#ffdf82;--transilvania:#a5d977;--strigoi:#ff7d70;--draculea:#dfc0f5}
+--skeyti:#7cc8ff;--kvisl:#4fdcc4;--leikari:#ffdf82;--transilvania:#a5d977;--strigoi:#ff7d70;--draculea:#dfc0f5;--vircolac:#ffab5e}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:64px}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Alegreya Sans",system-ui,sans-serif;overflow-x:clip}
@@ -29,7 +29,7 @@ button:hover{border-color:var(--ink)}button[aria-pressed=true]{background:var(--
 .stage{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:28px;align-items:start}
 .father{border:2px solid var(--draculea);border-radius:10px;padding:14px}
 .father>b{color:var(--draculea)}
-.sons{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px}
+.sons{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:10px}
 .son{background:var(--up);border-radius:8px;padding:12px}.son>small,.net small{color:var(--soft);display:block;margin-bottom:8px;font-size:14px}
 .node{background:var(--deep);border-left:0;border-radius:6px;padding:8px 11px;margin-top:8px;border:2px solid transparent;transition:border-color .2s,opacity .2s}
 .node b{display:block;color:var(--c)}.node span{font-size:14px;line-height:1.3;display:block;color:var(--soft)}
@@ -58,11 +58,11 @@ button:hover{border-color:var(--ink)}button[aria-pressed=true]{background:var(--
 .join p{margin:3px 0}.join strong{font-size:19px}
 .pickone{grid-template-columns:minmax(0,200px) minmax(0,1fr);gap:4px 24px;padding:16px 0}
 /* the map of overlaps */
-.map{display:grid;grid-template-columns:minmax(120px,1.3fr) repeat(6,minmax(0,1fr));margin:26px 0 8px;font-size:16px;line-height:1.25}
+.map{display:grid;grid-template-columns:minmax(120px,1.3fr) repeat(7,minmax(0,1fr));margin:26px 0 8px;font-size:16px;line-height:1.25}
 .map>*{padding:11px 8px;border-bottom:1px solid var(--line);display:flex;align-items:center}
 .map .h{color:var(--c);font-weight:700;align-items:flex-end}.map a{color:var(--ink);font-weight:700;padding-left:0}
 .map .y::before{content:"";flex:none;width:13px;height:13px;border-radius:50%;background:var(--c);margin-right:8px}
-@media(max-width:900px){.map{grid-template-columns:minmax(0,1fr) repeat(6,34px);font-size:15px}.map>*{padding:11px 0}.map .h{writing-mode:vertical-rl;transform:rotate(180deg);align-items:center;justify-self:center;border:0}.map .y{justify-content:center}.map .y::before{margin:0}.map .y span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+@media(max-width:900px){.map{grid-template-columns:minmax(0,1fr) repeat(7,29px);font-size:15px}.map>*{padding:11px 0}.map .h{writing-mode:vertical-rl;transform:rotate(180deg);align-items:center;justify-self:center;border:0}.map .y{justify-content:center}.map .y::before{margin:0}.map .y span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 /* overlaps */
 .ov{padding:30px 0;border-top:1px solid var(--line)}.ov h3{margin-bottom:4px}
 .cmp{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:3px;margin:16px 0 12px}
@@ -93,8 +93,8 @@ Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/
 </head><body>
 
 <header class="band hero"><div class="in">
-<h1>Six libraries, one night</h1>
-<p class="lead">In Romanian folklore, the dead walk on Saint Andrew's night. In <a href="https://github.com/aoprisan/sfandrei">sfandrei</a>, six Blood libraries keep a small power controller alive while its parts crash, trap and hang. Each one notices something that the others cannot.</p>
+<h1>Seven libraries, one night</h1>
+<p class="lead">In Romanian folklore, the dead walk on Saint Andrew's night. In <a href="https://github.com/aoprisan/sfandrei">sfandrei</a>, seven Blood libraries keep a small power controller alive while its parts crash, trap and hang. Each one notices something that the others cannot.</p>
 </div>
 <svg class="sky" viewBox="0 0 1240 230" preserveAspectRatio="xMidYMax slice" role="img" aria-label="A village under a full moon, with three pale figures walking towards it and a wolf on the hill">
 <defs><linearGradient id="h1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c5360"/><stop offset="1" stop-color="#21424d"/></linearGradient><linearGradient id="h2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a3640"/><stop offset="1" stop-color="#132a33"/></linearGradient></defs>
@@ -110,7 +110,7 @@ Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/
 <path d="M0 214Q320 186 640 206T1240 200V231H0Z" fill="#10222a"/>
 </svg></header>
 
-<nav aria-label="Sections"><a href="#fail">Break something</a><a href="#libraries">The six libraries</a><a href="#together">Working together</a><a href="#overlap">Overlaps</a><a href="#survive">What survives</a><a href="#choose">Which one?</a></nav>
+<nav aria-label="Sections"><a href="#fail">Break something</a><a href="#libraries">The seven libraries</a><a href="#together">Working together</a><a href="#overlap">Overlaps</a><a href="#survive">What survives</a><a href="#choose">Which one?</a></nav>
 
 <section class="band" id="fail"><div class="in">
 <h2>Break something, and see who notices</h2>
@@ -125,20 +125,22 @@ Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/
 <div class="node" id="n-transilvania" style="--c:var(--transilvania)"><span class="tag"></span><b>transilvania</b><span>low, middle and high forecast</span></div></div>
 <div class="son"><small>Son 2, <b>act</b>: calls the battery, forgets nothing</small>
 <div class="node" id="n-strigoi" style="--c:var(--strigoi)"><span class="tag"></span><b>strigoi</b><span>reserve, ask, discharge, settle: each step on disk</span></div></div>
+<div class="son"><small>Son 3, <b>desk</b>: answers the control room, decides nothing</small>
+<div class="node" id="n-vircolac" style="--c:var(--vircolac)"><span class="tag"></span><b>vircolac</b><span>NATS: every question gets an answer</span></div></div>
 </div></div>
-<div class="net" id="n-skeyti" style="--c:var(--skeyti)"><span class="tag"></span><b>skeyti</b><small>MQTT: the only way between the sons, the meters, the operator and the battery</small></div>
+<div class="net" id="n-skeyti" style="--c:var(--skeyti)"><span class="tag"></span><b>skeyti</b><small>MQTT: the only way between the sons, the meters and the battery</small></div>
 </div><div class="tell" id="tell" aria-live="polite"></div></div>
 </div></section>
 
 <section class="band deep" id="libraries"><div class="in">
-<h2>The six libraries</h2>
+<h2>The seven libraries</h2>
 <p class="lead">A filled dot marks a feature that sfandrei uses. An open dot marks one that is there for your next program.</p>
 <div id="libs"></div>
 </div></section>
 
 <section class="band" id="together"><div class="in">
 <h2>Working together: what each hands to the next</h2>
-<p class="lead">None of the six depends on another, apart from examples. These are the places where sfandrei joins them.</p>
+<p class="lead">None of the seven depends on another, apart from examples. These are the places where sfandrei joins them.</p>
 <div id="joins"></div>
 <h3 style="margin-top:44px">The hardest moment: an order cut in half</h3>
 <p>The battery obeys every order that it hears. <code>act</code> dies after sending one, before it can write that down. This is the run from <code>just night</code>:</p>
@@ -163,9 +165,9 @@ act: north-499590: settled</pre>
 
 <section class="band deep" id="overlap"><div class="in">
 <h2>Overlaps: the same word, a different job</h2>
-<p class="lead">Several of the six restart, remember, wait or notice silence. They do it at different levels, so the word alone does not tell you which one you need.</p>
+<p class="lead">Several of the seven restart, remember, wait or notice silence. They do it at different levels, so the word alone does not tell you which one you need.</p>
 <div class="map" id="map"></div>
-<p>transilvania shares nothing with the others. leikari is in six of the seven rows. Four of them it shares with strigoi, and the same question tells the two apart each time: memory or disk?</p>
+<p>transilvania shares nothing with the others. leikari is in six of the eight rows. Four of them it shares with strigoi, and the same question tells the two apart each time: memory or disk?</p>
 <div id="ovs"></div>
 <h3 style="margin-top:44px">Where the seams gave way</h3>
 <p><code>just storm</code> kills, hangs and disconnects at random. Three faults came to light while it was written. None was inside a library: each sat between two of them, where both had kept their promise.</p>
@@ -180,7 +182,7 @@ act: north-499590: settled</pre>
 <section class="band deep" id="choose"><div class="in">
 <h2>Which one do you need?</h2>
 <div id="choice"></div>
-<p style="margin-top:28px">All six are experimental, as Blood itself is early pre-alpha. Each README says not to use them to control real equipment. This page describes Blood 0.0.25 with skeyti 0.3.0, kvisl 0.1.0, leikari 0.1.0, transilvania 0.2.0, strigoi 0.4.0 and draculea 0.1.1.</p>
+<p style="margin-top:28px">All seven are experimental, as Blood itself is early pre-alpha. Each README says not to use them to control real equipment. This page describes Blood 0.0.25 with skeyti 0.3.0, kvisl 0.1.0, leikari 0.1.0, transilvania 0.2.0, strigoi 0.4.0, draculea 0.1.1, and vircolac as of 29 December 2026, which has no release yet.</p>
 </div></section>
 
 <script>{
@@ -192,12 +194,13 @@ const fails=[
  {n:'An actor hangs',m:{leikari:['sees','sees it'],draculea:['acts','kills it']},s:[['leikari','sees who has been busy for too long with <code>Group.busy</code>, but cannot end a thread.'],['draculea','can end anything, but sees only a process that still turns.'],['leikari','therefore decides whether <code>watch</code> may beat. No beat for two seconds, and draculea kills the process.']],log:'father: draculea: watch, life 2 is over: Death.Silent { quiet: Duration { ns: 2013440347 } }'},
  {n:'An order is cut off',m:{strigoi:['hurt','is in doubt'],draculea:['acts','restarts it'],skeyti:['sees','has the report']},s:[['draculea','kills the silent <code>act</code> and starts it again.'],['strigoi','finds an order that was started and never finished. It does not repeat it and does not guess.'],['skeyti','brings the battery\'s retained report. It names the run, so the order did arrive.'],['strigoi','settles the step and goes on. The battery was told once.']],log:'act: north-499590: in doubt: Did the battery get the order?'},
  {n:'The meters go silent',m:{kvisl:['sees','notices'],transilvania:['acts','goes on with less']},s:[['kvisl','reports each silent meter with <code>quiet_by_live</code>, while it is still silent.'],['leikari','has the site\'s actor forget the old value, so no stale number is used.'],['transilvania','takes the gap as a missing value. The trees were trained with gaps, and the band widens from 54 to 86 kW.']],log:'{"hour":12,"low":302,"mid":343,"high":388,"limit":400,"silent":["load","temperature","cloud"]}'},
+ {n:'The yes finds nobody',m:{strigoi:['hurt','is away'],skeyti:['sees','says offline'],vircolac:['acts','says no']},s:[['skeyti','would take the yes from anybody and pass it to nobody: <code>act</code> is dead for a moment, and the server does not say so.'],['vircolac','brings the yes to <code>desk</code>, which knows from the last will that <code>act</code> is away. The operator hears it within the same request.'],['draculea','starts <code>act</code> again. The question is on disk, and the second yes counts.'],['vircolac','has an answer even if <code>desk</code> is dead: NATS says at once that nobody listens.']],log:'refused: act is away, say it again later'},
  {n:'The broker forgets',m:{skeyti:['hurt','reconnects']},s:[['skeyti','connects again by itself, waiting longer each time, and reports the new connection.'],['skeyti','cannot know what the server lost. So sfandrei\'s outbox repeats the newest state of every topic.'],['strigoi','hears the old need again and knows the run by its name. Nothing happens twice.']],log:'watch: disconnected: ServerClosed'}];
 $('pick').innerHTML=fails.map((f,i)=>`<button id="f${i}" data-i="${i}">${f.n}</button>`).join('');
 const show=i=>{const f=fails[i];
  document.querySelectorAll('#pick button').forEach((b,j)=>b.setAttribute('aria-pressed',j===i));
  $('stage').className='stage'+(i?' on':'');
- ['skeyti','kvisl','leikari','transilvania','strigoi'].forEach(n=>{const e=$('n-'+n),m=f.m[n];e.className=(n==='skeyti'?'net':'node')+(m?' '+m[0]:'');e.querySelector('.tag').textContent=m?m[1]:''});
+ ['skeyti','kvisl','leikari','transilvania','strigoi','vircolac'].forEach(n=>{const e=$('n-'+n),m=f.m[n];e.className=(n==='skeyti'?'net':'node')+(m?' '+m[0]:'');e.querySelector('.tag').textContent=m?m[1]:''});
  $('t-draculea').textContent=f.m.draculea?f.m.draculea[1]:'';
  $('tell').innerHTML=`<h3>${i?f.n:'A quiet night'}</h3><ol>${f.s.map(([n,t])=>`<li>${L(n)} ${t}</li>`).join('')}</ol>`+(f.log?`<pre></pre>`:'');
  if(f.log)$('tell').querySelector('pre').textContent=f.log};
@@ -238,7 +241,12 @@ const libs=[
  svg:svg('A father hears regular beats from the first son; the beats stop, the son is killed, and a second life begins',B(14,14,100,36,'none','var(--draculea)')+T(64,37,'father')+`<path d="M14 120H426" stroke="currentColor" stroke-opacity=".5"/>`+[40,70,100,130,160].map(x=>`<path d="M${x} 120V92" stroke="var(--draculea)" stroke-width="4"/>`).join('')+T(100,144,'life 1: beats')+`<path d="M172 106H262" stroke="var(--red)" stroke-width="3" stroke-dasharray="6 5"/>`+T(217,92,'silence','middle','style="fill:var(--red)"')+`<path d="M266 90l16 26m0-26l-16 26" stroke="var(--red)" stroke-width="4"/>`+T(276,144,'SIGKILL')+[320,350,380,410].map(x=>`<path d="M${x} 120V92" stroke="var(--draculea)" stroke-width="4"/>`).join('')+T(366,144,'life 2')+T(220,176,'three lives in a minute by default, then exile')),
  cap:'The beat comes from the loop that does the work. A timer would only prove that the timer works.',
  f:[['<code>reign</code>: keep a son alive',1],['<code>beat</code>: a hang is found',1],['<code>heir</code>: no son without a father, even after <code>kill -9</code>',1],['<code>Policy</code>: lives per window, backoff',1],['<code>News</code> and <code>Fate</code>: every birth and death, with its cause',1],['Stops politely first, then <code>SIGKILL</code>',1],['<code>dracul</code>: the same from a shell, for any program',0],['Any output as the sign of life',0],['<code>forever</code>: restart after success too',0],['<code>House</code>, an example: several sons that depend on each other',0]],
- p:'Every way out of <code>reign</code> kills and reaps the son first, with everything in its process group.',l:'A son\'s memory is gone after a restart. What must survive belongs on disk.'}];
+ p:'Every way out of <code>reign</code> kills and reaps the son first, with everything in its process group.',l:'A son\'s memory is gone after a restart. What must survive belongs on disk.'},
+{n:'vircolac',m:'Romanian for a werewolf, or whatever eats the moon',w:'Clients for message brokers: one repository, one package for each protocol. NATS and MQTT so far.',
+ svg:svg('A request goes to a subject and the reply comes back; without a listener the server says so at once',B(14,34,92,40,'none','var(--vircolac)')+T(60,59,'request')+A(108,46,176,46)+A(178,64,110,64)+B(180,34,80,40)+T(220,59,'server')+A(262,46,328,46)+A(330,64,264,64)+B(332,34,94,40,'none','var(--vircolac)')+T(379,59,'respond')+B(14,118,92,40,'none','var(--vircolac)')+T(60,143,'request')+A(108,130,176,130)+A(178,148,110,148)+B(180,118,80,40)+T(220,143,'server')+`<path d="M262 138H326" stroke="var(--red)" stroke-width="3" stroke-dasharray="7 6"/>`+T(379,134,'nobody','middle','style="fill:var(--red)"')+T(379,152,'NoResponders','middle','style="fill:var(--red)"')),
+ cap:'<code>request</code> ends with a reply, with a timeout, or at once if nobody listens.',
+ f:[['NATS: publish, subscribe, wildcards',1],['<code>request</code> and <code>respond</code>',1],['<code>NoResponders</code>: nobody is there, said at once',1],['Connects and subscribes again by itself',1],['<code>status</code>: connected, reconnecting or stopped, and why',1],['Many tasks share one client',1],['Queue groups: several workers share the messages',0],['Headers',0],['<code>drain</code> and <code>flush</code> for an orderly end',0],['Several servers, and those a cluster announces',0],['Login by token or password',0],['MQTT 5 and 3.1.1: its own client, <code>vircolac.mqtt</code>',0],['TLS 1.3 for both, unaudited',0]],
+ p:'Each protocol keeps its own interface. The packages share the plumbing, not a common denominator.',l:'Core NATS keeps nothing: what is on its way when a connection breaks is lost, and <code>publish</code> only means queued.'}];
 $('libs').innerHTML=`<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#eef4ec"/></marker></defs></svg>`+libs.map(l=>`<article class="lib" id="${l.n}" style="--c:var(--${l.n})"><div><h3>${l.n}</h3><p style="margin-top:2px;color:var(--soft)">${l.m}</p><p style="font-size:19px">${l.w}</p><figure>${l.svg}<figcaption>${l.cap}</figcaption></figure></div>
 <div><ul class="f">${l.f.map(([t,u])=>`<li${u?' class="u"':''}>${t}${u?'<span class="sr"> (used)</span>':''}</li>`).join('')}</ul><p class="pl"><b>Promise:</b> ${l.p}</p><p class="pl"><b>Limit:</b> ${l.l}</p><p class="pl"><a href="https://github.com/aoprisan/${l.n}">Repository</a></p></div></article>`).join('');
 
@@ -249,22 +257,26 @@ const joins=[
 ['leikari','draculea','The one that sees tells the one that kills','<code>watch</code> beats only while <code>Group.busy</code> names nobody. The missing beat carries the news from one level of supervision to the next.'],
 ['draculea','strigoi','One gives a new life, the other a memory','draculea starts the process again but its memory is gone. strigoi reads the journal and goes on at the step where it was cut off.'],
 ['skeyti','strigoi','Nothing is acknowledged before it is written','<code>act</code> calls <code>confirm</code> once a request is in the journal. The session is a clean one, so what a dead <code>act</code> had not written comes back in another way: needs and reports are retained, and a question stands until it is answered.',1],
+['vircolac','skeyti','A question on one side, a state on the other','<code>desk</code> answers the control room from the retained activations that MQTT gives it, and passes a yes on. It refuses by name what <code>act</code> would ignore in silence.',1],
+['vircolac','strigoi','Who asks does not decide','The answer comes over NATS, but only the journal says what it means. The order to the battery never goes over NATS, because there "published" only means "queued".'],
 ['skeyti','strigoi','Only one of them may remember an order','skeyti could keep its session in a <code>FileStore</code>. It would then send an open order again after a restart, behind strigoi\'s back. So here skeyti forgets and the journal decides.',1]];
 $('joins').innerHTML=joins.map(([a,b,h,t,d])=>`<div class="join"><div class="arrow${d?' both':''}"><i style="--c:var(--${a})">${a}</i><u></u><i style="--c:var(--${b})">${b}</i></div><div><strong>${h}</strong><p>${t}</p></div></div>`).join('');
 
 const ovs=[
-['Restarting',[['leikari','An actor. Milliseconds, the mailbox is kept. Not after a trap or a hang.'],['draculea','A process. After anything, even a segfault. All memory is gone.'],['skeyti','A connection, with backoff. The program does not notice.'],['strigoi','One step. <code>haunt</code> counts its tries on disk, so a crash uses one up.'],['kvisl','A source. <code>recover</code> goes on with another one after an error.']],'Use the smallest level that can fix it, and let it give up. leikari allows three crashes in ten seconds here, then hands over to draculea.'],
+['Talking to a broker',[['skeyti','MQTT only. You call <code>next</code>, no thread. You confirm a message after the work, and a publish that was cut off ends as <code>Unknown</code>. Also Sparkplug and WebSocket.'],['vircolac','NATS and MQTT. A task runs the client and others share it. Its MQTT client acknowledges a message when you take it, and sends again after a cut.']],'Does it matter whether an order may be sent again? Then skeyti. Do you want NATS, or one client for many tasks? Then vircolac. sfandrei needs both.'],
+['Restarting',[['leikari','An actor. Milliseconds, the mailbox is kept. Not after a trap or a hang.'],['draculea','A process. After anything, even a segfault. All memory is gone.'],['skeyti','A connection, with backoff. The program does not notice.'],['vircolac','A connection as well, and its subscriptions with it. It gives up after 60 failures in a row.'],['strigoi','One step. <code>haunt</code> counts its tries on disk, so a crash uses one up.'],['kvisl','A source. <code>recover</code> goes on with another one after an error.']],'Use the smallest level that can fix it, and let it give up. leikari allows three crashes in ten seconds here, then hands over to draculea.'],
 ['Actors',[['leikari','Alive: a thread or a pool, timers, answers from memory. Gone with the process.'],['strigoi','Undead: a state and a mailbox on disk, no thread. Every letter waits for the disk, and changes the state once, although its handler may run again.']],'Would it matter if this state vanished? If not, leikari. If so, strigoi.'],
 ['Remembering',[['strigoi','What was <b style="display:inline;font-size:inherit;color:inherit">done</b>: steps and their results, on your disk.'],['skeyti','What was <b style="display:inline;font-size:inherit;color:inherit">said</b>: open messages, with a <code>FileStore</code>. The server also keeps the last retained state.'],['leikari','What is <b style="display:inline;font-size:inherit;color:inherit">waiting</b>: a mailbox, through a crash of its actor and no further.']],'For each fact, one memory. Two that both try again will do it twice.'],
-['Noticing silence',[['kvisl','A key in a stream: this meter has stopped, while others go on.'],['leikari','An actor: no message for a while, or one message for too long.'],['draculea','A process: no beat.'],['skeyti','A connection: no answer to a ping. The last will tells everybody else.']],'Silence proves only that nothing was heard. None of the four can tell you whether the work was done.'],
+['Noticing silence',[['kvisl','A key in a stream: this meter has stopped, while others go on.'],['leikari','An actor: no message for a while, or one message for too long.'],['draculea','A process: no beat.'],['skeyti','A connection: no answer to a ping. The last will tells everybody else.'],['vircolac','A listener: <code>NoResponders</code> says at once that nobody has subscribed. Silence after that is a timeout.']],'Silence proves only that nothing was heard. None of the five can tell you whether the work was done.'],
 ['Waiting',[['kvisl','<code>every</code>: ticks at even times, never a burst.'],['leikari','<code>Timers</code>: a message to yourself. In memory.'],['strigoi','<code>sleep_until</code>, <code>send_at</code>, <code>omen_until</code>: a deadline on disk that outlives a restart.']],'Seconds go into memory, hours onto disk. strigoi\'s sleeps do not beat, so keep them out of a son that draculea watches.'],
 ['Dropping repeats',[['kvisl','<code>dedup</code> and <code>changes_by</code>: the same value again. In memory.'],['skeyti','QoS 2: the same packet again, within a session.'],['strigoi','The same run id or letter id again, also after a restart.']],'Only a name that means the same tomorrow survives a restart. That is why a need here is named after its hour.'],
 ['Choosing by a key',[['kvisl','<code>send_by</code>: a number picks the consumer.'],['skeyti','<code>Routes</code>: MQTT filters pick your handlers.'],['leikari','<code>Pool</code>: a number picks one of thousands of actors.']],'They follow each other: topic, then stream, then actor.']];
 const names=libs.map(l=>l.n), words=[
-{skeyti:'a connection',kvisl:'a source',leikari:'an actor',strigoi:'a step',draculea:'a process'},
+{skeyti:'MQTT',vircolac:'NATS, MQTT'},
+{skeyti:'a connection',vircolac:'a connection',kvisl:'a source',leikari:'an actor',strigoi:'a step',draculea:'a process'},
 {leikari:'in memory',strigoi:'on disk'},
 {skeyti:'what was said',leikari:'what is waiting',strigoi:'what was done'},
-{skeyti:'of a server',kvisl:'of a key',leikari:'of an actor',draculea:'of a process'},
+{skeyti:'of a server',kvisl:'of a key',leikari:'of an actor',draculea:'of a process',vircolac:'of a listener'},
 {kvisl:'ticks',leikari:'timers',strigoi:'deadlines'},
 {skeyti:'of a packet',kvisl:'of a value',strigoi:'of a run'},
 {skeyti:'by topic',kvisl:'by number',leikari:'by number'}];
@@ -283,6 +295,7 @@ const surv=[
 ['A trap, a segfault, <code>kill -9</code>','draculea','Actors, windows, and the session unless it has a <code>FileStore</code>','The journal. A <code>.Once</code> step that was cut off is in doubt'],
 ['The father is killed','The sons leave at once, as each is an <code>heir</code>','Everything in memory','The journal. Something outside has to start the father'],
 ['The network is cut','skeyti','Readings on their way. A publish may end as <code>Unknown</code>','The outbox has the newest state of each topic'],
+['The NATS server is gone','desk, which waits for it and goes on beating','News that is said meanwhile','Everything else. The operator can still answer over MQTT'],
 ['The server forgets','skeyti sees only a new connection','What it had retained, unless it keeps that on disk','sfandrei repeats its states'],
 ['The power fails','Nobody here','Everything in memory, and at most a write that nobody was told about','The journal, if the disk kept what it reported as synced']];
 const heads=['','Who notices','Lost','Left'];
@@ -294,7 +307,8 @@ const choice=[
 ['leikari','Many things each have a state of their own, and one of them failing must not stop the rest.'],
 ['transilvania','You have a trained model and do not want Python where it runs.'],
 ['strigoi','A job has steps that cost something, must not happen twice, or wait for a person.'],
-['draculea','The program has to come back whatever happens to it, hanging included.']];
+['draculea','The program has to come back whatever happens to it, hanging included.'],
+['vircolac','Programs ask each other questions and want an answer or a clear no, or you already have NATS.']];
 $('choice').innerHTML=choice.map(([n,t])=>`<div class="join pickone"><h3 style="color:var(--${n})">${n}</h3><p style="font-size:19px">${t}</p></div>`).join('');
 show(3);
 }</script></body></html>

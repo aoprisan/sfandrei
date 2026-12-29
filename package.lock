@@ -38,6 +38,16 @@ Lock {
       caps: [.Clock, .Random, .Scheduler]
     }
     LockedDep {
+      name: "schedule"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.25"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:71475867d16c16313a0f1c44bb218c9dc122c06cdbe75127ba80346b8b6c7c6b"
+      path: "pkg/schedule"
+      caps: [.Clock]
+    }
+    LockedDep {
       name: "skeyti"
       url: "https://github.com/aoprisan/skeyti.git"
       version: "0.3.0"
@@ -92,6 +102,26 @@ Lock {
       hash: "blake3:aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a"
       path: "pkg/verify"
       test_only: true
+    }
+    LockedDep {
+      name: "vircolac"
+      url: "https://github.com/aoprisan/vircolac.git"
+      version: "0.1.0"
+      commit: "f97fe8c60885fc3e99e4ca542b6259d2c3d9074f"
+      hash: "blake3:665e313f6742d9b051dfe3a119419cec1e2a98195dd1a01506732b05c42c66af"
+      path: "core"
+      deps: ["schedule"]
+      caps: [.Clock, .Net, .Random, .Scheduler]
+    }
+    LockedDep {
+      name: "vircolac.nats"
+      url: "https://github.com/aoprisan/vircolac.git"
+      version: "0.1.0"
+      commit: "f97fe8c60885fc3e99e4ca542b6259d2c3d9074f"
+      hash: "blake3:60ac3e00d6946e304f8fbc78257433be3909c70ae72b836c6ab4fc8052dc1004"
+      path: "nats"
+      deps: ["vircolac"]
+      caps: [.Clock, .Net, .Random, .Scheduler]
     }
   ]
 }

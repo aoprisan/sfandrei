@@ -15,6 +15,8 @@ jobs:
       # Keep the version the same as `toolchain` in package.blood, and change the checksum with it.
       BLOOD_VERSION: 0.0.25
       INSTALLER_SHA256: 274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3
+      NATS_VERSION: 2.10.22
+      NATS_SHA256: db0b3ccbe4cbdd3872ae7486ec4f6b0f85824632a0789f4da2e0a8518390483e
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +31,13 @@ jobs:
       - run: blood check
       - run: blood test
       - run: blood test --release
-      - name: A night against Mosquitto
+      - name: Install the NATS server
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/nats.tar.gz" "https://github.com/nats-io/nats-server/releases/download/v$NATS_VERSION/nats-server-v$NATS_VERSION-linux-amd64.tar.gz"
+          echo "$NATS_SHA256  $RUNNER_TEMP/nats.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/nats.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/nats-server-v$NATS_VERSION-linux-amd64" >> "$GITHUB_PATH"
+      - name: A night against Mosquitto and NATS
         run: |
           sudo apt-get update
           sudo apt-get install -y mosquitto mosquitto-clients
