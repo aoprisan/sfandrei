@@ -228,7 +228,7 @@ class Room:
             raise Failed("the NATS server does not start: " + open(os.path.join(work, "nats")).read()[-300:])
 
     def put(self, topic, payload):
-        threading.Thread(target=self.wait, args=(topic.replace("/", "."), json.dumps(payload).encode()), daemon=True).start()
+        threading.Thread(target=self.wait, args=(topic.replace("/", ".") + ".operator", json.dumps(payload).encode()), daemon=True).start()
 
     def wait(self, subject, body):
         try:

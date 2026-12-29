@@ -10,20 +10,26 @@ pub struct Room {
     pub tls: bool,
     /// A file with the certificate authorities to trust. Without one, those that this machine trusts.
     pub ca: Option<str> = .None,
+    /// Who we are there: the user in the address. Empty if there is none, or if it cannot be a part of a subject.
+    pub who: str = "",
 }
 
 /// `.Err` with what is wrong, without the address.
 pub fn Room.of(url: str, ca: Option<str>) -> Result<Room, str> {
     let secure = false
+    let who = ""
     for part in url.split(",") {
         let to = vircolac.Endpoint.parse(part.trim(), NATS) catch { _ => return .Err("NATS_URL is no address") }
+        // Without a colon it is no user but a token, and that is a secret.
+        let user: Vec<str> = [p.clone() for p in to.userinfo.split(":")]
+        if who.is_empty() && user.len() == 2 && is_site_name(user[0]) { who = user[0].clone() }
         if to.tls { secure = true; continue }
         // Whoever listens on the way would have the password, and with it the battery.
         let here = to.host == "127.0.0.1" || to.host == "localhost" || to.host == "::1"
         if !to.userinfo.is_empty() && !here { return .Err("NATS_URL has a password, so it has to begin with tls://") }
     }
     if ca.is_some() && !secure { return .Err("NATS_CA is of no use unless NATS_URL begins with tls://") }
-    .Ok(Room { url: url.clone(), tls: secure, ca: ca.clone() })
+    .Ok(Room { url: url.clone(), tls: secure, ca: ca.clone(), who })
 }
 
 /// From the environment, not from the arguments: everybody on the machine can read those.

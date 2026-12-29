@@ -6,7 +6,7 @@ fn wish(id: str, site: str, word: str) -> sfandrei.Wish { sfandrei.Wish { id: id
 
 /// The names are `north` and `south-2`, and north is asking.
 fn at_panel() -> sfandrei.Panel {
-    let p = sfandrei.Panel.new(names())
+    let p = sfandrei.Panel.new(names(), "ana")
     p.online(true, S)
     p.reach("", S)
     p.note(from("andrei/act", "online", true), S)
@@ -100,7 +100,7 @@ test "only whoever has the key gets anything from the page, and only under our o
     let oracle = sfandrei.Oracle { model: .None, battery: 100, ahead: 0 }
     let here = "Host: 127.0.0.1:8080\r\n"
     let key = "${here}Authorization: Bearer secret\r\n"
-    provide { std.sys.Clock.Live, sfandrei.Glass.Pane(names()) } {
+    provide { std.sys.Clock.Live, sfandrei.Glass.Pane(names(), "ana") } {
         sfandrei.Glass.reach("", S)
         provide { sfandrei.App(files, 8080, "secret", oracle) } {
             assert http.call(.Get, "/", here).status == 200

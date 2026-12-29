@@ -36,10 +36,11 @@ shareable service Glass {
     fn is_over() -> bool
 }
 
-fn shared_panel(names: Vec<str>) -> std.sync.Shared<std.sync.Mutex<Panel>> { std.sync.Shared.new_mutex(Panel.new(names)) }
+fn shared_panel(names: Vec<str>, who: str) -> std.sync.Shared<std.sync.Mutex<Panel>> { std.sync.Shared.new_mutex(Panel.new(names, who)) }
 
-layer Glass.Pane(names: Vec<str>): Glass {
-    let panel: std.sync.Shared<std.sync.Mutex<Panel>> = shared_panel(names)
+/// `who` is the name that the answers from this page are signed with.
+layer Glass.Pane(names: Vec<str>, who: str): Glass {
+    let panel: std.sync.Shared<std.sync.Mutex<Panel>> = shared_panel(names, who)
     let over: std.sync.Shared<std.sync.Mutex<bool>> = std.sync.Shared.new_mutex(false)
 
     fn look(at: u64) -> Page { std.sync.Shared.with_mutex(panel, { p => p.page(at) }) }
@@ -160,25 +161,25 @@ priv fn overhear(server: Server, login: Login, names: Vec<str>)
 
 /// Sends what the operator says, one after the other, until it is over.
 priv fn speak(room: Room, names: Vec<str>) needs { Glass, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.sys.TlsRoots, std.tasks.Tasks } {
-    if !room.tls { provide { vircolac.Transport.Tcp } { connect(room.url, names) }; return }
+    if !room.tls { provide { vircolac.Transport.Tcp } { connect(room, names) }; return }
     let roots = room.trusted() catch { e => { Glass.reach("no certificates to trust: $e", now()); return } }
-    provide { vircolac.Transport.Tcp, vircolac.tls.Tls(roots) } { connect(room.url, names) }
+    provide { vircolac.Transport.Tcp, vircolac.tls.Tls(roots) } { connect(room, names) }
 }
 
-priv fn connect(url: str, names: Vec<str>) needs { Glass, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.tasks.Tasks, vircolac.Transport } {
+priv fn connect(room: Room, names: Vec<str>) needs { Glass, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.tasks.Tasks, vircolac.Transport } {
     let options = vircolac.nats.Options { name: "sfandrei panel", discover: false, connect_timeout: std.time.seconds(2), keep_alive: vircolac.KeepAlive { every: std.time.seconds(5) } }
     let read_at: u64 = 0
     let book_said = ""
     while !Glass.is_over() {
         try {
-            let client = vircolac.nats.Client.open(url, options)?
+            let client = vircolac.nats.Client.open(room.url, options)?
             defer vircolac.nats.Client.release(move client)
             scope {
                 let io = fork { client.run() }
                 defer client.close(move io)
                 while !Glass.is_over() {
                     match client.status() {
-                        .Connected => { Glass.reach("", now()); if Glass.next() is .Some(w) { pass(client, w); continue }
+                        .Connected => { Glass.reach("", now()); if Glass.next() is .Some(w) { pass(client, room.who, w); continue }
                             // Without a book there are no earlier runs to show, and nothing else is missing.
                             if now() >= read_at {
                                 let wait = try { for i in 0..names.len() { Glass.recall(i, look_up(client, names[i])?) }; READ_AGAIN } catch {
@@ -219,12 +220,12 @@ priv fn give_up(why: str) needs { Glass, std.sys.Clock } {
     while Glass.next() is .Some(w) { Glass.became(w, "refused", "no way to the desk", now()) }
 }
 
-priv fn pass(client: vircolac.nats.Client, w: Wish) needs { Glass, std.sys.Clock, std.tasks.Tasks } {
+priv fn pass(client: vircolac.nats.Client, who: str, w: Wish) needs { Glass, std.sys.Clock, std.tasks.Tasks } {
     let (leaf, payload) = if w.word == "restart" { ("restart", "now") } else if w.is_admin() { ("haunt", w.word.clone()) }
         else if w.word == "yes" || w.word == "no" { ("approval", std.json.encode(Approval { run: w.run.clone(), yes: w.word == "yes" })) }
         else { ("verdict", std.json.encode(Verdict { run: w.run.clone(), since: w.since, happened: w.word == "happened" })) }
     let (state, why) = try {
-        let r = put(client, w.site, leaf, payload)?
+        let r = put(client, who, w.site, leaf, payload)?
         if r.ok { ("ok", "") } else { ("refused", r.why.clone()) }
     } catch {
         vircolac.nats.Error.NoResponders => ("refused", "nobody is at the desk"),
@@ -264,7 +265,7 @@ pub fn panel(args: Vec<str>, signals: std.sys.SignalWatcher) -> u8
     let listener = http.listen(port) catch { std.sys.IoError { kind, .. } => { complain("panel", "port $port: ${kind.message()}"); return FAILED } }
     defer std.sys.Net.close(move listener) ?? ()
     let login = Login.read()
-    provide { Glass.Pane(names) } {
+    provide { Glass.Pane(names, if room is .Some(r) { r.who.clone() } else { "" }) } {
         let code = 0u8
         scope {
             let ear = fork { overhear(server, login, names) }

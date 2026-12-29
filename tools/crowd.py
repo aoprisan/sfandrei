@@ -17,7 +17,7 @@ line.settimeout(5)
 hello = json.dumps({"user": user, "pass": password, "verbose": False, "pedantic": False, "name": "crowd", "tls_required": True})
 out = [f"CONNECT {hello}\r\nSUB _INBOX.crowd.* 1\r\n"]
 out += [f"PUB andrei.{site}.ask _INBOX.crowd.{i} 0\r\n\r\n" for i in range(many)]
-out.append(f"PUB andrei.{site}.restart _INBOX.crowd.{many} 0\r\n\r\n")
+out.append(f"PUB andrei.{site}.restart.{user} _INBOX.crowd.{many} 0\r\n\r\n")
 began = time.monotonic()
 line.sendall("".join(out).encode())
 got, buffer, urgent_after = {}, b"", 0

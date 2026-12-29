@@ -55,9 +55,9 @@ Under `andrei/`. Readings are plain numbers, the rest is JSON.
 | meters | `SITE/load`, `SITE/temperature`, `SITE/cloud` | `431.5` (kW), `4.5` (°C), `0.4` (0 to 1) |
 | `watch` | `SITE/forecast` | `{"hour":18,"low":380,"mid":402,"high":431,"limit":400,"silent":[]}` |
 | `watch` | `SITE/need` | `{"run":"north-499590","kw":31}`; `kw` is 0 if there is none |
-| operator | `SITE/approval` | `{"run":"north-499590","yes":true}` |
-| operator | `SITE/verdict` | `{"run":"north-499590","since":1798525200000000,"happened":true}`, for an order in doubt; `since` is the one in the activation |
-| `act` | `SITE/activation` | `{"run":"north-499590","kw":31,"stage":"asking","ask":"Take 31 kW from the battery?","since":0}`; `since` names an order in doubt, and is 0 otherwise |
+| operator | `SITE/approval` | `{"run":"north-499590","yes":true,"by":"ana"}`; `by` may be left out |
+| operator | `SITE/verdict` | `{"run":"north-499590","since":1798525200000000,"happened":true,"by":"ana"}`, for an order in doubt; `since` is the one in the activation |
+| `act` | `SITE/activation` | `{"run":"north-499590","kw":31,"stage":"asking","ask":"Take 31 kW from the battery?","since":0,"by":""}`; `since` names an order in doubt, and is 0 otherwise; `by` is who said yes or no |
 | `act` | `SITE/reservation` | `{"run":"north-499590","kw":31,"state":"held"}`, then `settled` or `released` |
 | `act` | `SITE/discharge` | `{"run":"north-499590","kw":31}`: an order, at QoS 2 and never retained |
 | battery | `SITE/battery` | `{"run":"north-499590","kw":31}`: what it did, retained |
@@ -77,10 +77,12 @@ If there is no desk, NATS says so at once. If `desk` or the server dies or hangs
 | Subject | Payload |
 |---|---|
 | `andrei.SITE.ask` | anything |
-| `andrei.SITE.approval`, `andrei.SITE.verdict` | the same as over MQTT |
-| `andrei.SITE.restart` | anything: starts the actor of the site over, if `watch` is there |
-| `andrei.SITE.haunt` | `crash`, `trap` or `hang`, only with `HAUNTED=1` |
+| `andrei.SITE.approval.WHO`, `andrei.SITE.verdict.WHO` | the same as over MQTT, without `by` |
+| `andrei.SITE.restart.WHO` | anything: starts the actor of the site over, if `watch` is there |
+| `andrei.SITE.haunt.WHO` | `crash`, `trap` or `hang`, only with `HAUNTED=1` |
 | `andrei.SITE.activation` | not a request: each new activation, for whoever listens |
+
+**WHO is the name of the login.** The server lets everybody use only their own, so the journal, the page and the desk's book can say who said yes ([ADR 0012](docs/adr/0012-who-said-yes.md)). `tools/operators.sh ana ben > room/nats.conf` makes the rules for ana and ben. Without WHO a request counts as well if the server lets it through, but nobody can say who it was.
 
 If too many ask at once, `desk` sends some away without delay, and keeps a quarter of its places for answers ([ADR 0008](docs/adr/0008-the-waiting-room.md)). With JetStream on the server, it also keeps a book of how each run ended, for a month.
 
@@ -144,21 +146,22 @@ That lets anybody on this machine decide. With TLS and accounts on both servers,
 mkdir room && tools/certs.sh room                          # or certificates of your own
 (umask 077; printf 'sfandrei:s1\npanel:p1\n' > room/passwords; echo world:w1 > room/sites)
 mosquitto_passwd -U room/passwords; mosquitto_passwd -U room/sites
-export NATS_CERT=room/cert.pem NATS_KEY=room/key.pem NATS_STORE=room/book DESK_PASSWORD=d1 OPERATOR_PASSWORD=o1 VIEWER_PASSWORD=v1
-nats-server -c tools/nats.conf -a 127.0.0.1 &
+export NATS_CERT=room/cert.pem NATS_KEY=room/key.pem NATS_STORE=room/book DESK_PASSWORD=d1 ANA_PASSWORD=a1 BEN_PASSWORD=b1 VIEWER_PASSWORD=v1
+tools/operators.sh ana ben > room/nats.conf               # everybody has a name
+nats-server -c room/nats.conf -a 127.0.0.1 &
 mosquitto -c tools/mosquitto.conf &
 export NATS_CA=room/ca.pem MQTT_CA=room/ca.pem
 MQTT_USER=world MQTT_PASSWORD=w1 ./sfandrei world mqtts://localhost:8884 north=430 east=300 &
 export MQTT_USER=sfandrei MQTT_PASSWORD=s1 NATS_URL=tls://desk:d1@localhost
 HOUR=12 WINDOW_MS=1000 ./sfandrei mqtts://localhost:8883 journal north east
-NATS_CA=room/ca.pem NATS_URL=tls://operator:o1@localhost ./sfandrei ask north yes   # in a second terminal
+NATS_CA=room/ca.pem NATS_URL=tls://ana:a1@localhost ./sfandrei ask north yes   # in a second terminal
 ```
 
 The page then needs both logins:
 
 ```sh
 export NATS_CA=room/ca.pem MQTT_CA=room/ca.pem MQTT_USER=panel MQTT_PASSWORD=p1
-NATS_URL=tls://operator:o1@localhost ./sfandrei panel mqtts://localhost:8883 north east
+NATS_URL=tls://ana:a1@localhost ./sfandrei panel mqtts://localhost:8883 north east
 ```
 
 sfandrei uses port 8883, and the meters and batteries use 8884, each with an account of its own. `tools/nats.conf`, `tools/mosquitto.acl` and `tools/sites.acl` say who may do what. Try them after every change: if the rules forbid an order, `act` says so, but much else is dropped without a word.
@@ -185,7 +188,7 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 
 ## What is checked
 
-- 60 tests: the messages, what the pages show and to whom, where a password may go, what the desk passes on and what it refuses, who is let in when many ask, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
+- 65 tests: the messages, what the pages show and to whom, where a password may go, what the desk passes on and what it refuses, who is let in when many ask, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
 - The forecast against 100 answers of XGBoost itself, to the last bit.
 - `just night`: the whole program against a real Mosquitto and a real NATS server. CI runs it as well.
 - `just storm`: 45 seconds in CI, an hour every night. Three faults came to light while it was written, and each has a test now: a verdict that came late settled the next doubt and had a battery told twice; nobody heard how a run ended if `act` died right then; and with some hundreds of old runs in the journal, `act` took so long to start that its father killed it every time. strigoi 0.5 can tell about all runs in one go, so that start is now about 130 times as fast.
@@ -207,7 +210,7 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 - **News over NATS can be missed.** Core NATS keeps nothing for whoever is away. They can ask.
 - **The book is a convenience.** It can miss a run that ends while `desk` or its server is away. The journal does not.
 - **`act` forgets an ended run after a day.** Whoever wants to keep the chronicle has to copy it.
-- **Whoever has the link to the page can answer** with its login until it ends, and so can every program of the same user.
+- **Whoever has the link to the page can answer** with its login and its name until it ends, and so can every program of the same user.
 - One thread for each site, so at most 20 sites.
 
 ## Development

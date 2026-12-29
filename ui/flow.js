@@ -363,7 +363,7 @@ function closerSite(s, depth, body) {
     }
     if (l) out.push(make('h3', '', 'The battery so far'), facts([['Calls', l.calls], ['Called off', l.refusals], ['Given in all', `${l.kw} kW`]]))
     if (depth.past?.length) {
-      const rows = depth.past.slice(0, 8).map(x => make('tr', '', make('td', '', new Date(x.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })), make('td', '', x.stage), make('td', '', x.kw ? `${x.kw} kW` : '')))
+      const rows = depth.past.slice(0, 8).map(x => make('tr', '', make('td', '', new Date(x.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })), make('td', '', x.stage), make('td', '', x.kw ? `${x.kw} kW` : ''), make('td', '', x.by ? `${x.by} said ${x.stage === 'settled' ? 'yes' : 'no'}` : '')))
       out.push(make('h3', '', 'Earlier runs, from the book of the desk'), make('table', '', make('tbody', '', ...rows)))
     }
     const buttons = ADMIN.filter(a => !a.ghost || haunted).map(a => { const b = button(a.label(s), () => sure(page.sites.find(x => x.name === s.name), a)); b.disabled = shut; return b })

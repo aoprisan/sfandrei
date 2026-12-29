@@ -14,7 +14,7 @@ test "the desk passes on an answer that somebody waits for, word for word as ove
     let yes = "{\"run\":\"north-7\",\"yes\":true}"
     let task = at_desk("asking", 0, "online").read("andrei.north.approval", std.bytes.of_str(yes))
     assert task is .Pass { .. }
-    if task is .Pass { site, out } {
+    if task is .Pass { site, out, .. } {
         assert site == 0 && out.topic == "andrei/north/approval"
         assert sfandrei.decode_request(names(), from(out.topic, out.payload, false)) == .Ok(.Approved(sfandrei.Approval { run: "north-7", yes: true }))
     }
@@ -63,4 +63,23 @@ test "only a haunted desk sends ghosts, and an actor starts over only if somebod
     assert why(ghosts.read("andrei.north.haunt", b"party")) == "no such ghost"
     assert ghosts.read("andrei.north.haunt", b"trap") is .Pass { out, .. } && out.payload == "trap"
     assert sfandrei.is_urgent("andrei.north.approval") && !sfandrei.is_urgent("andrei.north.ask")
+}
+
+test "the desk signs with the name in the subject, whatever the payload says" {
+    let b = at_desk("asking", 0, "online")
+    let forged = b"{\"run\":\"north-7\",\"yes\":true,\"by\":\"ben\"}"
+    let task = b.read("andrei.north.approval.ana", forged)
+    assert task is .Pass { .. }
+    if task is .Pass { out, who, .. } {
+        assert who == "ana" && out.topic == "andrei/north/approval"
+        assert sfandrei.decode_request(names(), from(out.topic, out.payload, false)) == .Ok(.Approved(sfandrei.Approval { run: "north-7", yes: true, by: "ana" }))
+    }
+    // Nobody has checked who this is.
+    assert b.read("andrei.north.approval", forged) is .Pass { out, .. } && !out.payload.contains("ben")
+    let doubt = at_desk("in doubt", 5, "online").read("andrei.north.verdict.ana", b"{\"run\":\"north-7\",\"since\":5,\"happened\":true,\"by\":\"ben\"}")
+    assert doubt is .Pass { out, .. } && out.payload.contains("\"by\":\"ana\"")
+    assert why(b.read("andrei.north.approval.a b", forged)) == "that is no name"
+    assert why(b.read("andrei.north.approval.ana.ben", forged)) == "no such site"
+    // Somebody called `ask` answers like everybody else.
+    assert sfandrei.is_urgent("andrei.north.approval.ask")
 }

@@ -9,7 +9,7 @@ nats_port=$((port + 1000))
 sites_port=$((port + 2000))
 page=http://127.0.0.1:$((port + 3000))
 room() { echo "tls://$1:$1-secret@localhost:$nats_port"; }
-export NATS_STORE="" DESK_PASSWORD=desk-secret OPERATOR_PASSWORD=operator-secret VIEWER_PASSWORD=viewer-secret
+export NATS_STORE="" DESK_PASSWORD=desk-secret ANA_PASSWORD=ana-secret BEN_PASSWORD=ben-secret VIEWER_PASSWORD=viewer-secret
 work=$(mktemp -d)
 NATS_STORE="$work/book"
 broker="" nats="" app="" panel="" world="" ear="" show=""
@@ -33,7 +33,7 @@ say_as() { who=$1; door=$2; shift 2; mosquitto_pub -h localhost -p "$door" --caf
 say() { say_as tester "$port" "$@"; }
 kept() { mosquitto_sub -h localhost -p "$port" --cafile "$work/ca.pem" -u tester -P tester-secret -t "$1" -C 1 -W 5; }
 start_broker() { mosquitto -c "$work/conf" >> "$work/broker" 2>&1 & broker=$!; n=0; until say -t ready -m 1 2>/dev/null; do n=$((n + 1)); [ $n -lt 100 ] || fail "no broker"; sleep 0.05; done; }
-start_nats() { "${NATS_SERVER:-nats-server}" -c tools/nats.conf -a 127.0.0.1 -p "$nats_port" >> "$work/nats" 2>&1 & nats=$!; }
+start_nats() { "${NATS_SERVER:-nats-server}" -c "$work/nats.conf" -a 127.0.0.1 -p "$nats_port" >> "$work/nats" 2>&1 & nats=$!; }
 # $1 asks or answers, and has to be told $2.
 ask() { who=$1; want=$2; shift 2; got=$(NATS_URL=$(room "$who") "$work/sfandrei" ask "$@" 2>&1) || :; note "$who, ask $*: $(echo "$got" | tr '\n' ' ')"; case "$got" in *"$want"*) ;; *) fail "$who, ask $*: no '$want' but: $got";; esac; }
 start_ear() { mosquitto_sub -h localhost -p "$port" --cafile "$work/ca.pem" -u tester -P tester-secret -t 'andrei/+/+' -t andrei/watch -t andrei/act -v >> "$work/seen" & ear=$!; }
@@ -55,6 +55,7 @@ mosquitto_passwd -U "$work/sites"
 : > "$work/log"; : > "$work/seen"; : > "$work/world"; : > "$work/nats"
 command -v "${NATS_SERVER:-nats-server}" > /dev/null || fail "no nats-server"
 tools/certs.sh "$work"
+tools/operators.sh ana ben > "$work/nats.conf"
 export NATS_CA="$work/ca.pem" NATS_CERT="$work/cert.pem" NATS_KEY="$work/key.pem"
 # A run belongs to an hour. One that ends in the middle of this script would confuse only the script.
 [ "$(date +%M)" != 59 ] || { echo "night: waiting for the full hour"; sleep $((61 - $(date +%S | sed 's/^0//'))); }
@@ -96,7 +97,7 @@ until_in "$work/log" "watch: connected" 3
 [ "$(grep -c "draculea: act, life" "$work/log")" = 1 ] || fail "act should not have noticed any of this"
 
 title "The control room's page looks over MQTT, and shows itself to nobody without its key"
-MQTT_USER=panel MQTT_PASSWORD=panel-secret NATS_URL=$(room operator) PANEL_PORT=${page##*:} "$work/sfandrei" panel "mqtts://localhost:$port" north south east 2> "$work/panel" & panel=$!
+MQTT_USER=panel MQTT_PASSWORD=panel-secret NATS_URL=$(room ana) PANEL_PORT=${page##*:} "$work/sfandrei" panel "mqtts://localhost:$port" north south east 2> "$work/panel" & panel=$!
 until_in "$work/panel" "panel: open $page/#"
 key=$(sed -n 's/.*#//p' "$work/panel")
 n=0; until get /api/state | grep -q '"room":"".*"stage":"asking".*"stage":"asking"'; do n=$((n + 1)); [ $n -lt 200 ] || fail "the page does not see the questions: $(get /api/state)"; sleep 0.05; done
@@ -125,7 +126,7 @@ until_in "$work/log" "the actor of east starts over"
 [ "$(code /api/answer -d '{"id":"r2","site":"east","word":"burn","run":"","since":0}')" = 409 ] || fail "the page takes anything"
 
 title "Three hundred questions at once. pricolici sends most of them away, and still lets an answer in"
-crowd=$(python3 tools/crowd.py "localhost:$nats_port" operator operator-secret "$work/ca.pem" 300 east) || fail "crowd: $crowd"
+crowd=$(python3 tools/crowd.py "localhost:$nats_port" ana ana-secret "$work/ca.pem" 300 east) || fail "crowd: $crowd"
 note "$crowd"
 
 title "Yes for north, on the page. The order goes out, and act hangs before it can write that down"
@@ -134,6 +135,8 @@ until_in "$work/world" "battery north: order 1"
 until_in "$work/log" "act, life 1 is over: Death.Silent"
 until_in "$work/log" "strigoi: $run rises again"
 until_in "$work/log" "act: $run: settled"
+[ "$(count "$work/log" "act: $run: ana says yes")" = 1 ] || fail "nobody knows who said yes"
+kept andrei/north/activation | grep -q '"stage":"settled".*"by":"ana"' || fail "act died, and the name with it: $(kept andrei/north/activation)"
 note "the battery's own report settled the doubt: $(kept andrei/north/battery)"
 [ "$(count "$work/world" "battery north")" = 1 ] || fail "the battery was told twice"
 
@@ -142,9 +145,9 @@ until get /api/state | grep -q '"id":"n1","site":"north","run":"'"$run"'","since
 title "The control room's server dies, and nobody else notices. The desk waits for it"
 until_in "$work/log" "vircolac: the control room is there"
 kill -KILL "$nats"; wait "$nats" 2>/dev/null || :
-ask operator "Connection refused" south
+ask ben "Connection refused" south
 start_nats
-n=0; until NATS_URL=$(room operator) "$work/sfandrei" ask south > /dev/null 2>&1; do n=$((n + 1)); [ $n -lt 40 ] || fail "the desk did not come back"; sleep 0.5; done
+n=0; until NATS_URL=$(room ben) "$work/sfandrei" ask south > /dev/null 2>&1; do n=$((n + 1)); [ $n -lt 40 ] || fail "the desk did not come back"; sleep 0.5; done
 [ "$(lives desk)" = 1 ] || fail "the desk should have lived on"
 
 title "Whoever may only look cannot answer, and a stranger cannot even look"
@@ -177,11 +180,21 @@ sleep 0.5
 [ "$(count "$work/log" "act: $other: discharging")" = 0 ] || fail "the device was obeyed"
 [ "$(count "$work/log" ": disconnected")" = "$gone" ] || fail "a device threw a son out"
 
+title "Nobody signs with the name of somebody else, or without one"
+for name in .ana "" .ben.ana; do
+    got=$(python3 tools/sign.py "localhost:$nats_port" ben ben-secret "$work/ca.pem" "andrei.south.approval$name" "{\"run\":\"$other\",\"yes\":true,\"by\":\"ana\"}")
+    case "$got" in *"Permissions Violation"*) ;; *) fail "ben signed with '$name': $got";; esac
+done
+note "the server says: $got"
+sleep 0.5
+[ "$(count "$work/log" "act: $other: discharging")" = 0 ] || fail "a forged name was obeyed"
+
 title "No for south, over NATS: what was reserved is given back"
-ask operator "$other: asking" south
-ask operator "refused: nobody asks that now" north yes
-ask operator "refused: that is not in doubt now" south happened
-ask operator "ok" south no
+ask ben "$other: asking" south
+ask ben "refused: nobody asks that now" north yes
+ask ben "refused: that is not in doubt now" south happened
+ask ben "ok" south no
+until_in "$work/log" "act: $other: ben says no"
 until_in "$work/log" "act: $other: called off"
 until_in "$work/seen" "andrei/south/reservation {\"run\":\"$other\",\"kw\":$(kept andrei/south/activation | sed 's/.*"kw":\([0-9]*\).*/\1/'),\"state\":\"released\"}"
 [ "$(count "$work/world" "battery south")" = 0 ] || fail "the battery of south was told"
@@ -205,7 +218,7 @@ until_in "$work/seen" '"silent":["load","temperature","cloud"]'
 note "transilvania: $(kept andrei/east/forecast)"
 
 title "The desk's book has both runs, for whoever comes later"
-n=0; until get /api/flow | grep -q "\"past\":\[{\"run\":\"$run\",\"kw\":[0-9]*,\"stage\":\"settled\".*\"past\":\[{\"run\":\"$other\",\"kw\":0,\"stage\":\"called off\""; do n=$((n + 1)); [ $n -lt 300 ] || fail "nothing in the book: $(cat "$work/panel") $(tail -n 20 "$work/nats") $(get /api/flow | sed 's/.*"depths"//')"; sleep 0.1; done
+n=0; until get /api/flow | grep -q "\"past\":\[{\"run\":\"$run\",\"kw\":[0-9]*,\"stage\":\"settled\",\"by\":\"ana\".*\"past\":\[{\"run\":\"$other\",\"kw\":0,\"stage\":\"called off\",\"by\":\"ben\""; do n=$((n + 1)); [ $n -lt 300 ] || fail "nothing in the book: $(cat "$work/panel") $(tail -n 20 "$work/nats") $(get /api/flow | sed 's/.*"depths"//')"; sleep 0.1; done
 kept andrei/north/ledger | grep -q '"calls":1,"refusals":0' || fail "the ledger of north: $(kept andrei/north/ledger)"
 kept andrei/south/ledger | grep -q '"calls":0,"refusals":1' || fail "the ledger of south: $(kept andrei/south/ledger)"
 

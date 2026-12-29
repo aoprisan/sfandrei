@@ -96,6 +96,8 @@ priv fn reads(kind: Kind, milli: i64) -> str {
     }
 }
 
+priv fn signed(by: str) -> str { if by.is_empty() { "" } else { "$by says " } }
+
 /// `.None` for a topic that is no news to anybody, and for a payload that is not what this topic has.
 priv fn say(leaf: str, payload: [u8]) -> Option<str> {
     try {
@@ -103,11 +105,11 @@ priv fn say(leaf: str, payload: [u8]) -> Option<str> {
             "forecast" => { let f = std.json.decode_bytes<Forecast>(payload)?; .Some("${f.low} to ${f.high} kW next hour") },
             "need" => { let n = std.json.decode_bytes<Need>(payload)?; .Some(if n.kw == 0 { "nothing is missing" } else { "${n.kw} kW too much" }) },
             "reservation" => { let r = std.json.decode_bytes<Reservation>(payload)?; .Some("${r.kw} kW ${r.state}") },
-            "activation" => { let a = std.json.decode_bytes<Activation>(payload)?; .Some(if a.kw == 0 { a.stage.clone() } else { "${a.stage}, ${a.kw} kW" }) },
+            "activation" => { let a = std.json.decode_bytes<Activation>(payload)?; .Some(a.words()) },
             "discharge" => { let o = std.json.decode_bytes<Order>(payload)?; .Some("discharge ${o.kw} kW") },
             "battery" => { let o = std.json.decode_bytes<Order>(payload)?; .Some("gave ${o.kw} kW") },
-            "approval" => { let a = std.json.decode_bytes<Approval>(payload)?; .Some(if a.yes { "yes" } else { "no" }) },
-            "verdict" => { let v = std.json.decode_bytes<Verdict>(payload)?; .Some(if v.happened { "it happened" } else { "it did not happen" }) },
+            "approval" => { let a = std.json.decode_bytes<Approval>(payload)?; .Some("${signed(a.by)}${if a.yes { "yes" } else { "no" }}") },
+            "verdict" => { let v = std.json.decode_bytes<Verdict>(payload)?; .Some("${signed(v.by)}${if v.happened { "it happened" } else { "it did not happen" }}") },
             "ledger" => { let l = std.json.decode_bytes<Ledger>(payload)?; .Some("${l.calls} ${if l.calls == 1 { "call" } else { "calls" }}, ${l.kw} kW in all") },
             "restart" => .Some("start over"),
             "haunt" => .Some("a ghost"),

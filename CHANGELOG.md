@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+The plant knows who said yes.
+
+**What is new.**
+
+- **Every person can have a login of their own**, and an answer carries its name. The NATS server checks it, `act` writes it into the journal together with the answer, and the pages, `ask` and the desk's book show it ([ADR 0012](docs/adr/0012-who-said-yes.md)). A verdict on a doubt and a restart are signed as well, and the name is in the log.
+- **`tools/operators.sh ana ben`** prints the rules of the NATS server for ana and ben.
+
+**Coming from 0.4.0.**
+
+- **Take the new `tools/nats.conf`, or what `tools/operators.sh` prints, together with the program.** With the old one everybody can still ask, but the server refuses every answer that has a name.
+- **Bring `ask` and `panel` up to date as well**, wherever they run. The new rules refuse the answers of 0.4.0, because those have no name.
+- The journal needs nothing. **Going back is different:** 0.4.0 cannot read a signed answer. It calls that run stuck, and tells no battery.
+
 ## 0.4.0, 29 December 2026
 
 You can watch the plant now, and ask it what if. It still needs Blood 0.0.26. **Read "Coming from 0.3.0" before you upgrade: the servers need new settings.**

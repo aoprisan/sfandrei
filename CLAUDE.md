@@ -19,7 +19,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - `wire.blood`: the MQTT client with an outbox, for all sons. `father.blood`: draculea. `world.blood`: pretend meters and batteries.
 - `model/`: `load.json`, `why.json` and their answers in `*.txt` are made by `train.py`. Never edit them by hand.
 - `tools/night.sh`: the demo and the end-to-end test. `tools/storm.py`: random deaths, short in CI and an hour every night.
-- `tools/show.sh`: the whole haunted plant with its page, to look at. `tools/demo.sh`: the pages with the made-up plant, for the web. `tools/crowd.py`: 300 questions at once, for the night.
+- `tools/show.sh`: the whole haunted plant with its page, to look at. `tools/demo.sh`: the pages with the made-up plant, for the web. `tools/crowd.py` (300 questions at once) and `tools/sign.py` (one request with any subject): for the night. `tools/operators.sh`: the NATS rules with an account for each person.
 - `docs/index.html`: the picture book about the libraries. Change it when a library's features change. It loads nothing from outside, fonts included, and `pages.yml` publishes it from `main`.
 
 ## Rules
@@ -36,6 +36,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - **A verdict names its doubt** with `since`. Any answer may come late or twice.
 - **What `desk` lets in, it answers.** A `Guest` is linear for that. Answers have places of their own (ADR 0008).
 - **Nobody decides anything by the book, the vitals or the ledger** (ADR 0009). They are there to be looked at.
+- **The name of a person comes from the subject and nowhere else** (ADR 0012): the server has checked that one. It goes to disk in the same record as the answer. Never put a token from `NATS_URL` into a subject.
 - **`/whatif` sends nothing** and only asks for weather that the model was trained on (ADR 0011).
 - **Exit code 3 only if another life cannot help** (ADR 0010).
 - **No son waits longer than its beat.** A call to JetStream may take 700 ms, so beat between two of them.

@@ -31,7 +31,7 @@ pub enum Cut {
 
 /// Where a run is, in words for people.
 @derive(Eq, Show)
-pub struct Progress { pub kw: u64, pub stage: str, pub ask: str = "", pub since: i64 = 0, pub over: bool = false, pub steps: Vec<Line> = [] }
+pub struct Progress { pub kw: u64, pub stage: str, pub ask: str = "", pub since: i64 = 0, pub by: str = "", pub over: bool = false, pub steps: Vec<Line> = [] }
 
 /// What a run does to the world.
 @derive(Eq, Show)
@@ -49,20 +49,45 @@ pub fn admit(dir: str, need: Need) needs { std.sys.Fs, std.sys.Clock } fails { s
     let _ = strigoi.step(mut l, "need", .Retry) { => need.kw }?
 }
 
+/// What a person said, as it is on disk. The name is in the same record as the answer, so there is no answer whose name
+/// was lost. Without a name it is a bare `true` or `false`, as all of them were before 0.5.
+@derive(Eq, Show)
+pub struct Answer { pub yes: bool, pub by: str = "" }
+
+@derive(std.Json)
+priv struct Signed { yes: bool, by: str }
+
+impl std.Json for Answer {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        if x.by.is_empty() { std.Json.to_json(x.yes, mut out, mut at) } else { std.Json.to_json(Signed { yes: x.yes, by: x.by.clone() }, mut out, mut at) }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        if at < bytes.len() && bytes[at] == '{' {
+            let s: Signed = std.Json.from_json_at(bytes, mut at, depth)?
+            return Answer { yes: s.yes, by: s.by.clone() }
+        }
+        let yes: bool = std.Json.from_json_at(bytes, mut at, depth)?
+        Answer { yes }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "an answer", found: .Missing } }
+}
+
 /// Takes `run` as far as it gets today. All steps but the last ones are behind it already if it has been
-/// here before.
-pub fn activate(mut l: strigoi.Life, s: Settings, carry_out: Deed -> Sent) -> Progress
+/// here before. `by` becomes whoever said yes or no, also if this ends with a failure.
+pub fn activate(mut l: strigoi.Life, s: Settings, mut by: str, carry_out: Deed -> Sent) -> Progress
     needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt, Cut }
 {
     let kw = strigoi.step(mut l, "need", .Retry) { => fail Cut.Empty }?
     let _ = strigoi.step(mut l, "reserve", .Retry) { => told(carry_out(.Reserve { kw, state: "held" }))?; kw }?
 
     let ask = "Take $kw kW from the battery?"
-    let yes = strigoi.omen_until<bool>(mut l, "approval", ask, later(s.approval), false) catch {
+    let said = strigoi.omen_until<Answer>(mut l, "approval", ask, later(s.approval), Answer { yes: false }) catch {
         strigoi.Halt.Awaiting(_) => return Progress { kw, stage: "asking", ask },
         e => fail e,
     }
-    if !yes {
+    by = said.by.clone()
+    if !said.yes {
         strigoi.unwind(mut l) { l, name =>
             if name == "reserve" { strigoi.undo(mut l, name, .Retry) { held: u64 => told(carry_out(.Reserve { kw: held, state: "released" }))? }? }
             name == "reserve" || name == "need"
@@ -88,7 +113,7 @@ priv fn later(ns: u64) -> std.time.Timestamp needs { std.sys.Clock } { std.time.
 /// What has been said about a run and not been used yet. Only in memory: if we die first, the
 /// report comes again because it is retained, and an answer because the question is still there to be asked.
 @derive(Eq, Show)
-pub struct Word { pub yes: Option<bool> = .None, pub verdict: Option<Verdict> = .None, pub given: Option<u64> = .None }
+pub struct Word { pub yes: Option<Answer> = .None, pub verdict: Option<Verdict> = .None, pub given: Option<u64> = .None }
 
 /// Tells the journal what the world has said. Each answer counts once, and only if the run asks for it.
 priv fn listen(mut l: strigoi.Life, word: Word) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
@@ -115,7 +140,9 @@ pub fn visit(run: str, s: Settings, word: Word, carry_out: Deed -> Sent) -> Prog
     let l = strigoi.rise(s.journal, run)?
     defer strigoi.Life.rest(move l)?
     listen(mut l, word)?
-    let p = advance(mut l, s, carry_out)?
+    let by = ""
+    let p = advance(mut l, s, mut by, carry_out)?
+    p.by = by
     p.steps = [Line { name: d.name.clone(), state: word_for(d.state), began: millis(d.began), ended: millis(d.ended) } for d in l.chronicle()?]
     p
 }
@@ -124,8 +151,8 @@ priv fn millis(t: Option<std.time.Timestamp>) -> i64 { if t is .Some(at) { at.ns
 
 priv fn word_for(state: strigoi.State) -> str { match state { .Started => "started", .Awaiting => "awaiting", .Done => "done", .Settled => "settled" } }
 
-priv fn advance(mut l: strigoi.Life, s: Settings, carry_out: Deed -> Sent) -> Progress needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
-    try { activate(mut l, s, carry_out)? } catch {
+priv fn advance(mut l: strigoi.Life, s: Settings, mut by: str, carry_out: Deed -> Sent) -> Progress needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    try { activate(mut l, s, mut by, carry_out)? } catch {
         Cut.Unsent => {
             // It certainly did not happen, so there is no doubt to settle.
             if is_open(mut l, "discharge")? { l.clear("discharge")? }
@@ -241,6 +268,9 @@ priv fn carry(mut w: Wire, site: str, run: str, haunted: bool, deed: Deed) -> Se
     }
 }
 
+/// For the log. Whether the run was still waiting for it is another question.
+priv fn heard(run: str, by: str, what: str) needs { std.sys.Stdio } { if !by.is_empty() { complain("act", "$run: $by says $what") } }
+
 /// Between the network and the journal. Answers the exit code.
 priv fn run_act(s: Settings, mut w: Wire, signals: std.sys.SignalWatcher) -> u8
     needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Fs, skeyti.Store }
@@ -286,8 +316,14 @@ priv fn run_act(s: Settings, mut w: Wire, signals: std.sys.SignalWatcher) -> u8
                         cases.push(Case { run: need.run.clone(), site: site_of(s.names, need.run) ?? 0, word: Word {}, shown: .None })
                     }
                 },
-                .Ok(.Approved(a)) => if cases.find_index({ c => c.run == a.run }) is .Some(i) { cases[i].word.yes = .Some(a.yes) },
-                .Ok(.Judged(v)) => if cases.find_index({ c => c.run == v.run }) is .Some(i) { cases[i].word.verdict = .Some(v.clone()) },
+                .Ok(.Approved(a)) => if cases.find_index({ c => c.run == a.run }) is .Some(i) {
+                    heard(a.run, a.by, if a.yes { "yes" } else { "no" })
+                    cases[i].word.yes = .Some(Answer { yes: a.yes, by: a.by.clone() })
+                },
+                .Ok(.Judged(v)) => if cases.find_index({ c => c.run == v.run }) is .Some(i) {
+                    heard(v.run, v.by, if v.happened { "that it happened" } else { "that it did not happen" })
+                    cases[i].word.verdict = .Some(v.clone())
+                },
                 .Ok(.Reported(r)) => if site_of(s.names, r.run) is .Some(site) { reports[site] = .Some(r.clone()) },
             }
             owed.push(h)
@@ -315,7 +351,7 @@ priv fn run_act(s: Settings, mut w: Wire, signals: std.sys.SignalWatcher) -> u8
             if ordered { v.orders += 1 } else { v.look = (now() - began) / 1000 }
             c.word = Word {}
             w.state(Outgoing { topic: topic_of(site, "chronicle"), payload: std.json.encode(Chronicle { run: c.run.clone(), steps: p.steps.clone() }) })
-            let shown = Activation { run: c.run.clone(), kw: p.kw, stage: p.stage.clone(), ask: p.ask.clone(), since: p.since }
+            let shown = Activation { run: c.run.clone(), kw: p.kw, stage: p.stage.clone(), ask: p.ask.clone(), since: p.since, by: p.by.clone() }
             if c.shown != .Some(shown.clone()) {
                 complain("act", "${c.run}: ${p.stage}${if p.ask.is_empty() { "" } else { ": ${p.ask}" }}")
                 w.state(Outgoing { topic: topic_of(site, "activation"), payload: std.json.encode(shown) })
