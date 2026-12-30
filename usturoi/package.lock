@@ -1,6 +1,15 @@
 Lock {
   deps: [
     LockedDep {
+      name: "draculea"
+      url: "https://github.com/aoprisan/draculea.git"
+      version: "0.3.1"
+      ref: "refs/tags/v0.3.1"
+      commit: "d627c5eb7523914006ac4a4282a60dd18402f232"
+      hash: "blake3:7e5c2b04b2f565a9b65ffd1b2466a6d39c576ff3b9e3c718b2f64ef241de613e"
+      caps: [.Clock, .Process, .Scheduler, .Stdio]
+    }
+    LockedDep {
       name: "html"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -28,6 +37,14 @@ Lock {
       hash: "blake3:dd5429533e03c4aa85ad3c7c83beb3872366486639333d0cc053d91465b6d7e8"
       path: "pkg/kv"
       caps: [.Fs]
+    }
+    LockedDep {
+      name: "kvisl"
+      url: "https://github.com/aoprisan/kvisl.git"
+      version: "0.2.0"
+      ref: "refs/tags/v0.2.0"
+      commit: "365f1488b917bd0209399cc02b9dfe9c04513fb9"
+      hash: "blake3:dfa754cf1f69477573407ab929f32ceca242fe7572a0d5c29d1a531c2cef30a2"
     }
     LockedDep {
       name: "pricolici"

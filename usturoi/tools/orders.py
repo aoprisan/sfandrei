@@ -5,7 +5,7 @@
 
 NATS_SERVER names the program if it is not on the PATH. Every check has servers of its own, and they run side by side.
 """
-import collections, concurrent.futures, json, os, pathlib, random, shutil, socket, subprocess, tempfile, time, urllib.error, urllib.request
+import collections, concurrent.futures, json, os, pathlib, random, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path(tempfile.mkdtemp(prefix="usturoi-"))
@@ -20,12 +20,16 @@ def port():
         return s.getsockname()[1]
 
 
+sys.path.insert(0, str(HERE / "tools"))
+import rush
+
+
 class Kitchen:
     def __init__(self, name, speed):
         self.dir = WORK / name
         self.dir.mkdir()
         self.env = {**os.environ, "SPEED": str(speed)}
-        self.mqtt, self.nats, self.page = port(), port(), port()
+        self.mqtt, self.nats, self.page, self.entrance = port(), port(), port(), port()
         self.alive = {}
         self.start("mosquitto", MOSQUITTO, "-p", self.mqtt)
         self.start("nats", NATS, "-js", "-sd", self.dir / "js", "-a", "127.0.0.1", "-p", self.nats)
@@ -42,11 +46,17 @@ class Kitchen:
 
     def start(self, name, *args):
         with open(self.dir / f"{name}.log", "a") as log:
-            self.alive[name] = subprocess.Popen([str(a) for a in args], stdout=log, stderr=log, cwd=HERE, env={**self.env, "PORT": str(self.page)})
+            self.alive[name] = subprocess.Popen([str(a) for a in args], stdout=log, stderr=log, cwd=HERE, env={**self.env, "PORT": str(self.page), "DOOR": str(self.entrance)})
 
     def stations(self): self.start("stations", PROGRAM, "stations", f"127.0.0.1:{self.mqtt}")
 
     def kitchen(self): self.start("kitchen", PROGRAM, "kitchen", f"127.0.0.1:{self.mqtt}", f"nats://127.0.0.1:{self.nats}", self.dir / "journal")
+
+    def door(self):
+        """The door, or the next one, and waits until its book is written."""
+        n = self.log("door").count("door: open") if "door" in self.alive else 0
+        self.start("door", PROGRAM, "door", f"nats://127.0.0.1:{self.nats}")
+        self.until(lambda: self.log("door").count("door: open") > n, "the door")
 
     def kill(self, name):
         self.alive[name].kill()
@@ -241,6 +251,132 @@ def cook_again():
         return f"a lost steak was cooked once more, although the button was pressed twice and the kitchen died after it, and the rest was ready within {max(ends) - min(ends)} ms of it"
 
 
+def restarted():
+    """Only the father is started by hand. The kitchen crashes, and later it hangs."""
+    with Kitchen("restarted", 60) as k:
+        def son(): return int(re.findall(r"kitchen, life \d+, pid (\d+)", k.log("kitchen"))[-1])
+        def life(n): k.until(lambda: k.rail()["life"] == n, f"life {n}")
+        ids = [k.order("owl", "steak", "fries", "salad") for _ in range(2)]
+        k.until(lambda: len(k.jobs()) == 2, "two steaks")
+        os.kill(son(), 9)
+        life(2)
+        os.kill(son(), 19)
+        t = time.time()
+        k.until(lambda: "life 2 is over" in k.log("kitchen"), "a kitchen that is killed because it hangs")
+        t = time.time() - t
+        life(3)
+        k.until(lambda: all((k.ticket(i) or {}).get("served") for i in ids), "both orders")
+        assert len(k.jobs()) == 6 and "hangs" not in k.log("kitchen"), k.log("kitchen")
+        last = son()
+        # Without its father the kitchen dies, too, or a new one would find the old one beside it.
+        k.kill("kitchen")
+        k.until(lambda: not k.open(k.page) and not pathlib.Path(f"/proc/{last}/cwd").exists(), "the end of the son", 5)
+        k.kitchen()
+        life(1)
+        k.alive["kitchen"].terminate()
+        assert k.alive["kitchen"].wait(10) == 0
+        return f"one crash and one hang, found after {t:.1f} s, and 6 dishes in 2 orders, none twice; the kitchen dies with its father"
+
+
+def one_hangs():
+    """One order hangs while everything else works: its journal is a pipe that nobody writes to, so opening it takes for ever."""
+    with Kitchen("one_hangs", 200) as k:
+        k.kill("kitchen")
+        bad = k.dir / "journal" / "owl-bad"
+        bad.mkdir()
+        for name in ("CURRENT", "LOCK", "MANIFEST-00000003", "strigoi.tail", "wal-00000002.log"): os.mkfifo(bad / name)
+        k.kitchen()
+        k.until(lambda: "owl-bad hangs" in k.log("kitchen"), "the name of the order that hangs")
+        assert k.rail()["life"] == 1
+        shutil.rmtree(bad)
+        k.until(lambda: k.rail()["life"] == 2, "another life")
+        i = k.order("bat", "salad")
+        k.until(lambda: (k.ticket(i) or {}).get("served"), "an order after that")
+        return "an order that hung was named, and the kitchen was started again although everything else in it worked"
+
+
+def supper():
+    """Three apps at once, one of them far too loud. The door stays fair, and all who were let in get their food."""
+    with Kitchen("supper", 600) as k:
+        k.door()
+        most, stop = [0], threading.Event()
+        def look():
+            while not stop.wait(.1):
+                d = k.rail()["door"]
+                if d: most[0] = max(most[0], d["inside"])
+        watcher = threading.Thread(target=look)
+        watcher.start()
+        try: apps = rush.rush(k.entrance, 12, ["fries", "salad"])
+        finally: stop.set(); watcher.join()
+        ids = [i for inside, _ in apps.values() for i in inside]
+        k.until(lambda: k.rail()["door"]["inside"] == 0, "an empty house")
+        jobs = k.jobs()
+        assert len(jobs) == 2 * len(ids) and {j.split("/")[0] for j in jobs} == set(ids), (len(jobs), len(ids))
+        said = {n: s for n, (_, s) in apps.items()}
+        assert most[0] <= 16 and said["bat"][503] > 20 and set(said["bat"]) == {202, 503}, (most, said)
+        # Each has 3 places of its own. An order stays for 3 or 4 seconds here, so one every 2.5 never needs a fourth.
+        assert said["owl"][503] == said["fox"][503] == 0 and min(len(apps[n][0]) for n in ("owl", "fox")) >= 4, said
+        return f"bat was turned away {said['bat'][503]} times, owl and fox never; {len(ids)} orders were let in, at most {most[0]} at once, and all were cooked"
+
+
+def door_dies():
+    """The house is full. A new door knows that, and an order that comes twice is cooked once."""
+    with Kitchen("door_dies", 60) as k:
+        k.door()
+        def order(app, n): return {"id": f"{app}-{n}", "app": app, "dishes": ["hummus"]}
+        # Nothing is served meanwhile.
+        k.alive["stations"].send_signal(19)
+        try:
+            first = [rush.knock(k.entrance, order("bat", n)) for n in range(12)]
+            assert [s for s, _ in first] == [202] * 9 + [503] * 3 and all(w >= 1 for _, w in first[9:]), first
+            k.kill("door")
+            k.until(lambda: not k.open(k.entrance), "the end of the door's son", 5)
+            k.door()
+            assert "9 in the house" in k.log("door"), k.log("door")
+            assert rush.knock(k.entrance, order("bat", 99))[0] == 503
+            assert rush.knock(k.entrance, order("bat", 3))[0] == 202, "one that is in already"
+            assert rush.knock(k.entrance, order("owl", 1))[0] == 202
+            # The door does not need the kitchen.
+            k.kill("kitchen")
+            assert rush.knock(k.entrance, order("fox", 1))[0] == 202
+            son = int(re.findall(r"door, life 1, pid (\d+)", k.log("door"))[-1])
+            os.kill(son, 19)
+            k.until(lambda: k.log("door").count("door: open") == 3, "another door, because this one hangs")
+        finally: k.alive["stations"].send_signal(18)
+        k.kitchen()
+        k.until(lambda: (k.rail()["door"] or {}).get("inside") == 0, "an empty house", 40)
+        assert len(k.jobs()) == 11
+        k.alive["door"].terminate()
+        assert k.alive["door"].wait(10) == 0
+        return "a full house stayed full for two new doors, orders came in without a kitchen, and 11 were cooked once each"
+
+
+def door_strangers():
+    with Kitchen("door_strangers", 600) as k:
+        k.door()
+        good = {"id": "owl-1", "app": "owl", "dishes": ["salad"]}
+        for want, order, headers in (
+            (415, good, {"Content-Type": "text/plain"}), (421, good, {"Host": "evil.example"}), (403, {**good, "app": "cat"}, None), (400, {**good, "id": "bat-1"}, None),
+            (400, {**good, "id": "owl-../x"}, None), (400, {**good, "dishes": ["cat"]}, None), (400, b"{", None), (400, b"\xff" * 100, None),
+        ):
+            got = rush.knock(k.entrance, order, headers)[0]
+            assert got == want, (got, want, order, headers)
+        try: big = rush.knock(k.entrance, b"[" * 5_000_000)[0]
+        except OSError: big = 413
+        assert big in (400, 413), big
+        # A sign that is not from the door.
+        with socket.create_connection(("127.0.0.1", k.nats), 5) as s:
+            s.recv(4096)
+            s.sendall(b"PUB usturoi.door 3\r\n{}}\r\nPING\r\n")
+        # Without NATS nobody can come in, and it says so at once.
+        k.kill("nats")
+        k.until(lambda: rush.knock(k.entrance, good)[0] == 503, "a door that says no")
+        k.start("nats", NATS, "-js", "-sd", k.dir / "js", "-a", "127.0.0.1", "-p", k.nats)
+        k.until(lambda: rush.knock(k.entrance, good)[0] == 202, "a door that is open again")
+        k.until(lambda: len(k.jobs()) == 1 and k.rail()["door"]["inside"] == 0, "the only good order")
+        return "9 bad orders refused, a no while NATS was away, and a yes afterwards"
+
+
 def ready_or_off():
     with Kitchen("ready_or_off", 200) as k:
         i = k.lose("steak", "salad")
@@ -262,7 +398,7 @@ subprocess.run(["blood", "build", "usturoi.main", "-o", PROGRAM], cwd=HERE, chec
 failed = False
 try:
     with concurrent.futures.ThreadPoolExecutor() as pool:
-        for name, job in {f.__name__: pool.submit(f) for f in (on_time, strange, killed, in_doubt, no_word, dead_station, cook_again, ready_or_off)}.items():
+        for name, job in {f.__name__: pool.submit(f) for f in (on_time, strange, killed, in_doubt, no_word, dead_station, cook_again, restarted, one_hangs, supper, door_dies, door_strangers, ready_or_off)}.items():
             try: print(f"ok      {name}: {job.result()}")
             except Exception as e:
                 failed = True

@@ -1,4 +1,4 @@
-/// A pretend kitchen that times every dish of an order. For now only small trials of the features it will need.
+/// A pretend kitchen that times every dish of an order.
 Package {
     name: "usturoi"
     version: "0.0.0"
@@ -6,6 +6,8 @@ Package {
     toolchain: "0.0.26"
     caps: [.Net, .Clock, .Env, .Process, .Stdio, .Random, .Scheduler, .Fs]
     deps: [
+        Dep { name: "draculea", source: .Git { url: "https://github.com/aoprisan/draculea.git", tag: "v0.3.1" }, caps: [.Clock, .Process, .Scheduler, .Stdio] }
+        Dep { name: "kvisl", source: .Git { url: "https://github.com/aoprisan/kvisl.git", tag: "v0.2.0" } }
         Dep { name: "skeyti", source: .Git { url: "https://github.com/aoprisan/skeyti.git", tag: "v0.3.1" }, caps: [.Net, .Clock, .Fs, .Random] }
         Dep { name: "strigoi", source: .Git { url: "https://github.com/aoprisan/strigoi.git", tag: "v0.7.0", path: "lib" }, caps: [.Fs, .Clock, .Random] }
         Dep { name: "transilvania", source: .Git { url: "https://github.com/aoprisan/transilvania.git", tag: "v0.3.1" } }

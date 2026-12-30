@@ -18,24 +18,27 @@ pub struct Ticket { pub id: str, pub app: str, pub came: i64, pub ready: i64, pu
 
 /// The page's JSON. Times in it are milliseconds since 1970.
 @derive(Eq, Show, std.Json)
-pub struct Rail { pub now: i64, pub speed: i64, pub orders: bool, pub names: Vec<str>, pub stations: Vec<Heat>, pub tickets: Vec<Ticket> }
+pub struct Rail { pub now: i64, pub speed: i64, pub life: u64, pub orders: bool, pub door: Option<Sign>, pub names: Vec<str>, pub stations: Vec<Heat>, pub tickets: Vec<Ticket> }
 
 fn Ticket.over(t: Ticket) -> bool { t.served > 0 || t.off > 0 }
 
 /// Tickets that stay on the rail after their order is over.
 const SERVED: u64 = 6
 
-pub struct Board { heats: Vec<Heat>, jobs: Vec<Vec<Job>>, tickets: Vec<Ticket>, orders: bool, answers: Vec<(str, Answer)> }
+pub struct Board { heats: Vec<Heat>, jobs: Vec<Vec<Job>>, tickets: Vec<Ticket>, orders: bool, door: Option<(Sign, i64)>, answers: Vec<(str, Answer)> }
 
 pub fn Board.new() -> Board {
     let heats: Vec<Heat> = []
     let jobs: Vec<Vec<Job>> = []
     for _s in STATIONS { heats.push(Heat {}); jobs.push([]) }
-    Board { heats, jobs, tickets: [], orders: false, answers: [] }
+    Board { heats, jobs, tickets: [], orders: false, door: .None, answers: [] }
 }
 
 /// Whether orders can reach us.
 pub fn Board.reach(mut b: Board, is: bool) { b.orders = is }
+
+/// What the door told us at `at`.
+pub fn Board.sign(mut b: Board, s: Sign, at: i64) { b.door = .Some((s.clone(), at)) }
 
 /// All that a station says when it is there: it repeats its jobs each time.
 pub fn Board.hear(mut b: Board, station: u64, celsius: f64, since: i64, jobs: Vec<Job>) {
@@ -128,6 +131,9 @@ pub fn Board.forget(mut b: Board, job: str) {
     if b.answers.find_index({ x => x.0 == job }) is .Some(i) { let _old = try b.answers.remove(i) }
 }
 
-pub fn Board.rail(b: Board, now: i64, speed: i64) -> Rail {
-    Rail { now: now / MS, speed, orders: b.orders, names: [s.clone() for s in STATIONS], stations: b.heats.clone(), tickets: b.tickets.clone() }
+pub fn Board.rail(b: Board, now: i64, speed: i64, life: u64) -> Rail {
+    // It tells us three times a second. A sign that is old says nothing.
+    let door: Option<Sign> = .None
+    if b.door is .Some(d) { if now - d.1 < 3000 * MS && d.1 - now < 3000 * MS { door = .Some(d.0.clone()) } }
+    Rail { now: now / MS, speed, life, orders: b.orders, door, names: [s.clone() for s in STATIONS], stations: b.heats.clone(), tickets: b.tickets.clone() }
 }

@@ -118,7 +118,8 @@ function draw() {
 }
 
 function show() {
-  put($('speed'), `One second here is ${state.speed === 60 ? 'a minute' : `${state.speed} seconds`} in the kitchen`)
+  door(state.door)
+  put($('speed'), `One second here is ${state.speed === 60 ? 'a minute' : `${state.speed} seconds`} in the kitchen${state.life > 1 ? `. It was started again ${state.life === 2 ? 'once' : `${state.life - 1} times`}` : ''}`)
   const shelf = $('stations')
   state.names.forEach((name, i) => {
     const s = state.stations[i]
@@ -145,6 +146,26 @@ function show() {
   const open = order.filter(t => !over(t)), bad = open.filter(t => t.bars.some(b => words(b, t, now())[1])).length
   put($('headline'), bad ? `${bad} ${bad === 1 ? 'order needs' : 'orders need'} a look` : open.length ? `${open.length} ${open.length === 1 ? 'order' : 'orders'} on the rail` : 'Nothing on the stove')
   trouble(state.orders ? '' : 'No new orders can come in: the kitchen has no line to its NATS server.')
+}
+
+// Who is in the house, and who was turned away. The letter in a place is the app's first.
+function door(d) {
+  $('door').hidden = !d
+  if (!d) return
+  const free = d.places - d.inside
+  put($('house'), free > 0 ? `The door is open: ${free} of ${d.places} places free` : `The house is full. Apps are told to come back in ${d.wait} s`)
+  const who = d.apps.flatMap(a => Array(a.inside).fill(a.app[0]))
+  while (who.length < d.inside) who.push('·')
+  const row = $('places'), n = Math.min(40, Math.max(d.places, d.inside))
+  while (row.children.length < n) el('li', '', row)
+  while (row.children.length > n) row.lastChild.remove()
+  for (let i = 0; i < n; i++) { row.children[i].className = who[i] ? 'taken' : ''; put(row.children[i], who[i] || '') }
+  d.apps.forEach((a, i) => {
+    const li = $('apps').children[i] || el('li', '', $('apps'))
+    if (!li.children.length) { el('b', '', li); el('span', '', li) }
+    put(li.children[0], a.app)
+    put(li.children[1], `${a.inside} inside, ${a.taken} let in, ${a.refused} turned away`)
+  })
 }
 
 function trouble(text) { put($('alert'), text); $('alert').hidden = !text }

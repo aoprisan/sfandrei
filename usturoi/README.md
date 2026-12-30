@@ -9,30 +9,44 @@ Everything is pretend: the stations are a program, and the training data is made
 ## The first orders
 
 ```sh
-just show      # http://127.0.0.1:8090/ with three orders on the rail
-just orders    # the same with crashes, checked by a script, in about half a minute
+just show      # http://127.0.0.1:8090/ with three orders on the rail, and how to start a rush
+just orders    # the same with crashes, checked by a script, in about half a minute, or a little more
 ```
 
 Both need `mosquitto` and `nats-server`. `usturoi` without arguments says how to start each part by hand.
 
 An app puts an order into a NATS stream. The kitchen asks the model how long each dish takes, writes a plan in which all of them end together, and starts each at its time. The page shows one ticket for each order: hatched is the plan, solid is what happened.
 
+An app can also bring its order to the **door**, `usturoi door NATS`, which answers at once: `202` if it is in, or `503` and when to come back.
+
+```sh
+curl -i -H 'Content-Type: application/json' -d '{"id":"owl-1","app":"owl","dishes":["steak","fries"]}' http://127.0.0.1:8091/order
+```
+
 What holds, and is checked by `tools/orders.py`:
 
 - Every dish of an order starts so that it ends together with the slowest one, and the order is served when the last one is done.
 - When a dish is late, those that did not start yet move with it. While one is lost, they are held back.
 - **No dish is started twice.** The kitchen is killed again and again in the middle of the orders, and goes on with them at once when it is back.
+- **draculea starts the kitchen again when it crashes or hangs.** A hang is found after 5 seconds, or after about 10 if it is a single order or the page that hangs while the rest works.
 - If the kitchen died while it was starting a dish, it asks the station, which knows its jobs by name. A station that was off meanwhile has forgotten, so that dish stays in doubt until a person answers.
 - **A person answers for a dish that is lost or in doubt**, on the page: cook it again, it is ready, or call the order off. Another try is another job, so the station does not take it for a repeat. A button pressed twice counts once, and an answer to an old question is refused.
+- **The door lets 16 orders into the house, and a loud app does not take the places of the others.** pricolici keeps 3 for each of `owl`, `bat` and `fox`, and 1 for orders that did not come through the door. Whoever comes first gets the other 6.
+- Who was let in gets the food, and who was turned away does not. A door that is started again finds the house as full as it was, because an order has its place for as long as the NATS stream has the order.
+- Orders come in while the kitchen is started again. The door is a process of its own, and draculea watches it, too.
 - An order with a dish that is not on the menu is refused, and an order that comes twice is cooked once.
 
 What is missing:
 
+- An order that makes the kitchen hang in every life ends it for all: after 6 lives within a minute the father gives up.
 - A dish that is done cannot wait for one that is cooked again, so it gets cold.
 - An order can only be called off while one of its dishes is lost or in doubt. Its other dishes go on at their stations, and somebody has to throw them away.
-- The kitchen takes 8 orders at once, and nothing restarts it.
+- The kitchen takes 8 orders at once, and the others wait in the order in which they came. So a loud app cannot shut out the others, but it can make them wait longer.
+- The door does not know who is calling: any program on this machine can say that it is `owl`. A website cannot. For real apps it needs a key for each.
+- All who are turned away hear the same time to come back: how long until the next place, if orders go on leaving as in the last 10 seconds. With many of them, most will come back too early.
+- `usturoi order` goes around the door, so more than 16 orders can be in the house.
 - NATS and MQTT run without passwords here, so keep them on this machine.
-- leikari, kvisl, draculea and pricolici have no job in the kitchen yet. pricolici is in a trial.
+- leikari has no job in the kitchen yet.
 
 ## The trials
 
@@ -59,16 +73,20 @@ Measured once, on a shared machine with 4 cores. The numbers are there to see th
 7. **A dish that the model does not know gets a guess anyway:** 65 seconds for dish 99. LightGBM says the same, so it is no fault of transilvania. The kitchen has to refuse such a dish itself.
 8. **A limit that follows latency was no better here.** The kitchen serves 8 at a time. Both limits let through as many orders, but with a fixed limit of 16 half were done within 40 ms, and with Gradient, which went up to 25, within 60 ms. One run each, so it proves little. A fixed limit comes first, and Gradient only if it wins a fair comparison.
 
+The door was built in another way than in the trial, too. A place is taken for as long as an order is in the house, not for one HTTP request, so the door uses pricolici's core and not its HTTP adapter's limiter. The limit is fixed, and nothing is learnt from how long an order takes: that says what was ordered, not how busy the kitchen is. kvisl counts what happens at the door in windows of 10 seconds, but it does not merge the apps: `kvisl.merge` waits for the one whose turn it is, so a quiet app would hold up the others.
+
 Point 2 was built in another way: the kitchen neither sleeps nor waits for an omen. An order goes on in turns, and a recorded step looks for the next one: a dish to start, one that is done, or an answer. An answer comes from the page of the same process, so it needs no omen.
 
 ## Files
 
 - `menu.blood`, `order.blood`, `board.blood`: the menu, the plan of an order, and what the kitchen knows. Pure, tested in `order_tests.blood`.
 - `turn.blood`: what an order does next. Pure, too.
+- `door.blood`: orders over HTTP. `book.blood`: who has a place in the house, and `pace.blood`: the last 10 seconds. Those two are pure.
+- `father.blood`: starts the kitchen or the door, and again. `pulse.blood`: who of its loops still works, asked before every beat. Pure.
 - `cook.blood`: one order as a strigoi run. Starting a dish is the only `.Once` step.
 - `kitchen.blood`: orders from the stream, the Sparkplug host, the page. `stations.blood`: the pretend stations.
 - `ui/`: the page, served on 127.0.0.1 only. Anybody on the machine may look. Answers want the key in the link that the kitchen prints; it is kept in `page.key` in the journal's folder, readable by its owner only.
-- `tools/orders.py`: orders from the app to the page, with crashes. `tools/show.sh`: the kitchen, to look at.
+- `tools/orders.py`: orders from the app to the page, with crashes. `tools/rush.py`: three apps at supper time, one far too loud. `tools/show.sh`: the kitchen, to look at.
 - `trials/`: a program for each trial. `tools/trials.py` runs them, kills and freezes them, and checks the stove.
 - `model/`: `train.py` makes the models and LightGBM's own answers. Do not edit those by hand.
 
