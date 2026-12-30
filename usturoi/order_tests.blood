@@ -53,25 +53,62 @@ test "each try of a dish has a job of its own" {
     assert takes("owl-1/2.3-steak", 60).is_some()
 }
 
+fn turn(p: Plan, s: Vec<Stand>, words: [Word], now: i64) -> Option<Turn> { next_turn(p, s, words, told(4), now) }
+
 test "an order goes on in turns" {
-    let s = stands_of(plan(some_order(), [60, 840, 420, 60], 1000, 5))
-    assert next_turn(s, [.Unknown; 4], told(4), 1004) == .None
-    // A station that is away holds up its own dish only.
-    assert next_turn(s, [.Away, .Unknown, .Unknown, .Unknown], told(4), 1425) == .Some(Turn { what: .Start, course: 1, at: 1425 })
+    // Steak at 1005, fries at 1425, two salads at 1785, all ready at 1845.
+    let p = plan(some_order(), [60, 840, 420, 60], 1000, 5)
+    let s = stands_of(p)
+    assert turn(p, s, [.Unknown; 4], 1004) == .None
+    assert turn(p, s, [.Unknown; 4], 1005) == .Some(Turn { what: .Start, course: 0, at: 1005 })
     apply(mut s, Turn { what: .Start, course: 0, at: 1005 })
-    assert next_turn(s, [.Unknown; 4], told(4), 1100) == .None
-    assert next_turn(s, [.Done, .Unknown, .Unknown, .Unknown], told(4), 1100) == .Some(Turn { what: .Done, course: 0, at: 1100 })
+    let cooks: [Word; 4] = [.Cooking, .Unknown, .Unknown, .Unknown]
+    assert turn(p, s, cooks, 1424) == .None
+    assert turn(p, s, cooks, 1425) == .Some(Turn { what: .Start, course: 1, at: 1425 })
+    // Its station is away, so it waits.
+    assert turn(p, s, [.Cooking, .Away, .Unknown, .Unknown], 1425) == .None
+    assert turn(p, s, [.Done, .Unknown, .Unknown, .Unknown], 1100) == .Some(Turn { what: .Done, course: 0, at: 1100 })
+}
+
+test "those that did not start wait for the late one" {
+    let p = plan(some_order(), [60, 840, 420, 60], 1000, 5)
+    let s = stands_of(p)
+    let cooks: [Word; 4] = [.Cooking, .Unknown, .Unknown, .Unknown]
+    // The steak starts 100 late.
+    apply(mut s, Turn { what: .Start, course: 0, at: 1105 })
+    assert due(p, s, cooks, 1200) == Due { at: 1945, held: false }
+    assert turn(p, s, cooks, 1524) == .None && turn(p, s, cooks, 1525) == .Some(Turn { what: .Start, course: 1, at: 1525 })
+    apply(mut s, Turn { what: .Start, course: 1, at: 1525 })
+    // It takes longer than the model said. The salads follow once it is done, or at the latest when it should be.
+    assert due(p, s, [.Cooking, .Cooking, .Unknown, .Unknown], 2000).at == 2060
+    // An early steak brings nothing forward.
+    assert due(p, s, [.Done, .Cooking, .Unknown, .Unknown], 1600).at == 1945
+    // The steak is lost: nothing starts until somebody knows more.
+    assert turn(p, s, [.Unknown, .Cooking, .Unknown, .Unknown], 1900) == .None && due(p, s, [.Unknown, .Cooking, .Unknown, .Unknown], 1900).held
     let a = told(4)
     a[0] = .Some(.Again)
     // The station has it after all.
-    assert next_turn(s, [.Cooking, .Unknown, .Unknown, .Unknown], a, 1100) == .None
-    let t = next_turn(s, [.Unknown; 4], a, 1100) ?? Turn { what: .Off, course: 9, at: 0 }
-    assert t == Turn { what: .Again, course: 0, at: 1100 }
-    apply(mut s, t)
-    assert s[0] == Stand { tries: 2, start: 1100 }
-    assert next_turn(s, [.Unknown; 4], told(4), 1100) == .Some(Turn { what: .Start, course: 0, at: 1100 })
+    assert next_turn(p, s, [.Cooking, .Cooking, .Unknown, .Unknown], a, 1700) == .None
+    assert next_turn(p, s, [.Unknown, .Cooking, .Unknown, .Unknown], a, 1700) == .Some(Turn { what: .Again, course: 0, at: 1700 })
+    apply(mut s, Turn { what: .Again, course: 0, at: 1700 })
+    assert s[0] == Stand { tries: 2 }
+    let left: [Word; 4] = [.Unknown, .Cooking, .Unknown, .Unknown]
+    assert turn(p, s, left, 1700) == .Some(Turn { what: .Start, course: 0, at: 1700 })
+    apply(mut s, Turn { what: .Start, course: 0, at: 1700 })
+    assert turn(p, s, [.Cooking, .Done, .Unknown, .Unknown], 1950) == .Some(Turn { what: .Done, course: 1, at: 1950 })
+    apply(mut s, Turn { what: .Done, course: 1, at: 1950 })
+    assert turn(p, s, cooks, 2479) == .None && turn(p, s, cooks, 2480) == .Some(Turn { what: .Start, course: 2, at: 2480 })
     a[0] = .Some(.Off)
-    assert next_turn(s, [.Done; 4], a, 1100) == .Some(Turn { what: .Off, course: 0, at: 1100 })
+    assert next_turn(p, s, [.Done; 4], a, 2100) == .Some(Turn { what: .Off, course: 0, at: 2100 })
+}
+
+test "a short dish that is cooked again waits for the long one" {
+    let p = plan(some_order(), [60, 840, 420, 60], 1000, 5)
+    let s = stands_of(p)
+    apply(mut s, Turn { what: .Start, course: 0, at: 1005 })
+    apply(mut s, Turn { what: .Start, course: 2, at: 1100 })
+    apply(mut s, Turn { what: .Again, course: 2, at: 1200 })
+    assert turn(p, s, [.Cooking, .Unknown, .Unknown, .Unknown], 1200) == .None
 }
 
 test "only a question that is open takes an answer, and only one" {

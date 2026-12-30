@@ -212,17 +212,20 @@ def dead_station():
         k.until(lambda: k.ticket(i) and k.ticket(i)["bars"][0]["stage"] == "cooking", "the steak")
         k.kill("stations")
         k.until(lambda: not any(s["alive"] for s in k.rail()["stations"]), "the news", 3)
-        k.until(lambda: k.ticket(i)["bars"][1]["stage"] == "away", "fries that wait for their station")
+        late = k.ticket(i)["bars"][1]["start"]
         k.stations()
-        k.until(lambda: [b["stage"] for b in k.ticket(i)["bars"]] == ["lost", "cooking"], "fries, and a lost steak")
-        k.jobs()
-        return "noticed; the steak counts as lost and is not started again, and the fries waited for their station"
+        k.until(lambda: [b["stage"] for b in k.ticket(i)["bars"]] == ["lost", "held"], "a lost steak, and fries that are held")
+        k.until(lambda: k.rail()["now"] > late + 1000, "the time of the fries")
+        assert len(k.jobs()) == 1, k.jobs()
+        return "noticed; the steak counts as lost and is not started again, and the fries are held back"
 
 
 def cook_again():
     with Kitchen("cook_again", 200) as k:
-        i = k.lose("steak", "salad")
+        i = k.lose("steak", "fries", "salad")
         job = k.bar(i, "steak")["job"]
+        # Long enough for the fries to be late, too.
+        time.sleep(2.5)
         assert k.answer(job, "Again", "0" * 32) == 401 and k.answer("owl-1/1-steak", "Again") == 409 and k.answer(job, "Burn") == 400
         # Pressed twice, and the kitchen dies right after it.
         assert k.answer(job, "Again") == 202 and k.answer(job, "Again") == 409
@@ -233,7 +236,9 @@ def cook_again():
         mode = (k.dir / "journal" / "page.key").stat().st_mode & 0o777
         steaks = [x for x in k.jobs() if "steak" in x]
         assert steaks == [job, job.replace("/1-", "/1.2-")] and k.bar(i, "steak")["tries"] == 2 and mode == 0o600, (steaks, oct(mode))
-        return "a lost steak was cooked once more, although the button was pressed twice and the kitchen died after it"
+        ends = [b["ended"] for b in k.ticket(i)["bars"]]
+        assert max(ends) - min(ends) < 1000 and min(ends) - k.ticket(i)["ready"] > 2000, (ends, k.ticket(i)["ready"])
+        return f"a lost steak was cooked once more, although the button was pressed twice and the kitchen died after it, and the rest was ready within {max(ends) - min(ends)} ms of it"
 
 
 def ready_or_off():

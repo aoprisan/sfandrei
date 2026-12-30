@@ -19,7 +19,8 @@ An app puts an order into a NATS stream. The kitchen asks the model how long eac
 
 What holds, and is checked by `tools/orders.py`:
 
-- Every dish of an order starts at its time, and the order is served when the last one is done.
+- Every dish of an order starts so that it ends together with the slowest one, and the order is served when the last one is done.
+- When a dish is late, those that did not start yet move with it. While one is lost, they are held back.
 - **No dish is started twice.** The kitchen is killed again and again in the middle of the orders, and goes on with them at once when it is back.
 - If the kitchen died while it was starting a dish, it asks the station, which knows its jobs by name. A station that was off meanwhile has forgotten, so that dish stays in doubt until a person answers.
 - **A person answers for a dish that is lost or in doubt**, on the page: cook it again, it is ready, or call the order off. Another try is another job, so the station does not take it for a repeat. A button pressed twice counts once, and an answer to an old question is refused.
@@ -27,7 +28,7 @@ What holds, and is checked by `tools/orders.py`:
 
 What is missing:
 
-- The plan does not change when a dish starts late or is cooked again. The other dishes keep their time and get cold.
+- A dish that is done cannot wait for one that is cooked again, so it gets cold.
 - An order can only be called off while one of its dishes is lost or in doubt. Its other dishes go on at their stations, and somebody has to throw them away.
 - The kitchen takes 8 orders at once, and nothing restarts it.
 - NATS and MQTT run without passwords here, so keep them on this machine.
