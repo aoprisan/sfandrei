@@ -96,3 +96,10 @@ pub fn Atlas.body(a: Atlas, who: str) -> Option<Body> {
     let .Some(k) = a.regions[i].find(who) else { return .None }
     .Some(a.regions[i].bodies[k].clone())
 }
+
+/// Where somebody stands, asleep or not. Who has never done anything on the map stands where newcomers begin.
+pub fn Atlas.stands(a: Atlas, g: Game, who: str) -> (u64, u64) {
+    if a.body(who) is .Some(b) { return (b.x, b.y) }
+    if a.asleep.lookup(who) is .Some(b) { return (b.x, b.y) }
+    (milli(g.home_x), milli(g.home_y))
+}

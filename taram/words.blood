@@ -38,7 +38,9 @@ pub struct Command {
 @derive(Eq, Show, std.Json)
 pub enum Ask {
     Join { who: str, claim: str },
-    Do { who: str, command: Command },
+    /// `seen` is the kind of place where the world has seen the player, or empty if nobody has looked. The gate always says it. Without it a
+    /// program answers for this, and nothing is asked.
+    Do { who: str, command: Command, seen: Option<str> = .None },
     Me { who: str },
     Market { good: str },
     Wagers,
@@ -62,6 +64,8 @@ pub struct Gift { pub who: str, pub id: str, pub coins: u64 = 0, pub goods: Vec<
 pub enum Wish {
     Do { who: str, command: Command },
     Where { who: str },
+    /// Whether a player is at a place of this kind.
+    At { who: str, kind: str },
     See { x: u64, y: u64 },
     // Only for programs.
     /// Puts a thing at a place, from wherever it was. `speed` is in thousandths of a tile a second.
@@ -89,6 +93,18 @@ pub fn is_id(s: str) -> bool {
 
 /// Whether the world does this. Everything else is for the bank.
 pub fn Command.is_worldly(c: Command) -> bool { c.act == "walk" || c.act == "gather" }
+
+/// The kind of place where this has to be done, or nothing.
+pub fn Command.place(c: Command, g: Game) -> str {
+    if c.act == "buy" || c.act == "sell" { return g.market.clone() }
+    if c.act == "make" { if g.recipe(c.recipe) is .Some(i) { return g.recipes[i].at.clone() } }
+    ""
+}
+
+/// The bank does not know where anybody is. With this status it asks the gate to find out.
+pub const WHERE_ARE_THEY: u64 = 428
+@derive(Eq, Show, std.Json)
+pub struct Bound { pub place: str }
 
 /// The letter to the player's wallet, or what is wrong. A good or a wager that does not exist never becomes a letter: that would make an
 /// actor for it.

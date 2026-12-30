@@ -51,7 +51,7 @@ fn Vault.answer(mut v: Vault, a: Ask) -> Reply needs { std.sys.Fs, std.sys.Clock
             let w = v.wallet(who)? ?? Wallet {}
             if w.claim == claim { yes(200, mine(w)) } else { no(409, "somebody has this name") }
         },
-        .Do { who, command } => {
+        .Do { who, command, seen } => {
             let .Some(w) = v.wallet(who)? else { return no(404, "join first") }
             // Every letter costs room on the disk for good, so none is sent for what is known already.
             if w.receipt(command.id).is_some() { return v.outcome(who, command.id)? }
@@ -60,6 +60,9 @@ fn Vault.answer(mut v: Vault, a: Ask) -> Reply needs { std.sys.Fs, std.sys.Clock
                 if !v.market(command.good)?.has(who, command.order) { return no(409, "there is no such offer any more") }
             } else if w.receipts.len() >= RECEIPTS && !w.receipts.any({ r => r.state != .Working }) { return no(409, "too much of yours is open: take something back first") }
             let letter = match command.letter(v.game, v.wagers) { .Ok(l) => l.clone(), .Err(why) => return why.clone() }
+            // After the receipt: who asks again how it went may have walked on. And before the letter, so that the id is still free.
+            let place = command.place(v.game)
+            if place != "" && seen is .Some(kind) && kind != place { return yes(WHERE_ARE_THEY, Bound { place }) }
             v.say(wallet_of(who), "c:${command.id}", letter)?
             v.outcome(who, command.id)?
         },

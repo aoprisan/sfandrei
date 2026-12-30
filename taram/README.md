@@ -32,15 +32,15 @@ curl -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"i
 | `POST /act/cancel` | `good`, `order`: the id of the offer |
 | `POST /act/bet` | `wager`, `pick` (from 0), `stake` |
 | `GET /me` | coins, goods, and how the last 64 commands went |
-| `GET /region/X/Y`, `/market/GOOD`, `/wagers` | what everybody may see, without a key |
+| `GET /region/X/Y` (with its places), `/market/GOOD`, `/wagers` | what everybody may see, without a key |
 
-**Every command but `walk` has an `id` that you choose. After 503, 504 or no answer at all, send the same again:** it happens once. An id is good for a week. After 429 you were too fast: a player has 4 commands a second that are written down, and 20 others. `200` is done, `202` under way, `409` refused, and `/me` tells how it ended.
+**Every command but `walk` has an `id` that you choose. After 503, 504 or no answer at all, send the same again:** it happens once. An id is good for a week. After 429 you were too fast: a player has 4 commands a second that are written down, and 20 others. `200` is done, `202` under way, `409` refused, and `/me` tells how it ended. If it was refused only because you are at the wrong place, the answer says where the next one is, and the same id still works there.
 
 The same news comes over MQTT, always as the whole state of a topic and retained: `taram/land/X/Y`, `taram/market/GOOD`, `taram/bar/GOOD` (prices in spans of 10 seconds), `taram/wager/ID`. Nothing comes in that way.
 
 ## Your own game
 
-1. Write a game file. `taram` says what is wrong with it.
+1. Write a game file. `taram` says what is wrong with it. [`valley.json`](games/valley.json) is a second one, with **places**: planks are made only at a sawmill and traded only at the market. `at` in a recipe and `market` name the kind of place, and there may be several of a kind. Without them everything goes anywhere, as in the meadow.
 2. For everything else write a program in any language that can speak NATS. It sends JSON to `taram.bank` and `taram.world`, as [`words.blood`](words.blood) describes, and `taram ask` does the same from a shell:
 
 ```sh
@@ -103,6 +103,7 @@ players ─HTTP─▶ gate ─NATS─▶ world ──JetStream──▶ bank
 - **The money adds up.** 24 players do whatever they like while all five programs are killed, 17 times in all. After every death, and at the end, all coins in wallets, markets, wagers and the treasury are as many as there were at the start, and of each good there is as much as was made less what was used up.
 - **A command that is sent again does nothing again.** At the end of that run the last ones are all sent a second time, and no wallet changes.
 - **The news tells the same story as the wallets.** After that run its numbers have no gap, and each player has as much stone as the news says. Everybody who sold something to the merchant was greeted once, whoever died when.
+- In a game with places nobody makes or trades anything elsewhere, and a new life of the world has not forgotten who stands where. Whatever is tied to no place works without the world.
 - A budget pays what is in it and no coin more. If the stream is gone, the bank goes on, and the news waits for a new one.
 - What was picked while the bank is away waits, through a crash of NATS as well, and comes in once.
 - A program that hangs is replaced, after 5 seconds.
@@ -125,6 +126,7 @@ Money rules that a player may want to know: an offer is paid when it is made, an
 - **The bank's folder grows**, by 3 to 7 KB for each command that is written down. Ids are forgotten after a week, old wagers and players never, and nobody measured what the folder comes to in the end.
 - **Many false players can still be a nuisance.** They can fill a wager, which takes 500 bets, and crowd the place where newcomers begin, which takes 500 bodies. It costs them stakes, and gives them nothing.
 - **Where everybody stands is worth less than money**: it is written every 2 seconds, and what a patch had left can be up to that old after a crash.
+- **A place counts only for players.** Programs speak to the bank directly, so a merchant trades from nowhere. And only the moment of the command counts: an offer stays in the book when its owner walks away.
 - A map without walls: everybody walks straight ahead, and through everybody else.
 - MQTT without TLS, so a password for it goes only to a server on this machine.
 - The derby's model has learned from races that a script made up by the same rules. It shows that a model fits in, not that it knows anything about beasts.

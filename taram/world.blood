@@ -123,6 +123,7 @@ fn serve(b: Boxes, atlas: std.sync.Mutex<Atlas>, g: Game, c: vircolac.nats.Clien
     match w {
         .Do { who, command } => serve_player(b, atlas, g, c, who, command),
         .Where { who } => match (atlas.with { a => a.body(who) }) { .Some(x) => yes(200, x.going()), .None => no(404, "they are not on the map") },
+        .At { who, kind } => { let (x, y) = atlas.with { a => a.stands(g, who) }; g.stands_at(kind, x, y) },
         .See { x, y } => {
             if x >= g.land.wide || y >= g.land.high { return no(404, "there is no such region") }
             let i = y * g.land.wide + x

@@ -61,6 +61,12 @@ Players and programs speak to the bank in the same words, and only some of them 
 
 usturoi found no gain in a limit that follows latency. Here nobody tried, so it is the simpler one. Places are kept for money, because a player who cannot walk waits, and one whose bet does not come through before the close is wronged.
 
+## Places
+
+The bank has the rules and does not know where anybody is. The world knows that and nothing of money. So the gate goes between them: it brings the command to the bank, the bank says that it belongs to a sawmill, the world says whether the player is at one, and the gate brings the command again with that. Two more questions, but only for what is tied to a place. Asking the world first would have been simpler, and nobody could have traded anywhere without it.
+
+The bank looks for the receipt before the place, or somebody who asks again after walking on would hear a no for what was done. It looks at the place before it writes a letter, so a no for the way leaves the id free.
+
 ## A wager is paid with one letter for each player
 
 It was one for each bet, up to 10,000 of them. Measured, 3000 took more than a second, so a full wager would have come close to the 5 seconds after which the father takes a bank for dead.

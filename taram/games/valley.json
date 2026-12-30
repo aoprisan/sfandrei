@@ -1,0 +1,25 @@
+{
+  "name": "valley",
+  "land": {"wide": 2, "high": 2, "size": 32},
+  "home_x": 32, "home_y": 32,
+  "speed": 8000,
+  "goods": ["wood", "plank", "fish", "stew"],
+  "patches": [
+    {"kind": "tree", "good": "wood", "x": 36, "y": 30, "most": 30, "regrow_ms": 3000},
+    {"kind": "tree", "good": "wood", "x": 10, "y": 12, "most": 60, "regrow_ms": 2000},
+    {"kind": "pond", "good": "fish", "x": 50, "y": 52, "most": 20, "regrow_ms": 4000}
+  ],
+  "places": [
+    {"kind": "sawmill", "x": 20, "y": 32, "reach": 3},
+    {"kind": "sawmill", "x": 56, "y": 10, "reach": 3},
+    {"kind": "market", "x": 32, "y": 44, "reach": 5}
+  ],
+  "market": "market",
+  "recipes": [
+    {"name": "saw", "at": "sawmill", "takes": [{"good": "wood", "n": 2}], "gives": [{"good": "plank", "n": 3}], "fee": 1, "seconds": 2},
+    {"name": "cook", "takes": [{"good": "fish", "n": 2}, {"good": "wood", "n": 1}], "gives": [{"good": "stew", "n": 1}], "seconds": 4}
+  ],
+  "supply": 1000000,
+  "welcome": 200,
+  "rake": 500
+}

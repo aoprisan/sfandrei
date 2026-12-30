@@ -24,7 +24,7 @@ def port():
 
 
 class Realm:
-    def __init__(self, name, *roles, betting=4, roles_later=()):
+    def __init__(self, name, *roles, betting=4, roles_later=(), game=GAME):
         self.dir = WORK / name
         self.dir.mkdir()
         self.mqtt, self.nats, self.door = port(), port(), port()
@@ -36,8 +36,8 @@ class Realm:
         self.how = {
             "mosquitto": [MOSQUITTO, "-c", self.dir / "mosquitto.conf"],
             "nats": [NATS, "-js", "-sd", self.dir / "js", "-a", "127.0.0.1", "-p", self.nats],
-            "bank": [PROGRAM, "bank", m, n, GAME, self.dir / "vault"],
-            "world": [PROGRAM, "world", m, n, GAME, self.dir / "map.json"],
+            "bank": [PROGRAM, "bank", m, n, game, self.dir / "vault"],
+            "world": [PROGRAM, "world", m, n, game, self.dir / "map.json"],
             "gate": [PROGRAM, "gate", n, self.door, self.dir / "secret"],
             "derby": [PROGRAM, "derby", n, HERE / "model" / "win.txt", betting],
             "merchant": [PROGRAM, "merchant", n, STALL],
@@ -573,7 +573,51 @@ def budgets():
         return "a budget paid what was in it and no coin more, twice asked was once paid, and buying back from the merchant cost something, and news waited for a stream that was gone"
 
 
-ALL = (a_day, budgets, outsiders, strangers, killed, hangs, late_gifts, borders, races, void)
+def places():
+    """A game in which planks are made at a sawmill and sold at the market, and nowhere else."""
+    with Realm("places", game=HERE / "games" / "valley.json") as r:
+        ana, bob = Player(r, "ana"), Player(r, "bob")
+        r.rich("ana", wood=10), r.rich("bob", fish=2, wood=1)
+        def go(p, x, y):
+            assert p.act("walk", x=x, y=y)[0] == 202
+            r.until(lambda: r.ask("world", {"Where": {"who": p.name}})[1]["x"] == x * 1000 + 500 and r.ask("world", {"Where": {"who": p.name}})[1]["y"] == y * 1000 + 500, "the end of a walk")
+        saw = {"id": "saw-1", "recipe": "saw", "n": 2}
+        code, why = r.http("/act/make", saw, ana.key)
+        assert code == 409 and "20, 32" in why["why"], (code, why)
+        code, why = r.http("/act/sell", {"id": "s", "good": "wood", "n": 1, "price": 5}, bob.key)
+        assert code == 409 and "32, 44" in why["why"] and bob.me()["receipts"] == [], (code, why)
+        # What the file ties to no place works anywhere.
+        assert bob.act("make", recipe="cook")[0] in (200, 202)
+        assert [r.http(f"/region/{x}/1")[1]["places"] for x in (0, 1)] == [[{"kind": "sawmill", "x": 20, "y": 32, "reach": 3}], [{"kind": "market", "x": 32, "y": 44, "reach": 5}]]
+        go(ana, 20, 30)
+        # The same id, which was refused only for the way, and once more after leaving.
+        assert ana.sure("/act/make", saw, ana.key)[0] in (200, 202)
+        go(ana, 32, 42), go(bob, 34, 44)
+        r.until(lambda: ana.goods() == {"wood": 6, "plank": 6}, "the planks")
+        said = ana.sure("/act/make", saw, ana.key)
+        assert said[0] == 200 and ana.goods() == {"wood": 6, "plank": 6}, (said, ana.goods())
+        assert ana.act("sell", good="plank", n=6, price=10)[0] == 202 and bob.act("buy", good="plank", n=2, price=10)[0] == 200
+        offer = ana.done[-1][1]["id"]
+        # A new life of the world has not forgotten who stands where. Without any world nobody trades here, but everybody can take back.
+        time.sleep(2.2)
+        r.kill_son("world")
+        assert bob.act("buy", good="plank", n=1, price=10)[0] == 200
+        last = r.son("world")
+        r.kill("world")
+        r.until(lambda: not pathlib.Path(f"/proc/{last}/cwd").exists(), "the end of the son", 5)
+        said = r.http("/act/buy", {"id": "b9", "good": "plank", "n": 1, "price": 10}, bob.key)
+        assert said[0] in (503, 504), said
+        assert ana.act("cancel", good="plank", order=offer)[0] == 200 and ana.goods() == {"wood": 6, "plank": 3}, (ana.done[-1], ana.goods())
+        # A program is not on the map, and answers for itself.
+        assert r.ask("bank", {"Do": {"who": "ana", "command": {"id": "p1", "act": "sell", "good": "plank", "n": 1, "price": 9}}})[0] == 202
+        r.audit()
+    with Realm("no_places", "bank", "gate") as r:
+        ana = Player(r, "ana")
+        assert ana.act("buy", good="wood", n=1, price=1)[0] == 202, "a game without places trades without a world"
+    return "planks only at a sawmill, trade only at the market, a no says where the next one is and leaves the id free, and a game without places needs no world to trade"
+
+
+ALL = (a_day, places, budgets, outsiders, strangers, killed, hangs, late_gifts, borders, races, void)
 
 if __name__ == "__main__":
     subprocess.run(["blood", "build", "taram.main", "-o", PROGRAM], cwd=HERE, check=True, stdout=subprocess.DEVNULL)
