@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.1, 30 December 2026
+
+All eight libraries move to their releases for Blood 0.0.28: skeyti 0.3.3, kvisl 0.2.2, leikari 0.2.2, transilvania 0.3.3, strigoi 0.7.2, draculea 0.3.3, pricolici 0.2.3 and vircolac 0.16.1. The applications do the same as in 0.12.0.
+
+**How it was tested.** The unit tests of all three applications, and their checks with real servers.
+
 ## 0.12.0, 30 December 2026
 
 All three applications move to Blood 0.0.28. They do the same as in 0.11.0, and no code had to change. The eight libraries stay at their versions for 0.0.27, which work with 0.0.28 as they are.
