@@ -22,6 +22,7 @@ function words(b, t, at) {
   switch (b.stage) {
     case 'waits': return [at < b.start ? `starts in ${secs(b.start - at)}` : 'starts now', false]
     case 'held': return ['held back', false]
+    case 'queued': return ['waits for a burner', false]
     case 'starts': return ['told the station', false]
     case 'cooking': return [`cooks, ${secs((b.began || b.start) + b.takes - at)} to go`, false]
     case 'answered': return ['told the kitchen', false]
@@ -122,11 +123,11 @@ function show() {
   put($('speed'), `One second here is ${state.speed === 60 ? 'a minute' : `${state.speed} seconds`} in the kitchen${state.life > 1 ? `. It was started again ${state.life === 2 ? 'once' : `${state.life - 1} times`}` : ''}`)
   const shelf = $('stations')
   state.names.forEach((name, i) => {
-    const s = state.stations[i]
+    const s = state.stations[i], line = state.tickets.flatMap(t => t.bars).filter(b => b.station === name && b.stage === 'queued').length
     const li = shelf.children[i] || el('li', '', shelf)
     if (!li.children.length) { put(el('b', '', li), name); el('span', '', li) }
     li.className = !s.alive ? 'gone' : s.cooking ? 'hot' : ''
-    put(li.children[1], !s.alive ? 'no word from it' : `${Math.round(s.celsius)} °C, ${s.cooking ? `${s.cooking} cooking` : 'free'}`)
+    put(li.children[1], !s.alive ? 'no word from it' : `${Math.round(s.celsius)} °C, ${s.cooking ? `${s.cooking} of ${state.burners[i]} cooking` : 'free'}${line ? `, ${line} ${line === 1 ? 'waits' : 'wait'}` : ''}`)
   })
   const ids = new Set(state.tickets.map(t => t.id))
   for (const [id, c] of cards) if (!ids.has(id)) { c.li.remove(); cards.delete(id) }

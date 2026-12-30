@@ -73,6 +73,10 @@ fn stations(at: skeyti.Place, speed: i64) needs { std.sys.Net, std.sys.Dns, std.
                     if pans[s].any({ p => p.job == job }) { std.sys.Stdio.eprintln("$device: $job again"); continue }
                     let .Some(ns) = takes(job, speed) else { continue }
                     std.sys.Stdio.eprintln("$device: $job")
+                    let cooking: u64 = 0
+                    for p in pans[s] { if p.until > std.sys.Clock.wall().ns { cooking += 1 } }
+                    // A pretend one cooks it all the same, and tells.
+                    if cooking >= BURNERS[s] { std.sys.Stdio.eprintln("$device: too full") }
                     pans[s].push(Pan { job: job.clone(), until: std.sys.Clock.wall().ns + ns })
                     if pans[s].len() > KEPT { let _old = try pans[s].remove(0) }
                     news = true

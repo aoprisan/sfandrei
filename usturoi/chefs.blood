@@ -1,0 +1,91 @@
+/// One leikari actor for each station. It alone gives away the station's burners, so two orders cannot take the same one.
+///
+/// ```text
+/// orders ─▶ Want ─┐
+///                 ├─▶ mailbox ─▶ [chef] ─▶ yes or no
+/// host ─▶ Heard ──┘
+/// ```
+namespace usturoi
+
+enum ChefMsg {
+    /// May this dish start?
+    Want { job: str, to: std.sync.Sink<bool> },
+    /// What the station says. `since` is when it was switched on.
+    Heard { since: i64, jobs: Vec<Job> },
+}
+
+/// Longer than an actor ever needs, and shorter than `STUCK`.
+const REPLY_IN: i64 = 500
+
+/// Who to ask for a burner. False is also the answer if nobody answers: then the dish asks again.
+shareable service Chefs {
+    fn may(station: u64, job: str) -> bool
+    fn hear(station: u64, since: i64, jobs: Vec<Job>)
+}
+
+/// One mailbox for each chef.
+struct Boxes { all: Vec<std.sync.Channel<ChefMsg>> }
+
+fn Boxes.new() -> Boxes {
+    let all = Vec.new_linear<std.sync.Channel<ChefMsg>>()
+    // Room for one dish of each order, and a few reports.
+    for _s in STATIONS { all.push_linear(std.sync.Channel.new(2 * PLACES)) }
+    Boxes { all: move all }
+}
+
+fn chefs_group() -> leikari.Group { leikari.Group.new(.OneForOne, leikari.Policy {}, STATIONS.len()) }
+
+fn Boxes.may(b: Boxes, station: u64, job: str) -> bool {
+    match move leikari.ask(b.all.view_linear()[station], std.time.millis(REPLY_IN), { move to => ChefMsg.Want { job: job.clone(), to: move to } }) {
+        .Ok(yes) => yes,
+        .Err(.Undelivered { msg }) | .Err(.Full { msg }) => { drop_msg(move msg); false },
+        .Err(.NoReply) | .Err(.Timeout) => false,
+    }
+}
+
+fn Boxes.hear(b: Boxes, station: u64, since: i64, jobs: Vec<Job>) {
+    // The next report says everything again.
+    match move b.all.view_linear()[station].try_send(ChefMsg.Heard { since, jobs: jobs.clone() }) {
+        .Ok(_) => (),
+        .Err(.Full { item }) | .Err(.Closed { item }) => drop_msg(move item),
+    }
+}
+
+fn drop_msg(move m: ChefMsg) { match move m { .Want { to, .. } => std.sync.Sink.release(move to), .Heard { .. } => () } }
+
+struct Chef { burners: Burners, since: i64 = 0 }
+
+/// The chef of station number `i`, until its mailbox is closed.
+fn work(g: leikari.Group, b: Boxes, i: u64) -> leikari.Exit needs { std.sys.Clock } {
+    g.run(i, b.all.view_linear()[i], { => Chef { burners: Burners.new(BURNERS[i], std.sync.wait_clock_ns()) } }, { (mut c: Chef, move m: ChefMsg) -> leikari.Step =>
+        match move m {
+            .Want { job, to } => leikari.answer(move to, c.burners.want(job, std.sync.wait_clock_ns())),
+            .Heard { since, jobs } => {
+                if c.since != 0 && c.since != since {
+                    // It was off, and nothing that we know about it holds any more. leikari gives us a new head.
+                    let _again = g.restart(i)
+                } else {
+                    c.since = since
+                    c.burners.report(jobs)
+                }
+            },
+        }
+        leikari.Step.Continue
+    })
+}
+
+layer Chefs.Of(b: Boxes): Chefs {
+    fn may(station: u64, job: str) -> bool { b.may(station, job) }
+    fn hear(station: u64, since: i64, jobs: Vec<Job>) { b.hear(station, since, jobs) }
+}
+
+/// A chef that has been at one message for too long.
+fn stuck_chef(g: leikari.Group) -> Option<str> {
+    let busy = g.busy(std.time.nanos(STUCK))
+    if busy.is_empty() { .None } else { .Some("the chef of the ${STATIONS[busy[0].path[0]]}") }
+}
+
+fn Boxes.release(move b: Boxes) {
+    let Boxes { all } = move b
+    for box in move all { for m in move std.sync.Channel.into_vec(move box) { drop_msg(move m) } }
+}

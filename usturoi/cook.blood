@@ -77,7 +77,7 @@ struct NoWord {}
 
 /// One life of the order `id`: `true` once it is served or called off, and `false` if it needs another life. `first` is the plan for an order
 /// that is new. Without one, a new order is left alone, and one that was served before too.
-fn live(journal: str, id: str, first: Option<Plan>) -> bool needs { Pass, strigoi.Heart, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { strigoi.Halt, std.sys.IoError } {
+fn live(journal: str, id: str, first: Option<Plan>) -> bool needs { Pass, Chefs, strigoi.Heart, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { strigoi.Halt, std.sys.IoError } {
     let dir = "$journal/$id"
     std.sys.Fs.make_dir_all(dir)?
     let l = strigoi.rise(dir, id)?
@@ -173,7 +173,7 @@ fn settle_doubts(mut l: strigoi.Life, p: Plan) needs { Pass, strigoi.Heart, std.
 }
 
 /// Waits for the next turn, and shows meanwhile how the dishes stand. `shown` is what the page knows already.
-fn wait_turn(p: Plan, stands: [Stand], mut shown: Vec<str>) -> Turn needs { Pass, strigoi.Heart, std.sys.Clock, std.sys.Stdio } {
+fn wait_turn(p: Plan, stands: [Stand], mut shown: Vec<str>) -> Turn needs { Pass, Chefs, strigoi.Heart, std.sys.Clock, std.sys.Stdio } {
     loop {
         let now = wall()
         let words: Vec<Word> = []
@@ -183,13 +183,18 @@ fn wait_turn(p: Plan, stands: [Stand], mut shown: Vec<str>) -> Turn needs { Pass
             words.push(Pass.word(p.courses[i].station, job))
             answers.push(Pass.answer_to(job))
         }
-        if next_turn(p, stands, words, answers, now) is .Some(t) { return t }
+        // A dish that has no burner yet waits, and those that should end together with it wait, too.
+        let full: Option<u64> = .None
+        if next_turn(p, stands, words, answers, now) is .Some(t) {
+            if t.what != .Start || Chefs.may(p.courses[t.course].station, job_of(p.courses[t.course], stands[t.course].tries)) { return t }
+            full = .Some(t.course)
+        }
         let d = due(p, stands, words, now)
         for i in 0..stands.len() {
             if stands[i].phase == .Waits { Pass.move_to(p.order.id, i, d.at - p.courses[i].takes) }
             let stage = match stands[i].phase {
                 .Done => continue,
-                .Waits => if words[i] == .Away && now >= p.courses[i].start { "away" } else if d.held { "held" } else { "waits" },
+                .Waits => if words[i] == .Away && now >= p.courses[i].start { "away" } else if d.held { "held" } else if full == .Some(i) { "queued" } else { "waits" },
                 // A station that was off has forgotten the dish, and whoever stands there finds it cold.
                 .Cooks => if words[i] == .Unknown { "lost" } else if words[i] == .Away { "away" } else { "cooking" },
             }

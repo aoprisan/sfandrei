@@ -3,6 +3,8 @@
 namespace usturoi
 
 pub const STATIONS: [str; 4] = ["grill", "fryer", "cold", "oven"]
+/// How many dishes each of them cooks at once.
+pub const BURNERS: [u64; 4] = [4, 4, 3, 4]
 
 /// `usual` is what the pretend station takes, in seconds. The kitchen does not know it: it asks the model.
 @derive(Copy)
