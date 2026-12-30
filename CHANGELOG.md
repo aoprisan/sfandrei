@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0, 30 December 2026
+
+All three applications move to Blood 0.0.28. They do the same as in 0.11.0, and no code had to change. The eight libraries stay at their versions for 0.0.27, which work with 0.0.28 as they are.
+
+**Coming from 0.11.0.** Run `just setup`, which installs Blood 0.0.28, and build again.
+
+**How it was tested.** All unit tests and all checks with real servers of the three applications ran again with 0.0.28.
+
 ## 0.11.0, 30 December 2026
 
 **[taram](taram/README.md) tells a game's programs who is near.** sfandrei and usturoi do the same as in 0.10.0.
