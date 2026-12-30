@@ -1,0 +1,122 @@
+namespace consoleui
+
+fn site(mut v: dreyri.View<Msg>, s: Tile, enabled: bool) {
+    let a = s.now
+    v.el("article", []) { mut v =>
+        v.leaf("h2", [], s.name)
+        v.leaf("strong", [], if s.load is .Some(n) { "${n / 1000} kW" } else { "No reading" })
+        if s.age > 10000 { v.leaf("p", [("class", "bad")], "Meter silent · ${s.age / 1000} s") }
+        if s.temperature is .Some(t) && s.cloud is .Some(c) { v.leaf("p", [], "${t / 1000} °C · ${c / 10}% cloud") }
+        if s.points.len() > 1 {
+            let path = ""
+            let last = 0u64
+            for point in s.points {
+                let cmd = if path == "" || last > point.ago + 5000 { "M" } else { "L" }
+                path = "$path$cmd${600 - (point.ago / 1000).to_i64()} ${100 - point.load / 6000} "
+                last = point.ago
+            }
+            v.el("svg", [("viewBox", "0 0 600 100"), ("preserveAspectRatio", "none"), ("aria-label", "Last ten minutes of load, 0 to 600 kW")]) { mut v =>
+                v.leaf("path", [("d", path.clone()), ("fill", "none"), ("stroke", "currentColor"), ("stroke-width", "3")], "")
+            }
+        }
+        if s.forecast is .Some(f) {
+            line(mut v, "Forecast · ${f.hour}:00", "${f.mid} kW")
+            line(mut v, "${f.low}–${f.high} kW", "Limit ${f.limit} kW")
+            if f.high > f.limit { v.leaf("p", [("class", "bad")], "High estimate exceeds the limit by ${f.high - f.limit} kW") }
+            if f.silent.len() > 0 { v.leaf("p", [], "Silent · ${std.text.join(f.silent, ", ")}") }
+        } else { v.leaf("p", [], "Waiting for a forecast") }
+        line(mut v, "Battery", if a.stage == "" { "All quiet" } else { a.stage.clone() })
+        if a.by != "" { v.leaf("small", [], "Answered by ${a.by}") }
+        if a.ask != "" { v.leaf("p", [], a.ask) }
+        if enabled {
+            if a.stage == "asking" || a.stage == "in doubt" {
+                let options = if a.stage == "asking" { [("yes", "Take ${a.kw} kW"), ("no", "Not now")] }
+                    else { [("happened", "Order received"), ("nothing", "No order received")] }
+                for (word, label) in options {
+                    action(mut v, label, Choice { name: s.name.clone(), word: word.clone(), run: a.run.clone(), since: a.since })
+                }
+            }
+            v.el("details", []) { mut v =>
+                v.leaf("summary", [], "Site administration")
+                for word in ["restart", "crash", "trap", "hang"] {
+                    action(mut v, word, Choice { name: s.name.clone(), word: word.clone() })
+                }
+            }
+        }
+    }
+}
+
+fn plant(mut v: dreyri.View<Msg>, p: Plant, m: Page) {
+    v.el("div", [("class", "strip")]) { mut v =>
+        for (name, value) in [("Watch", p.watch.clone()), ("Act", p.act.clone()), ("Desk", p.desk.clone()), ("MQTT", if p.mqtt { "online" } else { "offline" })] {
+            v.el("div", []) { mut v =>
+                v.leaf("b", [], name)
+                v.leaf("span", [("class", if value == "online" { "" } else { "bad" })], if value == "" { "waiting" } else { value.clone() })
+            }
+        }
+    }
+    if p.you != "" { v.leaf("p", [], "Answering as ${p.you}") }
+    if p.room != "" { v.leaf("p", [("role", "alert")], p.room) }
+    if m.path == "/whatif" { weather(mut v, p, m.day); return }
+    if m.path == "/flow" {
+        v.leaf("h2", [], "Live message flow")
+        v.el("section", []) { mut v =>
+            for i in 0..m.moves.len() {
+                let e = m.moves[m.moves.len() - 1 - i]
+                line(mut v, "${e.ago / 1000}s · ${e.site} / ${e.kind}", e.text)
+            }
+        }
+        return
+    }
+    v.el("div", [("class", "grid")]) { mut v =>
+        for s in p.sites { site(mut v, s, p.mqtt && p.room == "" && !m.stale && !m.sending) }
+    }
+    if p.answers.len() > 0 {
+        v.leaf("h2", [], "Operator answers")
+        for i in 0..p.answers.len() {
+            let a = p.answers[p.answers.len() - i - 1]
+            line(mut v, a.site, "${a.state} ${a.why}")
+        }
+    }
+    v.leaf("h2", [], "Recent events")
+    for e in p.events { line(mut v, "${e.ago / 1000}s · ${e.site}", e.text) }
+}
+
+fn weather(mut v: dreyri.View<Msg>, p: Plant, day: Option<Day>) {
+    v.el("section", []) { mut v =>
+        v.leaf("h2", [], "What if the weather changed?")
+        v.leaf("p", [], "Preview the next 24 hours. No battery commands are sent.")
+        v.form([], .Weather) { mut v =>
+            v.el("label", []) { mut v =>
+                v.leaf("span", [], "Site")
+                v.el("select", [("name", "site")]) { mut v =>
+                    for i in 0..p.sites.len() { v.leaf("option", [("value", "$i")], p.sites[i].name) }
+                }
+            }
+            for (name, title, low, high, value) in [("temperature", "Temperature °C", "-10", "26", "5"), ("cloud", "Cloud %", "0", "100", "40")] {
+                v.el("label", []) { mut v =>
+                    v.leaf("span", [], title)
+                    v.void("input", [("type", "number"), ("name", name.clone()), ("min", low.clone()), ("max", high.clone()), ("value", value.clone()), ("required", "")])
+                }
+            }
+            v.leaf("button", [], "Calculate")
+        }
+    }
+    if day is .Some(d) {
+        v.leaf("h2", [], "${d.site} · Limit ${d.limit} kW · Battery ${d.battery} kW")
+        v.el("table", []) { mut v =>
+            v.el("thead", []) { mut v =>
+                v.el("tr", []) { mut v =>
+                    for label in ["Hour", "Low", "Mid", "High", "Usual", "Need"] { v.leaf("th", [], label) }
+                }
+            }
+            v.el("tbody", []) { mut v =>
+                for h in d.hours {
+                    v.el("tr", [("class", if h.need > d.battery { "bad" } else { "" })]) { mut v =>
+                        for value in ["${h.hour}:00", "${h.low}", "${h.mid}", "${h.high}", "${h.usual}", "${h.need}"] { v.leaf("td", [], value) }
+                    }
+                }
+            }
+        }
+    }
+}

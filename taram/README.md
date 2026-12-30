@@ -11,11 +11,18 @@ It is a sample on a pre-alpha language. **Coins are play money**: nothing here b
 ## The first minutes
 
 ```sh
+just play     # the browser game at http://127.0.0.1:8081/
 just show     # everything with three pretend players, a merchant, quests and a price history, and what to type to join them
 just realm    # the same with crashes, checked by a script, in about a minute
 ```
 
-Both need `mosquitto` with its clients and `nats-server`. `taram` without arguments says how to start each part by hand.
+All three need `mosquitto` with its clients and `nats-server`. `taram` without arguments says how to start each part by hand.
+
+`just play` starts a temporary Meadow world. Select the tree, wait for the pawn to arrive, then gather wood. Two wood and one coin make three planks. The board shows 25 destinations near home. Market buttons place single-unit wood orders at the displayed price. Unfilled orders can stay on the book.
+
+Open [Admin](http://127.0.0.1:8081/admin) and enter the separate admin key printed by `just play`. Set `WEB_PORT` to change the browser port. The local monitor reports supervisor status and observed process lives, samples simulated commands roughly once a second, and checks the bank and wood prices roughly every ten seconds. Audit timing includes the local command round trip. Admin can pause or resume the three simulated players after confirmation. Other services and human players continue. The monitor retains up to 80 events and 60 samples per chart in the temporary world.
+
+The local demo shares the player `you` across tabs. Its key stays in the server process. Ctrl-C ends the demo and discards progress. The Dreyri UI lives in `web/`, with its own lockfile. Run `cd web && blood pkg fetch && blood test` to check it.
 
 ```sh
 curl -H 'Content-Type: application/json' -d '{"name": "ana", "claim": "a secret of my own"}' $GATE/join        # {"name":"ana","key":"ana.5f3c…"}

@@ -1,0 +1,198 @@
+namespace consoleui
+
+@derive(std.Json, Eq)
+pub struct Choice { name: str, word: str, run: str = "", since: i64 = 0 }
+
+@derive(Default)
+pub struct Page {
+    ready: bool, kitchen: bool, path: str, key: str, reading: bool, sending: bool, stale: bool,
+    plant: Option<Plant>, rail: Option<Rail>, moves: Vec<Movement>, day: Option<Day>,
+    health: Health, samples: Vec<Sample>, events: Vec<Change>, query: str, focus: str,
+    choice: Option<Choice>, note: str
+}
+
+@derive(std.Json)
+pub enum Msg {
+    Unlock
+    Search
+    Focus { name: str }
+    Choose { choice: Choice }
+    Confirm
+    Cancel
+    Weather
+    Connect
+    Mode { kitchen: bool }
+    Read { key: str, flow: bool }
+    State { plant: Plant, moves: Vec<Movement>, health: Health, ms: u64 }
+    Kitchen { rail: Rail, ms: u64 }
+    Predict { key: str, site: u64, temp: i64, cloud: i64 }
+    Forecast { day: Day }
+    Send { key: str, choice: Choice }
+    Locked
+    Report { text: str }
+    Unavailable
+}
+
+fn valid(m: Page, c: Choice) -> bool {
+    if m.key == "" || m.stale || m.sending { return false }
+    if m.rail is .Some(r) {
+        if c.word != "Again" && c.word != "Ready" && c.word != "Off" { return false }
+        for t in r.tickets {
+            if t.served != 0 || t.off != 0 { continue }
+            for b in t.bars {
+                if c.name == b.job && (b.stage == "lost" || b.stage == "in doubt") { return true }
+            }
+        }
+    }
+    if m.plant is .Some(p) {
+        if p.room != "" || !p.mqtt { return false }
+        for s in p.sites {
+            if s.name != c.name { continue }
+            if c.word == "restart" || c.word == "crash" || c.word == "trap" || c.word == "hang" {
+                return c.run == "" && c.since == 0
+            }
+            if c.run != s.now.run || c.since != s.now.since { return false }
+            if s.now.stage == "asking" { return c.word == "yes" || c.word == "no" }
+            if s.now.stage == "in doubt" { return c.word == "happened" || c.word == "nothing" }
+        }
+    }
+    false
+}
+
+fn refresh(mut m: Page, mut fx: dreyri.Effects<Msg>) {
+    if m.reading { return }
+    if !m.ready { fx.ask(Msg.Connect, Msg.Unavailable) }
+    else if m.kitchen || m.key != "" {
+        fx.ask(Msg.Read { key: m.key.clone(), flow: m.path == "/flow" || m.path == "/admin" }, Msg.Unavailable)
+    } else { return }
+    m.reading = true
+}
+
+fn number(s: str) -> i64 { std.num.parse_i64(s) catch { std.Malformed { .. } => -100, std.Overflow { .. } => -100 } }
+
+fn credential(s: str) -> str {
+    let parts = std.text.split(s.trim(), "#")
+    let key = parts[parts.len() - 1]
+    if key.len() != 32 { return "" }
+    for b in std.bytes.of_str(key) { if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f') { return "" } }
+    key.clone()
+}
+
+impl dreyri.Live<Msg> for Page {
+    fn title(m: Page) -> str { if m.kitchen { "Usturoi · Kitchen rail" } else { "Sfandrei · Control room" } }
+    fn style(_m: Page) -> str { CSS.clone() }
+    fn accepts(_m: Page, msg: Msg) -> bool {
+        msg is .Search || msg is .Focus || msg is .Unlock || msg is .Choose || msg is .Confirm || msg is .Cancel || msg is .Weather
+    }
+    fn start(mut m: Page, mut fx: dreyri.Effects<Msg>) { refresh(mut m, mut fx) }
+    fn visit(mut m: Page, url: dreyri.Url, mut fx: dreyri.Effects<Msg>) -> bool {
+        if url.path != "/" && url.path != "/flow" && url.path != "/whatif" && url.path != "/admin" { return false }
+        m.path = url.path.clone()
+        m.focus = ""
+        m.choice = .None
+        refresh(mut m, mut fx)
+        true
+    }
+    fn tick(mut m: Page, mut fx: dreyri.Effects<Msg>) -> bool {
+        refresh(mut m, mut fx)
+        false
+    }
+    fn update(mut m: Page, msg: Msg, input: dreyri.Input, mut fx: dreyri.Effects<Msg>) {
+        match msg {
+            .Mode(kitchen) => { m.ready = true; m.kitchen = kitchen; m.reading = false; refresh(mut m, mut fx) }
+            .Search => {
+                let q = input.get("query").trim()
+                if q.len() <= 240 { m.query = q.clone() }
+            }
+            .Focus(name) => { if name.len() <= 80 { m.focus = if name == m.focus { "" } else { name.clone() } } }
+            .Unlock => {
+                if m.key != "" { return }
+                m.key = credential(input.get("key"))
+                m.note = if m.key == "" { "Paste the complete link or its 32-character key." } else { "" }
+                refresh(mut m, mut fx)
+            }
+            .Locked => {
+                m.key = ""
+                m.plant = .None
+                m.moves = []
+                m.samples = []
+                m.events = []
+                m.health = Default.default()
+                m.day = .None
+                m.choice = .None
+                m.reading = false
+                m.sending = false
+                m.note = "Key refused. Use the latest link from the service."
+            }
+            .State { plant, moves, health, ms } => {
+                m.health = health.clone()
+                plant_sample(mut m, plant, ms)
+                m.plant = .Some(plant.clone())
+                m.moves = moves.clone()
+                m.reading = false
+                m.stale = false
+            }
+            .Kitchen { rail, ms } => { kitchen_sample(mut m, rail, ms); m.rail = .Some(rail.clone()); m.reading = false; m.stale = false }
+            .Choose(c) => { if valid(m, c) { m.choice = .Some(c.clone()); m.note = "" } }
+            .Cancel => m.choice = .None
+            .Confirm => {
+                let .Some(c) = m.choice else { return }
+                if valid(m, c) {
+                    fx.ask(Msg.Send { key: m.key.clone(), choice: c.clone() }, Msg.Unavailable)
+                    m.sending = true
+                }
+                m.choice = .None
+            }
+            .Weather => {
+                let .Some(p) = m.plant else { return }
+                let i = number(input.get("site"))
+                let temp = number(input.get("temperature"))
+                let cloud = number(input.get("cloud"))
+                if i < 0 || i.to_u64() >= p.sites.len() || temp < -10 || temp > 26 || cloud < 0 || cloud > 100 {
+                    m.note = "Choose a site, −10 to 26 °C and 0 to 100% cloud."
+                    return
+                }
+                m.day = .None
+                m.note = ""
+                fx.ask(Msg.Predict { key: m.key.clone(), site: i.to_u64(), temp, cloud }, Msg.Unavailable)
+            }
+            .Forecast(day) => m.day = .Some(day.clone())
+            .Report(text) => { m.note = text.clone(); m.sending = false }
+            .Unavailable => {
+                if m.sending { m.note = "Outcome unknown. Inspect the current state before acting again." }
+                m.sending = false
+                m.stale = true
+                m.reading = false
+            }
+            _ => {}
+        }
+        if m.choice is .Some(c) && !valid(m, c) { m.choice = .None; m.note = "The question changed. Nothing was sent." }
+    }
+    fn view(m: Page, mut v: dreyri.View<Msg>) { screen(m, mut v) }
+}
+
+@derive(dreyri.App)
+priv struct App { model: Page, msg: Msg }
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup,
+        http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }),
+        tls.Unaudited, App.Live(dreyri.Store.new<Page>()) } {
+        let api = number(std.sys.Env.var("API_PORT") ?? "")
+        let port = number(std.sys.Env.var("WEB_PORT") ?? "")
+        if api < 1 || api > 65535 || port < 1 || port > 65535 || api == port {
+            std.sys.Stdio.eprintln("Set distinct API_PORT and WEB_PORT values from 1 to 65535.")
+            return
+        }
+        let kitchen = (std.sys.Env.var("SERVICE") ?? "") == "usturoi"
+        let lane = dreyri.Lane.new()
+        defer lane.release()
+        scope {
+            let worker = fork { provide { Backend("$api", kitchen) } { lane.run() } }
+            defer std.tasks.Task.join_ok(move worker)
+            defer lane.close()
+            std.sys.Stdio.eprintln("Dreyri · http://127.0.0.1:$port/")
+            dreyri.serve_with(port.to_u16(), lane)?
+        }
+    }
+}

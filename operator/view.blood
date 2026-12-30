@@ -1,0 +1,91 @@
+namespace consoleui
+
+fn line(mut v: dreyri.View<Msg>, left: str, right: str) {
+    v.el("div", [("class", "line")]) { mut v =>
+        v.leaf("b", [], left)
+        v.leaf("span", [], right)
+    }
+}
+
+fn action(mut v: dreyri.View<Msg>, text: str, c: Choice) {
+    v.button([], text, Msg.Choose { choice: c.clone() })
+}
+
+fn screen(m: Page, mut v: dreyri.View<Msg>) {
+    if !m.ready { v.leaf("p", [], "Connecting…"); return }
+    v.el("header", []) { mut v =>
+        v.leaf("h1", [], if m.kitchen { "Usturoi / Kitchen rail" } else { "Sfandrei / Control room" })
+        v.el("nav", []) { mut v =>
+            if !m.kitchen {
+                for (path, title) in [("/", "Sites"), ("/flow", "Flow"), ("/whatif", "What if")] {
+                    v.link([("aria-current", if m.path == path { "page" } else { "false" })], path, title)
+                }
+            } else { v.link([("aria-current", if m.path == "/" { "page" } else { "false" })], "/", "Tickets") }
+            v.link([("aria-current", if m.path == "/admin" { "page" } else { "false" })], "/admin", "Admin")
+        }
+    }
+    if m.stale { v.leaf("p", [("role", "alert")], "Service unavailable. Last known values only.") }
+    if m.note != "" { v.leaf("p", [("role", "status")], m.note) }
+    if m.key == "" {
+        v.form([("class", "login")], .Unlock) { mut v =>
+            v.leaf("label", [("for", "key")], if m.kitchen { "Read only · paste the kitchen link to answer" } else { "Paste the private link printed by sfandrei panel" })
+            v.void("input", [("id", "key"), ("name", "key"), ("type", "password"), ("autocomplete", "off"), ("required", ""), ("placeholder", "Local link or key")])
+            v.leaf("button", [], if m.kitchen { "Enable answers" } else { "Open control room" })
+        }
+    }
+    if m.choice is .Some(c) {
+        v.el("section", [("class", "confirm")]) { mut v =>
+            v.leaf("h2", [], "${c.name} · Confirm “${c.word}”")
+            if c.word == "yes" { v.leaf("p", [], "The battery order cannot be recalled.") }
+            if c.word == "nothing" || c.word == "happened" { v.leaf("p", [], "Confirm only after checking the battery in person.") }
+            v.button([], "Cancel", .Cancel)
+            v.button([("class", "danger"), ("data-dreyri-once", "")], "Confirm", .Confirm)
+        }
+    }
+    if m.sending { v.leaf("p", [], "Sending answer…") }
+    if m.path == "/admin" { admin(mut v, m); return }
+    if m.rail is .Some(r) { kitchen(mut v, r, m.key != "" && !m.stale) }
+    if m.plant is .Some(p) { plant(mut v, p, m) }
+}
+
+const CSS: str = r#"
+:root{color-scheme:light dark;--bg:light-dark(#dfeaea,#10222a);--card:light-dark(#fff,#193039);--ink:light-dark(#10222a,#eef4ec);--muted:light-dark(#44606a,#bad1d3);--line:light-dark(#bfd0cf,#44616b);--accent:light-dark(#096b74,#6edcd8);--bad:light-dark(#a32c1c,#ff9885)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.48 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+body:has(.rail){--bg:light-dark(#d9dedb,#1b211f);--accent:light-dark(#306048,#9ad1ae)}
+#dreyri{max-width:1450px;margin:auto;padding:0 4vw 4rem}
+header,nav,form,.line,.strip,.nodes{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+header,.line{justify-content:space-between}
+header{padding:1.15rem 0;border-bottom:1px solid var(--line);margin-bottom:1rem}
+h1,h2,h3,p{margin:0 0 .65rem}
+h1{font-size:1.25rem;margin:0}h2{font-size:1.12rem;margin-top:1.35rem}
+article h2,section h2{margin-top:0}
+p,small,span{color:var(--muted)}
+b,span,p,h2{overflow-wrap:anywhere}
+button,input,select,a{border-radius:8px;font:inherit;padding:.55rem .85rem;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button,a{cursor:pointer;font-weight:600;text-decoration:none}
+button{margin:.18rem .25rem .18rem 0}
+button[aria-pressed=true],a[aria-current=page],button:hover,.login button{background:var(--accent);color:var(--card)}
+a:hover{text-decoration:underline}
+section,article,.login,.strip{border:1px solid var(--line);background:var(--card);padding:1rem;border-radius:12px;margin:.8rem 0}
+.grid,.rail{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:1rem;margin:1rem 0}
+article{margin:0}
+.strip{gap:1.25rem}
+.strip div{flex:1 1 125px}
+.nodes button{flex:1 1 130px}.strip strong{font-size:1.55rem}.strip b,.strip span,small{display:block}
+.line{padding:.52rem 0;border-top:1px solid var(--line);font-size:.93rem}
+strong{font-size:2rem;letter-spacing:-.04em}
+svg{display:block;width:100%;height:65px;color:var(--accent);margin:.5rem 0}
+[role=alert],.bad,.danger{color:var(--bad);font-weight:650}
+.confirm{position:sticky;top:.5rem;z-index:2;border:2px solid var(--bad)}
+details{margin-top:.75rem}summary{cursor:pointer}
+.rail article{background:#fffdf4;color:#23251f;--muted:#63614f;--line:#cfc8ab;--bad:#a8172a;border-top:5px solid #c8501e}
+.rail article.closed{border-color:#427154}
+progress{width:100%;height:.65rem;accent-color:#c8501e}
+form label{display:grid;gap:.25rem}form{align-items:end}
+.login{align-items:center}.login input{flex:1 1 13rem}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+td,th{text-align:right;border-bottom:1px solid var(--line);padding:.45rem .15rem}
+#dreyri:not([data-online]):before{content:'Connection lost · reconnecting';color:var(--bad)}
+@media(max-width:540px){.line{gap:.15rem}header{gap:1rem}table{font-size:.75rem}section{padding:.75rem}nav{gap:.25rem}}
+"#

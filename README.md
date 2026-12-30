@@ -107,6 +107,12 @@ just storm      # the same, on Linux
 
 `just show` starts both servers, pretend meters and batteries, sfandrei and the page, all on this machine and without passwords, and prints the links. It is haunted, so the page can crash, kill and hang things. Ctrl-C ends all of it.
 
+Open the **Dreyri control room** at [localhost:18603](http://127.0.0.1:18603/) and paste the private control room link printed by `just show`. Each new tab needs the link. Sites shows live loads and battery questions. Flow lists messages newest first. What if runs a read-only 24-hour forecast. The original panel link still opens the animated pages on port 18602.
+
+Select [Admin](http://127.0.0.1:18603/admin) to inspect Watch, Act and Desk. Message counts cover the recent flow retained by the panel. The charts keep up to 120 readings per tab. API timing includes decoding and is rounded down to whole milliseconds. Site recovery needs confirmation. Only haunted plants show fault injection on this page. The desk still decides which actions are allowed.
+
+The [operator package](operator/) also serves the kitchen rail. It uses Dreyri 0.10.0 and requires no JavaScript build. Override the Dreyri port with `WEB_PORT` (default `PORT + 3`). To run against a separate panel, use `cd operator && blood pkg fetch && blood build consoleui.main -o /tmp/operator`, then `API_PORT=8080 WEB_PORT=18603 /tmp/operator`. Keep both services local. Run `blood test` in `operator/` for the shared UI tests.
+
 `just night` tells the whole story in about ten seconds, plus the build, and checks every part of it:
 
 1. The forecast crosses the limit, and two sites ask for their battery.

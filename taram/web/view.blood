@@ -1,0 +1,130 @@
+namespace meadow
+
+fn amount(bag: Bag, good: str) -> u64 {
+    for item in bag.goods { if item.good == good { return item.n } }
+    0
+}
+
+fn board(m: Page, mut v: dreyri.View<Msg>) {
+    let px = 48u64
+    let py = 48u64
+    for b in m.data.land.bodies {
+        if b.name == "you" { px = b.x / 1000; py = b.y / 1000 }
+    }
+    v.el("div", [("class", "board")]) { mut v =>
+        for y in [44u64, 46, 48, 52, 53] {
+            for x in [44u64, 46, 48, 50, 52] {
+                let icon = ""
+                let label = "Walk to $x, $y"
+                for p in m.data.land.patches {
+                    if p.x == x && p.y == y {
+                        icon = if p.good == "wood" { "🌲" } else if p.good == "stone" { "🪨" } else { "🫐" }
+                        label = "$label · ${p.left} ${p.good}"
+                    }
+                }
+                let here = px == x && py == y
+                let style = if here { "tile here" } else if x == m.x && y == m.y { "tile target" } else { "tile" }
+                v.button([("class", style), ("aria-label", label.clone()), ("title", label.clone())], icon, Msg.Walk { x, y })
+            }
+        }
+    }
+    v.leaf("p", [], "You · $px, $py   /   Select a tile to walk there, then gather at a resource.")
+    v.leaf("output", [("role", "status")], if m.offline { "Gate unavailable · reconnecting" } else if m.note.starts_with("Walking") && px == m.x && py == m.y { "Arrived" } else { m.note.clone() })
+}
+
+fn screen(m: Page, mut v: dreyri.View<Msg>) {
+    let bag = m.data.bag
+    v.el("header", []) { mut v =>
+        v.leaf("h1", [], "Tărâm")
+        v.link([], "/admin", "Admin")
+        v.leaf("strong", [], "🪙 ${bag.coins}")
+    }
+    v.el("div", [("class", "layout")]) { mut v =>
+        v.el("section", []) { mut v =>
+            v.leaf("h2", [], "🌿 Meadow")
+            board(m, mut v)
+        }
+        v.el("aside", []) { mut v =>
+            v.leaf("h2", [], "Inventory")
+            for (good, label) in [("wood", "🪵  Wood"), ("plank", "🪚  Planks"), ("stone", "🪨  Stone"), ("berry", "🫐  Berries"), ("tonic", "⚗️  Tonics")] {
+                v.el("div", [("class", "row")]) { mut v =>
+                    v.leaf("span", [], label)
+                    v.leaf("b", [], "${amount(bag, good)}")
+                }
+            }
+            for p in m.data.land.patches {
+                if p.x == m.x && p.y == m.y {
+                    v.button([("class", "take")], "Gather ${p.good} · ${p.left} left", .Gather)
+                }
+            }
+            v.el("div", [("class", "actions")]) { mut v =>
+                v.button([("title", "2 wood + 1 coin")], "Saw 3 planks", .Saw)
+                v.button([("title", "3 berries + 1 stone + 2 coins")], "Brew tonic", .Brew)
+            }
+            v.leaf("small", [], "Saw · 2 wood + 1 coin    /    Brew · 3 berries, 1 stone + 2 coins")
+            if bag.making > 0 { v.leaf("p", [], "Crafting · ${bag.making} in progress") }
+            v.leaf("h2", [], "Wood market")
+            v.el("div", [("class", "actions")]) { mut v =>
+                if m.data.market.asks.len() > 0 {
+                    v.button([], "Buy 1 · 🪙 ${m.data.market.asks[0].price}", Msg.Buy { price: m.data.market.asks[0].price })
+                } else { v.leaf("span", [], "No sellers") }
+                if m.data.market.bids.len() > 0 {
+                    v.button([], "Sell 1 · 🪙 ${m.data.market.bids[0].price}", Msg.Sell { price: m.data.market.bids[0].price })
+                } else { v.leaf("span", [], "No buyers") }
+            }
+            v.leaf("h2", [], "Quests")
+            for q in m.data.quests {
+                v.el("div", [("class", "row")]) { mut v =>
+                    v.leaf("span", [], "${q.title} · ${q.have}/${q.n}")
+                    v.leaf("small", [], "${q.state} · 🪙 +${q.coins}")
+                }
+            }
+        }
+    }
+}
+
+const CSS: str = r#"
+:root{color:#20331b;background:#fcf5e7;font:18px Georgia,serif;--line:#b99d65}
+body{margin:0}
+a{font:600 .93rem system-ui;color:#305328;margin-left:auto;padding:.6rem}
+header{flex-wrap:wrap}
+.stats,.nodes,.charts,.console form{display:flex;flex-wrap:wrap;gap:.65rem;align-items:center;margin:1rem 0}
+.console{font: .95rem/1.5 system-ui;overflow-wrap:anywhere}
+.console h2{font: bold 1.5rem Georgia}
+.console .stats div,.charts article,.console form{background:#fffcf4;border:1px solid #d6bd89;border-radius:10px;padding:1rem}
+.stats div{flex:1 1 120px}.stats strong{display:block;font: bold 1.6rem Georgia}
+.nodes button{flex:1 1 112px;white-space:nowrap}.console button{padding:.6rem .65rem}
+.nodes button[aria-pressed=true]{background:#8c521f}
+.charts article{flex:1 1 260px;min-width:0}
+.charts svg{display:block;width:100%;height:90px;color:#416733}
+.console input{font:inherit;border:1px solid #b99d65;border-radius:7px;padding:.6rem;min-width:0;flex:1 1 180px}
+[role=alert]{color:#8f3019}
+@media(max-width:500px){header{gap:.15rem}a{padding:.3rem}}
+#dreyri{max-width:1130px;margin:auto;padding:1.5rem 4vw 3rem}
+header,h2,.row{display:flex;align-items:center;gap:1rem}
+header,.row{justify-content:space-between;border-bottom:1px solid var(--line)}
+header{font-size:1.6rem;padding-bottom:.5rem}
+h1{font-size:clamp(2rem,5vw,3.8rem);letter-spacing:-.04em;margin:0}
+h2{font-size:1.65rem;margin:1rem 0 .65rem}
+h2:after{content:'';flex:1;height:1px;background:var(--line)}
+.layout{display:grid;grid-template-columns:1.25fr 1fr;gap:3rem;margin-top:1rem}
+section{position:relative}
+section:after{content:'';position:absolute;right:-1.5rem;top:1rem;bottom:0;border-right:1px solid var(--line)}
+.board{display:grid;grid-template-columns:repeat(5,1fr);gap:3px}
+button{cursor:pointer;font:bold 1rem Georgia;color:#fff8df;background:linear-gradient(#3d622f,#203e1d);border:1px solid #fff3bb;outline:1px solid #967332;border-radius:9px;padding:.65rem .3rem}
+button:hover{filter:brightness(1.13)}
+button:focus-visible{outline:3px solid #9c4600;z-index:2}
+.tile{overflow:hidden;width:100%;position:relative;aspect-ratio:1;padding:0;min-width:0;font-size:clamp(1.5rem,4vw,3.4rem);background:radial-gradient(ellipse at 30% 20%,#e0e6a3,transparent 65%),repeating-linear-gradient(115deg,#c1d581 0 2px,#bed280 2px 4px);box-shadow:inset 0 0 15px #758b3777;outline-color:#69723a}
+.tile:nth-child(3n){background-color:#bcc574;filter:saturate(.75)}
+.tile:nth-child(4n+2):before{content:'✿';font-size:.38em;color:#fffbda;position:absolute;left:13%;bottom:16%;text-shadow:6px -9px #fff3b9}
+.target,.here{box-shadow:inset 0 0 0 3px #906817}
+.here:after{content:'♟';position:absolute;inset:0;display:grid;place-items:center;color:#ffcb46;font:1.35em Georgia;text-shadow:0 2px 4px #61410a;-webkit-text-stroke:1px #885508}
+.here:not(:empty):after{justify-items:end;align-items:end;font-size:.86em}
+.row{padding:.49rem 0;border-color:#deceb1}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:.7rem;align-items:center;margin:.9rem 0 .5rem}
+.take{width:100%;margin-top:.8rem}
+small,p,output{font: .81rem/1.5 system-ui;color:#576044}
+output{font-weight:bold}
+#dreyri:not([data-online]):after{content:'Connecting…';position:fixed;bottom:1rem;background:#fff2cf;padding:.6rem}
+@media(max-width:800px){.layout{grid-template-columns:1fr;gap:0;margin:0}section:after{display:none}.tile{font-size:9vw}#dreyri{max-width:550px}header{font-size:1.2rem}.row{font-size:.92rem}}
+"#

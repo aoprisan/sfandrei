@@ -1,0 +1,223 @@
+namespace meadow
+
+@derive(std.Json)
+pub struct Item { good: str, n: u64 }
+@derive(std.Json, Default)
+pub struct Bag { coins: u64, goods: Vec<Item>, making: u64 }
+@derive(std.Json)
+pub struct Player { name: str, x: u64, y: u64 }
+@derive(std.Json)
+pub struct Patch { good: str, x: u64, y: u64, left: u64 }
+@derive(std.Json, Default)
+pub struct Land { bodies: Vec<Player>, patches: Vec<Patch> }
+@derive(std.Json)
+pub struct Quest { title: str, have: u64, n: u64, coins: u64, state: str }
+@derive(std.Json, Copy)
+pub struct Quote { price: u64 }
+@derive(std.Json, Default)
+pub struct Market { bids: Vec<Quote>, asks: Vec<Quote> }
+@derive(std.Json, Default)
+pub struct Snapshot { bag: Bag, land: Land, quests: Vec<Quest>, market: Market }
+@derive(std.Json)
+pub struct Problem { why: str }
+@derive(std.Json)
+pub struct Order { id: str = "", x: u64 = 0, y: u64 = 0, n: u64 = 1, good: str = "", price: u64 = 0, recipe: str = "" }
+
+@derive(Default)
+pub struct Page {
+    admin: bool, access: str, report: Option<Report>, query: str, focus: str,
+    pending: str, warning: str, syncing: bool,
+    data: Snapshot, note: str, busy: bool, offline: bool,
+    x: u64 = 48, y: u64 = 48
+}
+
+@derive(std.Json)
+pub enum Msg {
+    Walk { x: u64, y: u64 }
+    Unlock
+    Inspect { name: str }
+    Search
+    Prepare { command: str }
+    Confirm
+    Cancel
+    Observe { access: str, command: str }
+    Observed { report: Report }
+    Denied
+    Missing
+    Gather
+    Saw
+    Brew
+    Buy { price: u64 }
+    Sell { price: u64 }
+    Read
+    Send { act: str, order: Order }
+    Loaded { data: Snapshot }
+    Notice { note: str }
+    Failed
+}
+
+priv fn refresh(mut m: Page, mut fx: dreyri.Effects<Msg>) {
+    m.busy = true
+    fx.ask(Msg.Read, Msg.Failed)
+}
+
+priv fn send(mut fx: dreyri.Effects<Msg>, act: str, order: Order) {
+    fx.ask(Msg.Send { act: act.clone(), order: order.clone() }, Msg.Failed)
+}
+
+impl dreyri.Live<Msg> for Page {
+    fn title(_m: Page) -> str { "Tărâm · Meadow" }
+    fn style(_m: Page) -> str { CSS.clone() }
+    fn visit(mut m: Page, url: dreyri.Url, mut _fx: dreyri.Effects<Msg>) -> bool {
+        if url.path != "/" && url.path != "/admin" { return false }
+        m.admin = url.path == "/admin"
+        m.pending = ""
+        true
+    }
+    fn accepts(m: Page, msg: Msg) -> bool {
+        if m.admin { return msg is .Unlock || msg is .Search || msg is .Inspect || msg is .Prepare || msg is .Confirm || msg is .Cancel }
+        msg is .Walk || msg is .Gather || msg is .Saw || msg is .Brew || msg is .Buy || msg is .Sell
+    }
+    fn start(mut m: Page, mut fx: dreyri.Effects<Msg>) { refresh(mut m, mut fx) }
+    fn tick(mut m: Page, mut fx: dreyri.Effects<Msg>) -> bool {
+        if m.admin {
+            if m.access != "" && !m.syncing { observe(mut m, mut fx, "") }
+        } else if !m.busy { refresh(mut m, mut fx) }
+        false
+    }
+    fn update(mut m: Page, msg: Msg, input: dreyri.Input, mut fx: dreyri.Effects<Msg>) {
+        match msg {
+            .Unlock => {
+                let key = input.get("key").trim()
+                if m.access == "" && key.len() == 32 { m.access = key.clone(); observe(mut m, mut fx, "") }
+                else { m.warning = "Enter the 32-character admin key." }
+            }
+            .Search => { let q = input.get("query").trim(); if q.len() <= 240 { m.query = q.clone() } }
+            .Inspect(name) => { if name.len() < 32 { m.focus = if name == m.focus { "" } else { name.clone() } } }
+            .Prepare(command) => {
+                if m.report is .Some(r) && command == crowd_command(r) && m.warning == "" { m.pending = command.clone() }
+            }
+            .Cancel => m.pending = ""
+            .Confirm => {
+                let cmd = m.pending.clone()
+                m.pending = ""
+                if m.report is .Some(r) && cmd == crowd_command(r) && m.warning == "" { observe(mut m, mut fx, cmd) }
+            }
+            .Observed(report) => {
+                m.syncing = false
+                m.warning = ""
+                m.report = .Some(report.clone())
+                if m.pending != crowd_command(report) { m.pending = "" }
+            }
+            .Denied => {
+                m.syncing = false
+                m.access = ""
+                m.report = .None
+                m.warning = "Admin key refused."
+            }
+            .Missing => { m.syncing = false; m.pending = ""; m.warning = "Monitor unavailable · waiting for a fresh report" }
+            .Loaded(data) => { m.data = data.clone(); m.busy = false; m.offline = false }
+            .Failed => { m.busy = false; m.offline = true }
+            .Notice(note) => { m.note = note.clone(); refresh(mut m, mut fx) }
+            .Walk { x, y } => {
+                if x < 44 || x > 52 || y < 44 || y > 53 { return }
+                m.x = x
+                m.y = y
+                send(mut fx, "walk", Order { x, y })
+            }
+            .Gather => send(mut fx, "gather", Order { x: m.x, y: m.y, n: 5 })
+            .Saw => send(mut fx, "make", Order { recipe: "saw" })
+            .Brew => send(mut fx, "make", Order { recipe: "brew" })
+            .Buy(price) => {
+                if m.data.market.asks.len() > 0 && price == m.data.market.asks[0].price {
+                    send(mut fx, "buy", Order { good: "wood", price })
+                } else { m.note = "Price changed · check the new quote" }
+            }
+            .Sell(price) => {
+                if m.data.market.bids.len() > 0 && price == m.data.market.bids[0].price {
+                    send(mut fx, "sell", Order { good: "wood", price })
+                } else { m.note = "Price changed · check the new quote" }
+            }
+            _ => {}
+        }
+    }
+    fn view(m: Page, mut v: dreyri.View<Msg>) { if m.admin { dashboard(m, mut v) } else { screen(m, mut v) } }
+}
+
+priv fn call(port: str, key: str, path: str, body: str = "") -> http.ClientResponse needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let url = "http://127.0.0.1:$port/$path"
+    let req = if body == "" { http.ClientRequest.get(url) } else { http.ClientRequest.post(url).with_json_body(body) }
+    http.Client.execute(req.with_bearer(key)?)?
+}
+
+priv fn handle(port: str, key: str, msg: Msg) -> Msg needs { http.Client, std.sys.Random } fails { http.ClientError, http.InvalidHeader, std.os.Errno } {
+    match msg {
+        .Read => Msg.Loaded { data: Snapshot {
+            bag: call(port, key, "me")?.json<Bag>()?
+            land: call(port, key, "region/1/1")?.json<Land>()?
+            quests: call(port, key, "quests")?.json<Vec<Quest>>()?
+            market: call(port, key, "market/wood")?.json<Market>()?
+        } }
+        .Send { act, order } => {
+            let cmd = order.clone()
+            cmd.id = std.enc.hex_str(std.sys.Random.bytes(12)?)
+            let body = std.json.encode(cmd)
+            // An unanswered command may have settled. Retry only with its original id.
+            let r = call(port, key, "act/$act", body)?
+            if r.status == 503 || r.status == 504 { r = call(port, key, "act/$act", body)? }
+            if r.is_ok() { return Msg.Notice { note: if act == "walk" { "Walking to ${cmd.x}, ${cmd.y}" } else { "Accepted · $act" } } }
+            Msg.Notice { note: r.json<Problem>()?.why }
+        }
+        _ => Msg.Failed
+    }
+}
+
+priv layer Gate(port: str, key: str, dir: str, secret: str): dreyri.Work needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    fn work(job: str) -> Option<str> {
+        let msg = std.json.decode<Msg>(job) catch { std.json.Bad { .. } => return .None }
+        if msg is .Observe { access, command } {
+            let response = monitor(dir, secret, access, command) catch { std.Malformed { .. } => Msg.Missing, std.sys.IoError { .. } => Msg.Missing, std.json.Bad { .. } => Msg.Missing }
+            return .Some(std.json.encode(response))
+        }
+        let answer = handle(port, key, msg) catch { _ => { std.sys.Stdio.eprintln("meadow: gate request failed"); Msg.Failed } }
+        .Some(std.json.encode(answer))
+    }
+}
+
+@derive(dreyri.App)
+priv struct App { model: Page, msg: Msg }
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }), tls.Unaudited, App.Live(dreyri.Store.new<Page>()) } {
+        let raw = std.sys.Env.var("GAME_PORT") ?? { return }
+        let port = std.num.parse_u64(raw) catch { std.Malformed { .. } => return, std.Overflow { .. } => return }
+        let key = std.sys.Env.var("GAME_KEY") ?? { return }
+        let dir = std.sys.Env.var("GAME_MONITOR") ?? ""
+        let secret = std.sys.Env.var("GAME_ADMIN") ?? ""
+        let web = std.num.parse_u64(std.sys.Env.var("WEB_PORT") ?? "8081") catch { std.Malformed { .. } => return, std.Overflow { .. } => return }
+        if web == 0 || web > 65535 { return }
+        let lane = dreyri.Lane.new()
+        defer lane.release()
+        scope {
+            let worker = fork { provide { Gate("$port", key.clone(), dir.clone(), secret.clone()) } { lane.run() } }
+            defer std.tasks.Task.join_ok(move worker)
+            defer lane.close()
+            std.sys.Stdio.eprintln("Tărâm · http://127.0.0.1:$web/")
+            dreyri.serve_with(web.to_u16(), lane)?
+        }
+    }
+}
+
+test "the browser cannot submit worker messages or replace inventory" {
+    let m: Page = Default.default()
+    assert !dreyri.Live.accepts(m, Msg.Send { act: "buy", order: Order {} })
+    assert !dreyri.Live.accepts(m, Msg.Loaded { data: m.data.clone() })
+    assert dreyri.Live.accepts(m, Msg.Gather)
+}
+
+test "a stale quote asks the player to check the price" {
+    let m: Page = Default.default()
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    dreyri.Live.update(mut m, Msg.Buy { price: 4 }, dreyri.Input {}, mut fx)
+    assert m.note != ""
+}

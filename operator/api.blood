@@ -1,0 +1,125 @@
+/// The two upstream services retain authority over every read and decision.
+namespace consoleui
+
+@derive(std.Json)
+pub struct Activation { run: str, stage: str, ask: str, kw: u64, since: i64, by: str }
+@derive(std.Json)
+pub struct Forecast { low: i64, high: i64, mid: i64, limit: i64, hour: u64, silent: Vec<str> }
+@derive(std.Json, Copy)
+pub struct Point { load: i64, ago: u64 }
+@derive(std.Json)
+pub struct Tile {
+    name: str, age: u64, load: Option<i64>, forecast: Option<Forecast>,
+    temperature: Option<i64>, cloud: Option<i64>, points: Vec<Point>, now: Activation
+}
+@derive(std.Json)
+pub struct Event { site: str, text: str, ago: u64 }
+@derive(std.Json)
+pub struct Outcome { site: str, state: str, why: str }
+@derive(std.Json)
+pub struct Plant {
+    watch: str, act: str, desk: str, mqtt: bool, room: str, you: str,
+    sites: Vec<Tile>, events: Vec<Event>, answers: Vec<Outcome>
+}
+@derive(std.Json)
+pub struct Movement { site: str, kind: str, text: str, ago: u64 }
+@derive(std.Json)
+pub struct Lives { life: u64, up: u64, died: str }
+@derive(std.Json)
+pub struct Watch { lives: Lives, readings: u64, crashes: u64, restarts: u64, stuck: Vec<str>, haunted: bool }
+@derive(std.Json)
+pub struct Act { lives: Lives, open: u64, orders: u64, look: u64 }
+@derive(std.Json)
+pub struct Desk { lives: Lives, mode: str, waiting: u64, limit: u64, served: u64, shed_answers: u64, shed_questions: u64 }
+@derive(Default, std.Json)
+pub struct Health { watch: Option<Watch>, act: Option<Act>, desk: Option<Desk> }
+@derive(std.Json)
+pub struct Flow { page: Plant, moves: Vec<Movement>, watch: Option<Watch>, act: Option<Act>, desk: Option<Desk> }
+@derive(std.Json, Copy)
+pub struct Hour { hour: u64, low: i64, mid: i64, high: i64, need: i64, usual: i64 }
+@derive(std.Json)
+pub struct Day { site: str, battery: i64, limit: i64, hours: Vec<Hour> }
+@derive(std.Json)
+pub struct Wish { id: str, site: str, run: str, since: i64, word: str }
+
+@derive(std.Json, Copy)
+pub struct Heat { alive: bool, celsius: f64, cooking: u64 }
+@derive(std.Json)
+pub struct Bar { dish: str, job: str, station: str, stage: str, start: i64, began: i64, takes: i64, ended: i64 }
+@derive(std.Json)
+pub struct Ticket { id: str, app: str, ready: i64, bars: Vec<Bar>, served: i64, off: i64 }
+@derive(std.Json)
+pub struct Caller { app: str, inside: u64, taken: u64, refused: u64 }
+@derive(std.Json)
+pub struct Sign { places: u64, inside: u64, wait: u64, apps: Vec<Caller> }
+@derive(std.Json)
+pub struct Rail {
+    now: i64, speed: i64, life: u64, orders: bool, door: Option<Sign>,
+    names: Vec<str>, burners: Vec<u64>, stations: Vec<Heat>, tickets: Vec<Ticket>
+}
+@derive(std.Json)
+pub struct Said { job: str, answer: str }
+
+priv fn request(port: str, path: str, key: str, body: str = "") -> http.ClientResponse
+    needs { http.Client } fails { http.ClientError, http.InvalidHeader }
+{
+    let url = "http://127.0.0.1:$port/api/$path"
+    let req = if body == "" { http.ClientRequest.get(url) } else { http.ClientRequest.post(url).with_json_body(body) }
+    if key == "" { return http.Client.execute(req)? }
+    http.Client.execute(req.with_bearer(key)?)?
+}
+
+priv fn dispatch(port: str, kitchen: bool, msg: Msg) -> Msg
+    needs { http.Client, std.sys.Random } fails { http.ClientError, http.InvalidHeader, std.os.Errno }
+{
+    match msg {
+        .Connect => Msg.Mode { kitchen }
+        .Read { key, flow } => {
+            let start = std.sync.wait_clock_ns()
+            if kitchen {
+                let rail = request(port, "rail", "")?.json<Rail>()?
+                return Msg.Kitchen { rail, ms: elapsed(start) }
+            }
+            let r = request(port, if flow { "flow" } else { "state" }, key)?
+            if r.status == 401 { return Msg.Locked }
+            if flow {
+                let f = r.json<Flow>()?
+                return Msg.State { plant: f.page.clone(), moves: f.moves.clone(), health: Health { watch: f.watch.clone(), act: f.act.clone(), desk: f.desk.clone() }, ms: elapsed(start) }
+            }
+            Msg.State { plant: r.json<Plant>()?, moves: [], health: Default.default(), ms: elapsed(start) }
+        }
+        .Predict { key, site, temp, cloud } => {
+            let r = request(port, "day?site=$site&temperature=$temp&cloud=$cloud", key)?
+            if !r.is_ok() { return Msg.Report { text: "No forecast available. Check the site and model." } }
+            Msg.Forecast { day: r.json<Day>()? }
+        }
+        .Send { key, choice } => {
+            let c = choice
+            let body = if kitchen {
+                std.json.encode(Said { job: c.name.clone(), answer: c.word.clone() })
+            } else {
+                let id = std.enc.hex_str(std.sys.Random.bytes(8)?)
+                std.json.encode(Wish { id, site: c.name.clone(), word: c.word.clone(), run: c.run.clone(), since: c.since })
+            }
+            let r = request(port, "answer", key, body)?
+            if r.status == 401 { return Msg.Locked }
+            if !r.is_ok() { return Msg.Report { text: "Answer refused. Check the current question." } }
+            Msg.Report { text: "Answer submitted. Check the updated state for the result." }
+        }
+        _ => Msg.Unavailable
+    }
+}
+
+layer Backend(port: str, kitchen: bool): dreyri.Work needs { http.Client, std.sys.Random, std.sys.Stdio } {
+    fn work(job: str) -> Option<str> {
+        let msg = std.json.decode<Msg>(job) catch { std.json.Bad { .. } => return .None }
+        let result = dispatch(port, kitchen, msg) catch {
+            http.ClientError.Request { .. } => Msg.Unavailable
+            http.ClientError.Response { .. } => Msg.Unavailable
+            _ => { std.sys.Stdio.eprintln("operator: cannot prepare a local request"); Msg.Unavailable }
+        }
+        .Some(std.json.encode(result))
+    }
+}
+
+priv fn elapsed(start: u64) -> u64 { std.sync.wait_clock_ns().saturating_sub(start) / 1000000 }

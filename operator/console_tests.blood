@@ -1,0 +1,70 @@
+namespace consoleui
+
+test "only UI messages can come from the browser" {
+    let m: Page = Default.default()
+    assert !dreyri.Live.accepts(m, Msg.Mode { kitchen: true })
+    assert !dreyri.Live.accepts(m, Msg.Send { key: "", choice: Choice { name: "north", word: "yes" } })
+    assert !dreyri.Live.accepts(m, Msg.Read { key: "", flow: false })
+    assert dreyri.Live.accepts(m, Msg.Confirm)
+}
+
+test "accept a printed link but never render the key" {
+    let m: Page = Default.default()
+    m.ready = true
+    let token = "1234567890abcdef1234567890abcdef"
+    m.key = credential("http://127.0.0.1:8080/#$token")
+    assert m.key == token && credential("short") == ""
+    let v: dreyri.View<Msg> = dreyri.View.new()
+    screen(m, mut v)
+    assert !v.finish().contains(token)
+}
+
+test "a decision binds to the displayed run and doubt" {
+    let m: Page = Default.default()
+    m.key = "test"
+    let a = Activation { run: "r", stage: "in doubt", since: 15, ask: "", by: "", kw: 10 }
+    let s = Tile { name: "north", now: a, age: 0, load: .None, forecast: .None, temperature: .None, cloud: .None, points: [] }
+    m.plant = .Some(Plant { watch: "", act: "", desk: "", room: "", you: "", mqtt: true, sites: [s], events: [], answers: [] })
+    let c = Choice { name: "north", run: "r", since: 15, word: "nothing" }
+    assert valid(m, c)
+    c.since = 14
+    assert !valid(m, c)
+    c.since = 15
+    c.word = "yes"
+    assert !valid(m, c)
+}
+
+test "only a live, unresolved dish can be answered" {
+    let m: Page = Default.default()
+    m.kitchen = true
+    let b = Bar { dish: "salad", station: "cold", job: "owl1", stage: "lost", takes: 1, start: 0, began: 0, ended: 0 }
+    let t = Ticket { id: "owl", app: "owl", bars: [b], ready: 1, served: 0, off: 0 }
+    m.rail = .Some(Rail { now: 1, speed: 1, life: 0, orders: true, door: .None, names: [], stations: [], burners: [], tickets: [t] })
+    let c = Choice { name: "owl1", word: "Ready" }
+    assert !valid(m, c)
+    m.key = "test"
+    assert valid(m, c)
+    m.stale = true
+    assert !valid(m, c)
+}
+
+test "the admin feed is bounded and filters events without changing decisions" {
+    let m: Page = Default.default()
+    m.kitchen = true
+    m.ready = true
+    m.path = "/admin"
+    let r = Rail { now: 1000, speed: 1, life: 1, orders: true, door: .None, names: [], stations: [], burners: [], tickets: [] }
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    for i in 0..125u64 {
+        r.life = i + 1
+        dreyri.Live.update(mut m, Msg.Kitchen { rail: r.clone(), ms: i }, dreyri.Input {}, mut fx)
+    }
+    assert m.samples.len() == 120 && m.samples[0].ms == 5 && m.events.len() == 120
+    let fields: Vec<dreyri.Field> = [dreyri.Field { name: "query", value: "LIFE 125" }]
+    dreyri.Live.update(mut m, Msg.Search, dreyri.Input { fields }, mut fx)
+    let v: dreyri.View<Msg> = dreyri.View.new()
+    screen(m, mut v)
+    let html = v.finish()
+    assert html.contains("life 125") && !html.contains("life 124") && m.choice.is_none()
+    assert !dreyri.Live.accepts(m, Msg.Kitchen { rail: r, ms: 1 })
+}

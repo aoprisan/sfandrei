@@ -1,0 +1,170 @@
+namespace meadow
+
+@derive(std.Json)
+pub struct Service { name: str, alive: bool, life: u64 }
+@derive(std.Json)
+pub struct Audit { coins: u64, supply: u64, goods: Vec<Item>, ok: bool, ms: u64 }
+@derive(std.Json)
+pub struct Report {
+    at: i64, uptime: u64, services: Vec<Service>, audit: Option<Audit>, paused: bool,
+    events: Vec<str>, samples: Vec<u64>, prices: Vec<u64> = [], timings: Vec<u64> = []
+}
+
+fn crowd_command(r: Report) -> str { if r.paused { "resume" } else { "pause" } }
+
+fn observe(mut m: Page, mut fx: dreyri.Effects<Msg>, command: str) {
+    m.syncing = true
+    fx.ask(Msg.Observe { access: m.access.clone(), command: command.clone() }, Msg.Missing)
+}
+
+/// File names are fixed and belong to this temporary realm. A key never appears in a view.
+fn monitor(dir: str, secret: str, key: str, command: str) -> Msg
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad }
+{
+    if dir == "" || secret.len() != 32 || !std.crypto.ct_eq(std.bytes.of_str(secret), std.bytes.of_str(key)) { return Msg.Denied }
+    let report = std.json.decode<Report>(std.sys.Fs.read_text("$dir/monitor.json")?)?
+    if std.sys.Clock.wall().ns / 1000000000 - report.at > 5 { return Msg.Missing }
+    if command != "" && command == crowd_command(report) {
+        std.sys.Fs.write("$dir/crowd", std.bytes.of_str(command))?
+    }
+    Msg.Observed { report }
+}
+
+priv fn stat(mut v: dreyri.View<Msg>, label: str, value: str) {
+    v.el("div", []) { mut v =>
+        v.leaf("small", [], label)
+        v.leaf("strong", [], value)
+    }
+}
+
+priv fn row(mut v: dreyri.View<Msg>, name: str, value: str) {
+    v.el("div", [("class", "row")]) { mut v =>
+        v.leaf("b", [], name)
+        v.leaf("span", [], value)
+    }
+}
+
+fn dashboard(m: Page, mut v: dreyri.View<Msg>) {
+    v.el("header", []) { mut v =>
+        v.leaf("h1", [], "Tărâm")
+        v.link([], "/", "Return to Meadow")
+    }
+    v.el("div", [("class", "console")]) { mut v =>
+        v.leaf("h2", [], "Realm administration")
+        if m.warning != "" { v.leaf("p", [("role", "alert")], m.warning) }
+        if m.access == "" {
+            v.form([], .Unlock) { mut v =>
+                v.leaf("label", [("for", "key")], "Local admin key from just play")
+                v.void("input", [("type", "password"), ("id", "key"), ("name", "key"), ("required", ""), ("autocomplete", "off")])
+                v.leaf("button", [], "Open dashboard")
+            }
+        }
+        if m.report is .Some(r) { stats(m, r, mut v) }
+    }
+}
+
+priv fn stats(m: Page, r: Report, mut v: dreyri.View<Msg>) {
+    let count = 0u64
+    for s in r.services { if s.alive { count += 1 } }
+    v.el("div", [("class", "stats")]) { mut v =>
+        stat(mut v, "Supervisors running", "$count/${r.services.len()}")
+        stat(mut v, "Monitor uptime", "${r.uptime}s")
+        stat(mut v, "Simulated players", if r.paused { "Paused" } else { "Running" })
+        if r.audit is .Some(a) {
+            stat(mut v, "Coins accounted for", "${a.coins}")
+            stat(mut v, "Audit round trip", "${a.ms} ms")
+        }
+    }
+    if r.audit.is_none() { v.leaf("p", [("role", "alert")], "Bank audit unavailable") }
+    v.leaf("h2", [], "Gate → NATS → Realm services")
+    v.el("div", [("class", "nodes")]) { mut v =>
+        for s in r.services {
+            v.button([("aria-pressed", if m.focus == s.name { "true" } else { "false" })], s.name, Msg.Inspect { name: s.name.clone() })
+        }
+    }
+    for s in r.services {
+        if !s.alive { v.leaf("p", [("role", "alert")], "${s.name} supervisor stopped") }
+        if m.focus == "" || m.focus == s.name {
+            row(mut v, s.name, if s.life == 0 { "Waiting for first life" } else { "Life ${s.life} · ${s.life - 1} restarts" })
+        }
+    }
+    v.el("div", [("class", "charts")]) { mut v =>
+        plot(mut v, "Simulated player commands", r.samples, "one-second samples")
+        plot(mut v, "Bank audit latency · ms", r.timings, "audits")
+        plot(mut v, "Wood closing price · coins", r.prices, "minute bars")
+    }
+    v.el("div", [("class", "charts")]) { mut v =>
+        if r.audit is .Some(a) {
+            v.el("article", []) { mut v =>
+                v.leaf("b", [], "Bank audit · supply ${a.supply}")
+                if a.ok { v.leaf("p", [], "Balanced") } else { v.leaf("p", [("role", "alert")], "Audit failed · inspect the bank") }
+                for item in a.goods { row(mut v, item.good, "${item.n}") }
+            }
+        }
+    }
+    if m.warning == "" {
+        if m.pending == "" {
+            v.button([], "${crowd_command(r)} simulated players", Msg.Prepare { command: crowd_command(r) })
+        } else {
+            v.leaf("p", [], "Confirm ${m.pending} for Ana, Ben and Cid? The market and player controls stay live.")
+            v.button([], "Cancel", .Cancel)
+            v.button([("data-dreyri-once", "")], "Confirm", .Confirm)
+        }
+    }
+    v.form([], .Search) { mut v =>
+        v.leaf("label", [("for", "query")], "Live events")
+        v.void("input", [("type", "search"), ("name", "query"), ("id", "query"), ("value", m.query.clone()), ("placeholder", "Player, command or service")])
+        v.leaf("button", [], "Filter")
+    }
+    let shown = 0u64
+    for event in r.events {
+        if m.query == "" || std.text.lower(event).contains(std.text.lower(m.query)) {
+            v.leaf("div", [("class", "row")], event)
+            shown += 1
+        }
+    }
+    if shown == 0 { v.leaf("p", [], "No matching events") }
+}
+
+
+test "admin sessions refuse worker messages and game actions" {
+    let m: Page = Default.default()
+    assert !dreyri.Live.accepts(m, Msg.Confirm)
+    m.admin = true
+    assert !dreyri.Live.accepts(m, Msg.Observe { access: "x", command: "pause" })
+    assert !dreyri.Live.accepts(m, Msg.Gather)
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    dreyri.Live.update(mut m, Msg.Confirm, dreyri.Input {}, mut fx)
+    assert !m.syncing
+}
+
+test "a stale pause request is discarded when the crowd has already paused" {
+    let m: Page = Default.default()
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    let r = Report { at: 0, uptime: 1, services: [], audit: .None, paused: false, events: [], samples: [] }
+    m.admin = true
+    m.report = .Some(r.clone())
+    dreyri.Live.update(mut m, Msg.Prepare { command: "pause" }, dreyri.Input {}, mut fx)
+    assert m.pending == "pause"
+    r.paused = true
+    dreyri.Live.update(mut m, Msg.Observed { report: r }, dreyri.Input {}, mut fx)
+    assert m.pending == ""
+}
+
+priv fn plot(mut v: dreyri.View<Msg>, title: str, values: Vec<u64>, unit: str) {
+    v.el("article", []) { mut v =>
+        v.leaf("b", [], title)
+        if values.len() == 0 { v.leaf("p", [], "Waiting for data"); return }
+        let peak = 1u64
+        for n in values { peak = std.num.max(peak, n) }
+        let path = ""
+        for i in 0..values.len() {
+            let x = 357 - 6 * (values.len() - 1 - i)
+            path = "${path}M$x 90V${89 - values[i].saturating_mul(85) / peak} "
+        }
+        v.el("svg", [("viewBox", "0 0 360 90"), ("preserveAspectRatio", "none"), ("aria-label", title.clone())]) { mut v =>
+            v.leaf("path", [("stroke", "currentColor"), ("stroke-width", "4"), ("d", path.clone())], "")
+        }
+        v.leaf("small", [], "${values.len()} $unit · scale 0–$peak")
+    }
+}

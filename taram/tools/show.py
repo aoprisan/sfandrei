@@ -3,19 +3,35 @@
 
     tools/show.py
 """
-import random, shutil, subprocess, threading
+import os, random, shutil, subprocess, sys, threading
 import realm
+import monitor
+import secrets
 
 if __name__ == "__main__":
     subprocess.run(["blood", "build", "taram.main", "-o", realm.PROGRAM], cwd=realm.HERE, check=True, stdout=subprocess.DEVNULL)
+    web = realm.WORK / "meadow"
+    if "--web" in sys.argv:
+        subprocess.run(["blood", "pkg", "fetch"], cwd=realm.HERE / "web", check=True)
+        subprocess.run(["blood", "build", "meadow.main", "-o", web], cwd=realm.HERE / "web", check=True)
     stop = threading.Event()
     try:
         with realm.Realm("show", "bank", "world", "gate", "derby", "merchant", "quests", "prices", betting=20) as r:
+            if "--web" in sys.argv:
+                stop = monitor.Crowd(r.dir)
             crowd = [realm.Player(r, n) for n in ("ana", "ben", "cid")]
             for p in crowd:
                 r.rich(p.name, 500, wood=50, plank=20)
                 threading.Thread(target=realm.idle, args=(r, p, random.Random(), stop, 0.5), daemon=True).start()
             you = realm.Player(r, "you")
+            if "--web" in sys.argv:
+                admin = secrets.token_hex(16)
+                print(f"Local admin key: {admin}", flush=True)
+                threading.Thread(target=monitor.observe, args=(r, crowd, stop), daemon=True).start()
+                env = dict(os.environ, GAME_KEY=you.key, GAME_PORT=str(r.door),
+                           GAME_MONITOR=str(r.dir), GAME_ADMIN=admin)
+                subprocess.run([web], env=env, check=True)
+                sys.exit(0)
             site = f"http://127.0.0.1:{r.door}"
             print(f"""ana, ben and cid are at play, a merchant buys and sells, and there are quests. You are `you`:
 

@@ -23,3 +23,7 @@ load:
 # Trains the derby's model again; needs lightgbm and numpy
 train:
     python3 model/train.py
+
+# Play Meadow in a browser with the local demo player
+play:
+    tools/show.py --web

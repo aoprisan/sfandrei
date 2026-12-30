@@ -1,0 +1,60 @@
+namespace consoleui
+
+fn remaining(ms: i64) -> str { if ms <= 0 { "now" } else { "in ${(ms + 999) / 1000}s" } }
+
+priv fn ticket(mut v: dreyri.View<Msg>, t: Ticket, now: i64, open: bool, enabled: bool) {
+    v.el("article", [("class", if open { "" } else { "closed" })]) { mut v =>
+        v.leaf("h2", [], t.id)
+        let status = if t.off > 0 { "Called off" } else if t.served != 0 { "Served" } else if now > t.ready { "${(now - t.ready) / 1000}s overdue" } else { "Due ${remaining(t.ready - now)}" }
+        v.leaf("p", [], "${t.app} · $status")
+        for b in t.bars {
+            let start = if b.began > 0 { b.began } else { b.start }
+            let stage = if b.stage == "cooking" { "Ready ${remaining(start + b.takes - now)}" }
+                else if b.stage == "waits" { "Starts ${remaining(start - now)}" }
+                else { b.stage.clone() }
+            line(mut v, b.dish, "${b.station} · $stage")
+            if b.stage == "cooking" && b.takes > 0 {
+                v.leaf("progress", [("value", "${std.num.max(0, now - start)}"), ("max", "${b.takes}"), ("aria-label", b.dish.clone())], "")
+            }
+            if open && (b.stage == "lost" || b.stage == "in doubt") {
+                v.leaf("p", [("class", "bad")], "Check the ${b.station} before deciding about ${b.dish}.")
+                if enabled {
+                    for (word, label) in [("Again", "Cook again"), ("Ready", "It is ready"), ("Off", "Call order off")] {
+                        action(mut v, label, Choice { name: b.job.clone(), word: word.clone() })
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn kitchen(mut v: dreyri.View<Msg>, r: Rail, enabled: bool) {
+    if !r.orders { v.leaf("p", [("role", "alert")], "New orders are offline. Check NATS.") }
+    v.el("div", [("class", "strip")]) { mut v =>
+        for i in 0..r.stations.len() {
+            if i >= r.names.len() || i >= r.burners.len() { break }
+            let s = r.stations[i]
+            v.el("div", []) { mut v =>
+                v.leaf("b", [], r.names[i])
+                v.leaf("span", [], if s.alive { "${s.celsius.to_i64()} °C · ${s.cooking}/${r.burners[i]} busy" } else { "Offline" })
+            }
+        }
+    }
+    if r.door is .Some(d) {
+        v.el("details", []) { mut v =>
+            v.leaf("summary", [], "Door · ${d.inside} of ${d.places} places occupied")
+            if d.inside >= d.places { v.leaf("p", [], "Full · retry in ${d.wait}s") }
+            for a in d.apps { line(mut v, a.app, "${a.inside} inside · ${a.taken} admitted · ${a.refused} refused") }
+        }
+    }
+    let count = 0u64
+    for t in r.tickets { if t.off == 0 && t.served == 0 { count += 1 } }
+    v.leaf("h2", [], "$count active orders · ${r.speed}× speed · life ${r.life}")
+    v.el("div", [("class", "rail")]) { mut v =>
+        for open in [true, false] {
+            for t in r.tickets {
+                if (t.off == 0 && t.served == 0) == open { ticket(mut v, t, r.now, open, enabled) }
+            }
+        }
+    }
+}
