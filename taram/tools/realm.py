@@ -706,7 +706,86 @@ def quests():
     return "one quest led to the next, rewards came once through the death of bank and quests and through a second reading of all news, and one that the budget could not pay came when there was more in it"
 
 
-ALL = (a_day, places, budgets, quests, outsiders, strangers, killed, hangs, late_gifts, borders, races, void)
+class Watch(threading.Thread):
+    """Listens to who comes and goes, as a shop would, and keeps only who is where."""
+    def __init__(self, realm):
+        super().__init__(daemon=True)
+        self.line, self.there, self.all, self.over = Line(realm.nats, "taram.seen.*"), {}, [], False
+        self.start()
+
+    def run(self):
+        while not self.over:
+            for subject, x in self.line.heard(0.2):
+                s = x["sight"]
+                self.all.append(s)
+                if s == "Began":
+                    self.there = {}
+                    continue
+                (kind, f), = s.items()
+                where = next(iter(f["to"].values()))
+                spot = (where["kind"], where["x"], where["y"]) if "x" in where else where["name"]
+                assert subject == f"taram.seen.{kind.lower()}"
+                now = self.there.setdefault(spot, set())
+                now.add(f["who"]) if kind == "Came" else now.discard(f["who"])
+
+
+def sights():
+    """A shop, a dragon and a quest that notice who comes, while the world dies."""
+    game = json.loads((HERE / "games" / "valley.json").read_text())
+    tour = WORK / "tour.json"
+    tour.write_text(json.dumps({"name": "tour", "budget": 1000, "quests": [{"name": "market", "title": "See the market", "deed": "Visit", "place": "market", "coins": 7}, {"name": "dragon", "title": "Meet the dragon", "deed": "Visit", "place": "thing:dragon", "coins": 9, "after": "market"}]}))
+    with Realm("sights", game=HERE / "games" / "valley.json") as r:
+        r.how["quests"][4] = tour
+        r.start("quests")
+        w, dice = Watch(r), random.Random(5)
+        crowd = [Player(r, f"p{n}") for n in range(8)]
+        put = lambda x, y, reach=4: r.ask("world", {"Put": {"name": "dragon", "kind": "dragon", "x": x, "y": y, "speed": 0, "reach": reach}})[0]
+        assert put(60, 60, 0) == 202 and r.ask("world", {"Put": {"name": "far", "kind": "eye", "x": 1, "y": 1, "speed": 0, "reach": 257}})[0] == 400
+        market = ("market", 32, 44)
+        ana = crowd[0]
+        ana.act("walk", x=32, y=44)
+        r.until(lambda: "p0" in w.there.get(market, ()), "somebody at the market", 10)
+        r.until(lambda: ana.me()["coins"] == 207, "the reward for the walk")
+        # The dragon comes to her.
+        r.until(lambda: put(33, 45) == 202, "a dragon that moves")
+        r.until(lambda: "p0" in w.there.get("dragon", ()), "the dragon's prey", 10)
+        r.until(lambda: ana.me()["coins"] == 216, "the reward for the dragon")
+        near = r.ask("world", {"Near": {"x": 32, "y": 44, "reach": 3}})
+        assert near[0] == 200 and {b["name"] for b in near[1]} == {"p0", "thing:dragon"}, near
+        assert r.ask("world", {"Remove": {"name": "dragon"}})[0] == 202
+        r.until(lambda: not w.there.get("dragon"), "the end of the dragon", 10)
+        # Everybody walks about between the places, and the world and the stream are gone now and then.
+        spots = [(p["kind"], p["x"], p["y"], p["reach"]) for p in game["places"]]
+        line = Line(r.nats, "in.*")
+        for i in range(24):
+            for p in crowd:
+                _, x, y, _ = dice.choice(spots)
+                p.act("walk", x=x + dice.randrange(-6, 7), y=y + dice.randrange(-6, 7))
+            time.sleep(dice.uniform(0.1, 0.8))
+            if i in (6, 12, 18): r.kill_son("world")
+        def right():
+            at = {p.name: r.ask("world", {"Where": {"who": p.name}})[1] for p in crowd}
+            if any((a["x"], a["y"]) != (a["to_x"], a["to_y"]) for a in at.values()): return False
+            want = {(k, x, y): {n for n, a in at.items() if (a["x"] - x * 1000 - 500) ** 2 + (a["y"] - y * 1000 - 500) ** 2 <= (reach * 1000) ** 2} for k, x, y, reach in spots}
+            return want == {s: w.there.get(s, set()) for s in want}
+        r.until(right, "the truth about who is where")
+        assert w.all.count("Began") >= 3 and w.is_alive(), w.all.count("Began")
+        # Whoever ever came to the market has got the reward, and once.
+        came = {s["Came"]["who"] for s in w.all if "Came" in s and "Place" in s["Came"]["to"] and s["Came"]["to"]["Place"]["kind"] == "market"}
+        r.until(lambda: all(p.me()["coins"] == 200 + 7 * (p.name in came) + 9 * (p is ana) for p in crowd), "the rewards", 15)
+        # Without the stream the world makes a new one and begins again. The quests would make it, too.
+        r.kill("quests")
+        r.until(lambda: not pathlib.Path(f"/proc/{r.son('quests')}/cwd").exists(), "the end of the quests", 5)
+        began = w.all.count("Began")
+        line.ask("$JS.API.STREAM.DELETE.TARAM_SEEN", {})
+        for p in crowd: p.act("walk", x=32, y=44)
+        r.until(lambda: w.all.count("Began") > began and right() and len(w.there[market]) == 8, "a new beginning", 20)
+        r.audit()
+        w.over = True
+        return f"the world told {len(w.all)} times who came and went, through 3 deaths and the loss of its stream, and in the end a listener knew exactly who is where; a dragon took its reach along, and {len(came)} visitors were rewarded once"
+
+
+ALL = (a_day, places, sights, budgets, quests, outsiders, strangers, killed, hangs, late_gifts, borders, races, void)
 
 if __name__ == "__main__":
     subprocess.run(["blood", "build", "taram.main", "-o", PROGRAM], cwd=HERE, check=True, stdout=subprocess.DEVNULL)

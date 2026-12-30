@@ -5,7 +5,7 @@
 namespace taram
 
 @derive(Copy, Eq, Show, std.Json)
-pub enum Deed { Find, Make, Sell, Buy }
+pub enum Deed { Find, Make, Sell, Buy, Visit }
 
 /// When a quest begins again. Days begin at midnight UTC, and weeks on Monday.
 @derive(Copy, Eq, Show, std.Json)
@@ -19,7 +19,10 @@ pub struct Quest {
     pub deed: Deed,
     /// Empty for any good.
     pub good: str = "",
-    pub n: u64,
+    /// For `Visit`: the kind of a place in the game, or `thing:` and the name of a thing with a reach.
+    pub place: str = "",
+    /// Always 1 for `Visit`, because the world may say twice that somebody came.
+    pub n: u64 = 1,
     pub coins: u64 = 0,
     pub goods: Vec<Stack> = [],
     pub every: Every = .Once,
@@ -45,6 +48,13 @@ const QUESTS: u64 = 64
 
 pub fn Quests.find(q: Quests, name: str) -> Option<u64> { q.quests.find_index({ x => x.name == name }) }
 
+/// Whether there can be something to visit, and only if it is a visit.
+priv fn Quest.has_place(x: Quest, g: Game) -> bool {
+    if x.deed != .Visit { return x.place == "" }
+    let there = if x.place.starts_with("thing:") { is_name(x.place[6..x.place.len()]) } else { g.has_place(x.place) }
+    there && x.n == 1 && x.good == ""
+}
+
 /// The first thing that is wrong with it in this game.
 pub fn Quests.wrong(q: Quests, g: Game) -> Option<str> {
     if !is_name(q.name) || q.budget == 0 || q.budget > MOST_SUPPLY { return .Some("name or budget") }
@@ -54,7 +64,7 @@ pub fn Quests.wrong(q: Quests, g: Game) -> Option<str> {
         // Only an earlier one can come first, so there is no ring in which nobody ever begins.
         let first = if x.after == "" { true } else { match q.find(x.after) { .Some(k) => k < i, .None => false } }
         let gift = Gift { who: "a", id: x.gift_id(0), coins: x.coins, goods: x.goods.clone() }
-        if !is_name(x.name) || q.find(x.name) != .Some(i) || x.title.len() > 200 || x.good != "" && !g.has_good(x.good) || x.n == 0 || x.n > MOST || !is_gift(g, gift) || x.coins == 0 && x.goods.is_empty() || !first { return .Some("the quest ${x.name}") }
+        if !is_name(x.name) || q.find(x.name) != .Some(i) || x.title.len() > 200 || x.good != "" && !g.has_good(x.good) || x.n == 0 || x.n > MOST || !is_gift(g, gift) || x.coins == 0 && x.goods.is_empty() || !first || !x.has_place(g) { return .Some("the quest ${x.name}") }
     }
     .None
 }
@@ -103,6 +113,8 @@ pub struct Mark { pub quest: str, pub round: u64, pub have: u64 = 0, pub done: b
 pub enum Entry {
     /// The fact with the number `n`.
     Heard { n: u64, at: u64, all: Vec<Did> },
+    /// The world has seen them there.
+    Visited { at: u64, place: str },
     /// The bank has given this.
     Paid { id: str },
 }
@@ -126,24 +138,34 @@ pub fn Diary.hear(mut d: Diary, q: Quests, who: str, e: Entry) {
         .Heard { n, at, all } => {
             if n <= d.seen { return }
             d.seen = n
-            // Looked up before anything counts: what finishes a quest does not count for the one after it, too.
-            let open: Vec<Quest> = [x.clone() for x in q.quests if x.after == "" || d.times(x.after) > 0]
-            for x in open {
+            d.count(q, who, at) { x =>
                 let k: u64 = 0
                 for did in all { if did.deed == x.deed && (x.good == "" || did.good == x.good) { k = std.u64.saturating_add(k, did.n) } }
-                if k == 0 { continue }
-                let round = x.every.round(at)
-                let i = match d.mark(x.name) { .Some(i) => i, .None => { d.marks.push(Mark { quest: x.name.clone(), round }); d.marks.len() - 1 } }
-                // A clock that went back opens no old round again.
-                if round > d.marks[i].round { d.marks[i] = Mark { quest: x.name.clone(), round, times: d.marks[i].times } }
-                if d.marks[i].done { continue }
-                d.marks[i].have = std.num.min(x.n, std.u64.saturating_add(d.marks[i].have, k))
-                if d.marks[i].have < x.n { continue }
-                d.marks[i].done = true
-                d.marks[i].times += 1
-                d.owed.push(Gift { who: who.clone(), id: x.gift_id(d.marks[i].round), coins: x.coins, goods: x.goods.clone(), budget: q.name.clone() })
+                k
             }
         },
+        // Without a number, but one visit is all that ever counts.
+        .Visited { at, place } => d.count(q, who, at) { x => if x.deed == .Visit && x.place == place { 1 } else { 0 } },
+    }
+}
+
+/// Adds what `much` says to all quests that are open.
+priv fn Diary.count(mut d: Diary, q: Quests, who: str, at: u64, much: (Quest) -> u64) {
+    // Looked up before anything counts: what finishes a quest does not count for the one after it, too.
+    let open: Vec<Quest> = [x.clone() for x in q.quests if x.after == "" || d.times(x.after) > 0]
+    for x in open {
+        let k = much(x)
+        if k == 0 { continue }
+        let round = x.every.round(at)
+        let i = match d.mark(x.name) { .Some(i) => i, .None => { d.marks.push(Mark { quest: x.name.clone(), round }); d.marks.len() - 1 } }
+        // A clock that went back opens no old round again.
+        if round > d.marks[i].round { d.marks[i] = Mark { quest: x.name.clone(), round, times: d.marks[i].times } }
+        if d.marks[i].done { continue }
+        d.marks[i].have = std.num.min(x.n, std.u64.saturating_add(d.marks[i].have, k))
+        if d.marks[i].have < x.n { continue }
+        d.marks[i].done = true
+        d.marks[i].times += 1
+        d.owed.push(Gift { who: who.clone(), id: x.gift_id(d.marks[i].round), coins: x.coins, goods: x.goods.clone(), budget: q.name.clone() })
     }
 }
 
@@ -154,7 +176,7 @@ pub enum Stand { Later, Open, Done }
 /// What a player sees of a quest. `owed` means that the reward is still on its way. `again` is when it begins again, in milliseconds since
 /// 1970, or 0 if it does not.
 @derive(Eq, Show, std.Json)
-pub struct Task { pub name: str, pub title: str, pub deed: Deed, pub good: str, pub have: u64, pub n: u64, pub coins: u64, pub goods: Vec<Stack>, pub state: Stand, pub after: str, pub owed: bool, pub again: u64 }
+pub struct Task { pub name: str, pub title: str, pub deed: Deed, pub good: str, pub place: str, pub have: u64, pub n: u64, pub coins: u64, pub goods: Vec<Stack>, pub state: Stand, pub after: str, pub owed: bool, pub again: u64 }
 
 pub fn Diary.tasks(d: Diary, q: Quests, now: u64) -> Vec<Task> {
     let all: Vec<Task> = []
@@ -163,7 +185,7 @@ pub fn Diary.tasks(d: Diary, q: Quests, now: u64) -> Vec<Task> {
         if d.mark(x.name) is .Some(i) { if d.marks[i].round >= m.round { m = d.marks[i].clone() } }
         let state = if m.done { Stand.Done } else if x.after != "" && d.times(x.after) == 0 { Stand.Later } else { Stand.Open }
         let begins = "quest-${x.name}-"
-        all.push(Task { name: x.name.clone(), title: x.title.clone(), deed: x.deed, good: x.good.clone(), have: std.num.min(m.have, x.n), n: x.n, coins: x.coins, goods: x.goods.clone(), state, after: x.after.clone(), owed: d.owed.any({ g => g.id.starts_with(begins) }), again: x.every.ends(now) })
+        all.push(Task { name: x.name.clone(), title: x.title.clone(), deed: x.deed, good: x.good.clone(), place: x.place.clone(), have: std.num.min(m.have, x.n), n: x.n, coins: x.coins, goods: x.goods.clone(), state, after: x.after.clone(), owed: d.owed.any({ g => g.id.starts_with(begins) }), again: x.every.ends(now) })
     }
     all
 }

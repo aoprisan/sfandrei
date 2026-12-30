@@ -22,6 +22,8 @@ pub struct Body {
     pub idle: u64 = 0,
     /// What it picked last. Whoever asks again with the same id gets the same.
     pub picked: Vec<Gift> = [],
+    /// Of a thing: how many tiles away it notices players, or 0 if it does not.
+    pub reach: u64 = 0,
 }
 
 /// What is left of a patch, and how long it has been growing towards one more.
@@ -42,6 +44,8 @@ pub const HANDFUL: u64 = 5
 pub const DOZE: u64 = 600_000
 /// How many bodies fit into a region. Whoever comes later stays at the border.
 pub const CROWD: u64 = 500
+/// How far a place or a thing can reach at most, in tiles.
+pub const FARTHEST: u64 = 256
 /// Longer than a tick ever should be. After a pause nobody jumps.
 const LONGEST: u64 = 1000
 
@@ -157,12 +161,14 @@ pub fn Game.stands_at(g: Game, kind: str, x: u64, y: u64) -> Reply {
     match next { .Some(n) => no(409, "that is only done at a place of the kind $kind, and the next is at ${g.places[n.1].x}, ${g.places[n.1].y}"), .None => no(404, "there is no such place") }
 }
 
+fn seen(b: Body) -> Seen { Seen { name: b.name.clone(), kind: b.kind.clone(), x: b.x, y: b.y, to_x: b.to_x, to_y: b.to_y } }
+
 /// What anybody may see of a region.
 @derive(Eq, Show, std.Json)
 pub struct Scene { pub x: u64, pub y: u64, pub bodies: Vec<Seen>, pub patches: Vec<Growing>, pub places: Vec<Place> = [] }
 
 pub fn Region.scene(r: Region, g: Game, i: u64) -> Scene {
-    let bodies: Vec<Seen> = [Seen { name: b.name.clone(), kind: b.kind.clone(), x: b.x, y: b.y, to_x: b.to_x, to_y: b.to_y } for b in r.bodies]
+    let bodies: Vec<Seen> = [seen(b) for b in r.bodies]
     let patches: Vec<Growing> = [Growing { kind: g.patches[p.patch].kind.clone(), good: g.patches[p.patch].good.clone(), x: g.patches[p.patch].x, y: g.patches[p.patch].y, left: p.left } for p in r.plots]
     Scene { x: i % g.land.wide, y: i / g.land.wide, bodies, patches, places: [p.clone() for p in g.places if g.land.region_of(milli(p.x), milli(p.y)) == i] }
 }

@@ -1,0 +1,96 @@
+/// Who comes and who leaves, without the world's process.
+namespace taram
+
+fn watched_game() -> Game {
+    let g = small_game()
+    g.places = [Place { kind: "square", x: 7, y: 7, reach: 2 }]
+    g
+}
+
+fn at(name: str, kind: str, x: u64, y: u64) -> Body { Body { name: name.clone(), kind: kind.clone(), x: milli(x), y: milli(y), to_x: milli(x), to_y: milli(y), speed: 0 } }
+fn square() -> Spot { .Place { kind: "square", x: 7, y: 7 } }
+
+test "a place is watched over the borders of regions, and only for players" {
+    let g = watched_game()
+    let a = Atlas.new(g)
+    // One in each region around it, one too far, and a thing.
+    for (n, x, y) in [("ana", 6u64, 6u64), ("ben", 8, 7), ("cat", 7, 9), ("dan", 8, 8), ("far", 9, 9), ("fay", 4, 7)] { assert a.enter(g, at(n, "player", x, y)) }
+    assert a.enter(g, at("thing:cart", "cart", 7, 7))
+    let all = [x.0.clone() for x in a.sights(g).values_view().to_vec()]
+    all.sort()
+    assert all == ["ana", "ben", "cat", "dan"]
+    assert a.near(g, milli(7), milli(7), 2).len() == 5 && a.near(g, milli(15), milli(15), 1).is_empty() && a.near(g, 0, 0, FARTHEST).len() == 7
+}
+
+test "whoever comes, goes or falls asleep is told once" {
+    let g = watched_game()
+    let a = Atlas.new(g)
+    let none = a.sights(g)
+    assert a.enter(g, at("ana", "player", 7, 7))
+    let one = a.sights(g)
+    assert changes(none, one) == [Sight.Came { who: "ana", to: square() }] && changes(one, a.sights(g)).is_empty()
+    a.remove("ana")
+    assert changes(one, a.sights(g)) == [Sight.Left { who: "ana", to: square() }]
+}
+
+test "a thing with a reach notices players, and takes that along" {
+    let g = small_game()
+    let a = Atlas.new(g)
+    assert a.enter(g, at("ana", "player", 2, 2)) && a.enter(g, Body { reach: 3, ..at("thing:dragon", "dragon", 12, 12) }) && a.enter(g, at("thing:rock", "rock", 2, 2))
+    let before = a.sights(g)
+    assert before.is_empty()
+    a.remove("thing:dragon")
+    assert a.enter(g, Body { reach: 3, ..at("thing:dragon", "dragon", 4, 4) })
+    let met = a.sights(g)
+    assert changes(before, met) == [Sight.Came { who: "ana", to: .Thing { name: "dragon" } }]
+    // An old map knows no reach.
+    assert std.json.decode_bytes<Body>(std.bytes.of_str("{\"name\":\"a\",\"kind\":\"b\",\"x\":1,\"y\":1,\"to_x\":1,\"to_y\":1,\"speed\":1}"))?.reach == 0
+}
+
+test "whoever listens always knows who is where in the end" {
+    verify.property(seed: 5, trials: 150) { mut t =>
+        let g = watched_game()
+        let a = Atlas.new(g)
+        let known: std.Map<str, (str, Spot)> = std.Map.new()
+        let heard: Vec<str> = []
+        let sure = false
+        let names: Vec<str> = ["ana", "ben", "cat"]
+        for _k in 0..40 {
+            let who = names[t.uint_span(0, 2)].clone()
+            a.remove(who)
+            let _in = a.enter(g, at(who, "player", t.uint_span(4, 11), t.uint_span(4, 11)))
+            if !sure { known = std.Map.new(); heard = []; sure = true }
+            let now = a.sights(g)
+            for s in changes(known, now) {
+                // Some words get lost, and the world does not know which.
+                if t.uint_span(0, 9) == 0 { sure = false; continue }
+                match s { .Came { who: w, .. } => heard.push(w.clone()), .Left { who: w, .. } => heard.retain({ h => h != w }), .Began => () }
+            }
+            known = move now
+            let there = [x.0.clone() for x in known.values_view().to_vec()]
+            there.sort(); heard.sort()
+            if sure && there != heard { return false }
+        }
+        true
+    }
+}
+
+test "a visit counts once, in its turn, and only at the right place" {
+    let g = watched_game()
+    let q = some_quests()
+    q.quests.push(Quest { place: "square", after: "chop", every: .Day, ..a_quest("tour", .Visit, "", 1) })
+    q.quests.push(Quest { place: "thing:dragon", ..a_quest("meet", .Visit, "", 1) })
+    assert q.wrong(g).is_none()
+    let d = Diary {}
+    let visit = Entry.Visited { at: MONDAY, place: "square" }
+    d.hear(q, "ana", visit)
+    assert d == Diary {}
+    d.hear(q, "ana", .Heard { n: 1, at: MONDAY, all: [Did { deed: .Find, good: "wood", n: 5 }] })
+    let before = d.owed.len()
+    d.hear(q, "ana", visit); d.hear(q, "ana", visit)
+    assert d.owed.len() == before + 1
+    d.hear(q, "ana", .Visited { at: MONDAY + DAY_MS, place: "square" }); d.hear(q, "ana", .Visited { at: MONDAY + DAY_MS, place: "thing:dragon" })
+    assert d.owed.len() == before + 3
+    let bad: Vec<Quest> = [Quest { place: "harbour", ..a_quest("x", .Visit, "", 1) }, Quest { place: "square", ..a_quest("x", .Visit, "", 2) }, Quest { place: "square", ..a_quest("x", .Find, "wood", 1) }, a_quest("x", .Visit, "", 1), Quest { place: "thing:Dragon!", ..a_quest("x", .Visit, "", 1) }]
+    for x in bad { let w = some_quests(); w.quests.push(x.clone()); assert w.wrong(g).is_some() }
+}

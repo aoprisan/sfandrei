@@ -6,6 +6,7 @@
 /// taram.quests  Curious the gate: how far is a player with the quests?
 /// taram.found   Gift    into a stream: what the world owes a player
 /// taram.news.*  News    a stream from the bank: what happened
+/// taram.seen.*  Sighting  a stream from the world: who came where
 /// ```
 ///
 /// Whoever reaches the NATS server may say anything here. Only the gate asks who somebody is.
@@ -68,9 +69,12 @@ pub enum Wish {
     /// Whether a player is at a place of this kind.
     At { who: str, kind: str },
     See { x: u64, y: u64 },
+    /// Everybody and every thing at most `reach` tiles away.
+    Near { x: u64, y: u64, reach: u64 },
     // Only for programs.
-    /// Puts a thing at a place, from wherever it was. `speed` is in thousandths of a tile a second.
-    Put { name: str, kind: str, x: u64, y: u64, speed: u64 },
+    /// Puts a thing at a place, from wherever it was. `speed` is in thousandths of a tile a second. With a `reach` in tiles the world tells
+    /// who comes that near.
+    Put { name: str, kind: str, x: u64, y: u64, speed: u64, reach: u64 = 0 },
     Go { name: str, x: u64, y: u64, speed: u64 },
     Remove { name: str },
 }

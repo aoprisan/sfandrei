@@ -45,13 +45,13 @@ The same news comes over MQTT, always as the whole state of a topic and retained
 2. For everything else write a program in any language that can speak NATS. It sends JSON to `taram.bank` and `taram.world`, as [`words.blood`](words.blood) describes, and `taram ask` does the same from a shell:
 
 ```sh
-taram ask $NATS world '{"Put": {"name": "dragon", "kind": "dragon", "x": 60, "y": 40, "speed": 3000}}'
+taram ask $NATS world '{"Put": {"name": "dragon", "kind": "dragon", "x": 60, "y": 40, "speed": 3000, "reach": 5}}'
 taram ask $NATS bank '{"Give": {"gift": {"who": "ana", "id": "quest-1", "coins": 50, "goods": []}}}'
 taram ask $NATS bank '{"Charge": {"who": "ana", "id": "toll-9", "coins": 5, "goods": []}}'
 taram ask $NATS bank '"Audit"'
 ```
 
-`Open` and `Result` run a wager, `Go`, `Remove`, `Where` and `See` are for the world. Gifts and charges have an id as well, and count once within a week.
+`Open` and `Result` run a wager, `Go`, `Remove`, `Where`, `See` and `Near` are for the world. Gifts and charges have an id as well, and count once within a week.
 
 **A budget** keeps a program with a bug from giving away the treasury. `Fund` says how much the treasury has put in all in all, so the same again changes nothing, and a `Give` with a budget is refused when there is not enough left:
 
@@ -72,6 +72,17 @@ Without a budget the coins still come out of the treasury, as before.
 - `n` counts all facts without a gap. After a crash one may come again, with the same `n`. So use it, or something in the fact, as the id of whatever you do because of it, and nothing happens twice. [`merchant.blood`](merchant.blood) does it like that.
 - What happens on the map is not in it, except what was gathered.
 
+**Who comes and who goes** is in a second stream, `TARAM_SEEN`, from the world. A toll, a trap or a shop that greets needs nothing else:
+
+```json
+{"at":1798630000000,"sight":{"Came":{"who":"ana","to":{"Place":{"kind":"market","x":32,"y":44}}}}}
+{"at":1798630004000,"sight":{"Left":{"who":"ana","to":{"Thing":{"name":"dragon"}}}}}
+```
+
+- The world tells it of every place in the game file, and of every thing that was `Put` with a `reach` in tiles, also while it moves. It looks four times a second, so somebody who only brushes a small place may be missed.
+- **`"Began"` means: forget who is where.** The world says it when it starts, and when it is not sure that its last words arrived. After it everybody who is somewhere comes again. So the same visit can be told twice, and whoever gives something for it uses an id. If somebody came and left while the world was dead, nobody hears of it.
+- Whoever begins to listen later asks `Near` who is there already. The stream keeps a day.
+
 **The merchant** always buys and sells, by [its file](games/stall.json), so that the first player finds a market. The more it has of a good, the less it pays, and nobody can earn anything by selling to it and buying back. Whoever sells it something gets a small present, once a week. It has a budget like every other program, and can go broke. New wares belong at the end of the file: its offers go by the place in the list.
 
 **Quests** need no program of your own, only [a file](games/quests.json). `taram quests` follows the news, counts, and gives the rewards:
@@ -80,7 +91,7 @@ Without a budget the coins still come out of the treasury, as before.
 {"name": "carpenter", "title": "Saw 6 planks", "deed": "Make", "good": "plank", "n": 6, "coins": 30, "after": "first-wood"}
 ```
 
-- `deed` is `Find`, `Make`, `Sell` or `Buy`. Without a `good` any will do. The reward is `coins`, `goods` or both.
+- `deed` is `Find`, `Make`, `Sell`, `Buy` or `Visit`. Without a `good` any will do. A `Visit` has a `place` instead: a kind of place in the game file, or `thing:dragon`. Whoever stands there already when an earlier quest ends has to come again. The reward is `coins`, `goods` or both.
 - `every` is `Once`, `Day` or `Week`: days begin at midnight UTC, weeks on Monday. `after` names a quest further up that has to be done first.
 - Players take no quest: whatever they do counts for all that are open to them, and gifts from programs do not count. `skip` lists those who are no players, such as a merchant.
 - The coins come out of the budget of the file. When it is empty rewards wait, and `/quests` says `owed`. Raise `budget`, start the quests again, and they are paid.
@@ -119,6 +130,7 @@ players ─HTTP─▶ gate ─NATS─▶ world ──JetStream──▶ bank
 - **The news tells the same story as the wallets.** After that run its numbers have no gap, and each player has as much stone as the news says. Everybody who sold something to the merchant was greeted once, whoever died when.
 - **Quests count what the news says, and pay once.** In the same run each player's progress and rewards are compared with a count of the news by the script. Rewards also come once when the bank is dead at that moment, and when all news is read a second time.
 - In a game with places nobody makes or trades anything elsewhere, and a new life of the world has not forgotten who stands where. Whatever is tied to no place works without the world.
+- **Whoever listens to who comes and goes is right in the end.** Eight players walk between places while the world is killed three times and the stream is deleted. Then a listener knows exactly who is where, and everybody who came to the market has the reward for it once.
 - A budget pays what is in it and no coin more. If the stream is gone, the bank goes on, and the news waits for a new one.
 - What was picked while the bank is away waits, through a crash of NATS as well, and comes in once.
 - A program that hangs is replaced, after 5 seconds.
@@ -167,7 +179,7 @@ A wager with 3000 bets is paid out in about 0.2 seconds, and nobody else is serv
 
 ## Files
 
-- Pure: `game.blood` (the game file), `letters.blood` (what actors of the bank say to each other), `wallet.blood`, `market.blood`, `wager.blood`, `budget.blood`, `audit.blood`; `news.blood` (what happened); `region.blood` and `atlas.blood` (the map); `words.blood` (what goes over NATS), `shown.blood` (over MQTT); `race.blood` (rules of the races); `stall.blood` (the merchant's prices); `quest.blood` (what counts for a quest).
+- Pure: `game.blood` (the game file), `letters.blood` (what actors of the bank say to each other), `wallet.blood`, `market.blood`, `wager.blood`, `budget.blood`, `audit.blood`; `news.blood` (what happened); `region.blood` and `atlas.blood` (the map), `sight.blood` (who comes and goes); `words.blood` (what goes over NATS), `shown.blood` (over MQTT); `race.blood` (rules of the races); `stall.blood` (the merchant's prices); `quest.blood` (what counts for a quest).
 - `vault.blood`: the bank on disk. `bank.blood`, `world.blood`, `gate.blood`, `derby.blood`, `merchant.blood`, `quests.blood`: the programs. `herald.blood`: MQTT, with `outbox.blood` from sfandrei. `father.blood` and `pulse.blood`: as in usturoi.
 - `tools/realm.py`: the checks. `tools/show.py`: the realm to look at. `tools/load.py`: how much the bank can take. `model/train.py` makes the model and LightGBM's own answers; do not edit those by hand.
 - [`DESIGN.md`](DESIGN.md): why it is built like this.

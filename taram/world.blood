@@ -10,7 +10,7 @@ namespace taram
 enum Call {
     Do { who: str, command: Command, to: std.sync.Sink<Heard> },
     /// Puts or sends a thing. It stays where it is without `at`.
-    Move { name: str, at: Option<(u64, u64)>, goal: (u64, u64), speed: u64, to: std.sync.Sink<Heard> },
+    Move { name: str, at: Option<(u64, u64)>, goal: (u64, u64), speed: u64, reach: Option<u64> = .None, to: std.sync.Sink<Heard> },
     Remove { name: str, to: std.sync.Sink<Heard> },
     Tick,
 }
@@ -64,11 +64,12 @@ fn keep(group: leikari.Group, b: Boxes, atlas: std.sync.Mutex<Atlas>, g: Game, i
     }, { (mut k: Keeper, _timers: leikari.OwnTimers<u64, u64>, move c: Call) -> leikari.Step =>
         match move c {
             .Do { who, command, to } => leikari.answer(move to, k.land.act(g, who, command)),
-            .Move { name, at, goal, speed, to } => if k.land.find(name) is .Some(j) {
+            .Move { name, at, goal, speed, reach, to } => if k.land.find(name) is .Some(j) {
                 if at is .Some((x, y)) { k.land.bodies[j].x = milli(x); k.land.bodies[j].y = milli(y) }
                 k.land.bodies[j].to_x = milli(goal.0)
                 k.land.bodies[j].to_y = milli(goal.1)
                 k.land.bodies[j].speed = speed
+                if reach is .Some(n) { k.land.bodies[j].reach = n }
                 leikari.answer(move to, Heard.Reply(yes(202, name)))
             } else { leikari.answer(move to, Heard.Elsewhere) },
             .Remove { name, to } => if k.land.find(name) is .Some(j) {
@@ -129,15 +130,19 @@ fn serve(b: Boxes, atlas: std.sync.Mutex<Atlas>, g: Game, c: vircolac.nats.Clien
             let i = y * g.land.wide + x
             yes(200, atlas.with { a => a.regions[i].scene(g, i) })
         },
-        .Put { name, kind, x, y, speed } => {
-            if !is_name(name) || !is_name(kind) || kind == "player" || x >= g.land.width() || y >= g.land.height() || speed > 20_000 { return no(400, "that is no thing for this map") }
+        .Near { x, y, reach } => {
+            if x >= g.land.width() || y >= g.land.height() || reach > FARTHEST { return no(400, "that is not on the map, or too far") }
+            yes(200, [seen(b) for b in atlas.with { a => a.near(g, milli(x), milli(y), reach) }])
+        },
+        .Put { name, kind, x, y, speed, reach } => {
+            if !is_name(name) || !is_name(kind) || kind == "player" || x >= g.land.width() || y >= g.land.height() || speed > 20_000 || reach > FARTHEST { return no(400, "that is no thing for this map") }
             let key = "thing:$name"
             let new: Option<bool> = atlas.with { mut a =>
-                if a.home.lookup(key).is_some() { Option<bool>.None } else { Option<bool>.Some(a.enter(g, Body { name: key.clone(), kind: kind.clone(), x: milli(x), y: milli(y), to_x: milli(x), to_y: milli(y), speed })) }
+                if a.home.lookup(key).is_some() { Option<bool>.None } else { Option<bool>.Some(a.enter(g, Body { name: key.clone(), kind: kind.clone(), x: milli(x), y: milli(y), to_x: milli(x), to_y: milli(y), speed, reach })) }
             }
             if new is .Some(true) { return yes(202, name) }
             if new is .Some(false) { return no(503, "it is too crowded there") }
-            tell_thing(b, atlas, key, { move to => Call.Move { name: key.clone(), at: .Some((x, y)), goal: (x, y), speed, to: move to } })
+            tell_thing(b, atlas, key, { move to => Call.Move { name: key.clone(), at: .Some((x, y)), goal: (x, y), speed, reach: .Some(reach), to: move to } })
         },
         .Go { name, x, y, speed } => {
             if x >= g.land.width() || y >= g.land.height() || speed > 20_000 { return no(400, "that is not on the map") }
@@ -176,6 +181,49 @@ fn listen(c: vircolac.nats.Client, wishes: std.sync.Channel<vircolac.nats.Messag
     let sub = c.subscribe(WORLD, vircolac.nats.SubscribeOptions { capacity: 512 }) catch { e => { std.sys.Stdio.eprintln("world: $e"); std.sys.Process.exit(1); return } }
     while sub.next() is .Some(m) { let _gone = wishes.send(m) }
     c.unsubscribe(move sub)
+}
+
+pub const SIGHT_STREAM: str = "TARAM_SEEN"
+/// How often the world looks who has come. Somebody who walks by at the edge of a small place may be missed.
+const GLANCE: i64 = 250
+
+/// The stream for who came where. Older than a day is of no use to anybody.
+fn sight_stream(js: vircolac.nats.JetStream, c: vircolac.nats.Client) needs { std.tasks.Tasks } fails { vircolac.nats.Error } {
+    let _there = js.create_stream(c, vircolac.nats.StreamConfig { name: SIGHT_STREAM, subjects: ["$SIGHT_ROOT.*"], max_age: .Some(std.time.seconds(86400)), max_bytes: .Some(100_000_000) })?
+}
+
+/// False if some of it may not have arrived.
+fn say_sights(js: vircolac.nats.JetStream, c: vircolac.nats.Client, all: Vec<Sight>) -> bool needs { std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
+    let at = wall_ms()
+    let mark = std.sync.wait_clock_ns()
+    let out: Vec<vircolac.nats.NewMessage> = [vircolac.nats.NewMessage { subject: "$SIGHT_ROOT.${all[i].kind()}", payload: std.bytes.of_str(std.json.encode(Sighting { at, sight: all[i].clone() })), id: .Some("$at-$mark-$i") } for i in 0..all.len()]
+    for r in js.publish_all(c, out) { if r is .Err(e) { std.sys.Stdio.eprintln("world: who came: $e"); return false } }
+    true
+}
+
+/// Tells who comes and goes. After any doubt it begins again, because a word that may have arrived cannot be taken back.
+fn look_out(c: vircolac.nats.Client, atlas: std.sync.Mutex<Atlas>, g: Game) needs { Hall, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
+    let js = vircolac.nats.JetStream { limit: std.time.seconds(1) }
+    let known: std.Map<str, (str, Spot)> = std.Map.new()
+    let sure = false
+    while !(c.status() is .Stopped(_)) {
+        Hall.mark("the lookout")
+        if !sure {
+            known = std.Map.new()
+            let _next_time = try sight_stream(js, c)
+            Hall.mark("the lookout")
+            // By itself, because the others must not come before it.
+            sure = say_sights(js, c, [Sight.Began])
+        }
+        if sure {
+            let now = atlas.with { a => a.sights(g) }
+            let all = changes(known, now)
+            if !all.is_empty() { sure = say_sights(js, c, all) }
+            known = move now
+        }
+        std.sys.Clock.sleep(std.time.millis(if sure { GLANCE } else { 1000 }))
+    }
+    Hall.rest("the lookout")
 }
 
 /// Writes the map down. Whoever needs more than this after a crash asks the bank, where everything of value is.
@@ -234,12 +282,14 @@ fn world(at: skeyti.Place, url: str, path: str, g: Game, signals: std.sys.Signal
                     let serving = fork { std.tasks.for_n_unordered(HANDS, HANDS) { _i => hand(boxes, atlas, g, c, wishes) } }
                     let listening = fork { listen(c, wishes) }
                     let telling = fork { herald(at, "world", login) }
+                    let looking = fork { look_out(c, atlas, g) }
                     std.sys.Stdio.eprintln("world: open, $n regions")
                     std.sys.Process.exit(watch_over(c, atlas, g, path, signals))
                     std.tasks.Task.join_ok(move keeping)
                     std.tasks.Task.join_ok(move serving)
                     std.tasks.Task.join_ok(move listening)
                     std.tasks.Task.join_ok(move telling)
+                    std.tasks.Task.join_ok(move looking)
                 }
             } catch { e => std.sys.Stdio.eprintln("world: $e") }
             std.sys.Clock.sleep(std.time.seconds(1))

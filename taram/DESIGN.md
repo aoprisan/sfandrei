@@ -61,6 +61,14 @@ A region is told how much time went by, and never asks a clock. After a pause no
 
 What is gathered goes into a JetStream stream before the player hears "yes", and the bank confirms it only when it is on disk. If the world dies in between, the player sends the same id again, and the bank takes it once.
 
+## Who comes and who goes
+
+The facts of the bank are never lost, because each is written with its change. The world writes its map every 2 seconds and nothing else, so it cannot promise that. A disk for every step would cost far more than the thing is worth.
+
+What it can promise is that the last word is right. It compares who is where with what it has said, and says the difference. When a word may be lost, it cannot know whether the listener has it, and no later difference would put that right. So then it says `Began` and everything from the start. A new life does the same, and does not even have to remember what the last one said.
+
+One loop looks at the book of all regions, and not each region for itself: a dragon at a border notices players on both sides. That takes less than half a millisecond with 256 places and 2000 players, measured once by hand in a release build.
+
 ## Who is who
 
 A key is a name with an HMAC of it, so the gate looks nothing up and any number of gates could run. That a name belongs to somebody is decided by the bank, in the wallet: the first claim counts. The bank sees only an HMAC of the claim. Without a claim, a second `join` would hand out somebody else's key, and refusing it would lock out whoever lost the first answer.
