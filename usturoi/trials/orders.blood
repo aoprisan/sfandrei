@@ -66,7 +66,9 @@ fn work(js: vircolac.nats.JetStream, c: vircolac.nats.Client, dir: str, who: str
                 let order = std.text.from_utf8_lossy(d.message.payload)
                 if d.attempt > 1 { again += 1 }
                 match cook(dir, order, who) {
-                    .Done => { d.ack_confirmed(c, std.time.seconds(2))?; count += 1 }
+                    // Without a word from the server the order comes again, and its journal says that it is done. That is how the kitchen does it,
+                    // and it happens to whoever is frozen at this moment.
+                    .Done => { count += 1; if (try d.ack_confirmed(c, std.time.seconds(2))) is .Err(e) { std.sys.Stdio.eprintln("$who: $order: $e") } }
                     .Busy => { d.retry(c, std.time.millis(300))?; busy += 1 }
                     .Broken { why } => { std.sys.Stdio.eprintln("$who: $order: $why"); d.retry(c, std.time.seconds(1))? }
                 }

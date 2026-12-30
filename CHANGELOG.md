@@ -12,6 +12,8 @@ Nothing changes for a game without quests, and no folder has to be converted.
 
 **How it was tested.** taram: 49 tests, and twelve checks with real servers. In the one with 24 players all six programs are killed, 21 times in all, and each player's progress and rewards are what the news says.
 
+usturoi: a trial failed now and then, when a worker was frozen just while it waited for NATS to confirm an order. The trial gave up there, and the kitchen itself never did. Now both let the order come again.
+
 ## 0.9.0, 30 December 2026
 
 Four features for **[taram](taram/README.md)**, and the first numbers on how much it can take. sfandrei and usturoi do the same as in 0.8.0.
