@@ -16,6 +16,14 @@ h1{font-size:20px}#speed{color:var(--soft)}
 #stations span{color:var(--soft)}
 #stations .hot{box-shadow:inset 0 -4px var(--heat)}
 #stations .gone{background:var(--bad)}#stations .gone span,#stations .gone b{color:#fff}
+#door{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:center;padding-top:20px}
+#house{flex:1 0 100%;font-size:17px}
+#places{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;flex:0 1 358px}
+#places li{height:34px;display:grid;place-items:center;border:1.5px dashed var(--steel);border-radius:4px;font-weight:700}
+#places .taken{border:0;background:var(--ink);color:var(--wall)}
+#apps li{display:flex;gap:10px}
+#apps b{width:2.4em}#span{font-size:14px;padding-top:2px}
+#apps span,#span{color:var(--soft)}
 #headline{padding-block:26px 18px;font-size:clamp(24px,3.4vw,38px);line-height:1.12;letter-spacing:-.015em;text-wrap:balance}
 #rail{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,400px),1fr));gap:0 22px;align-items:start;padding-bottom:40px}
 /* Every ticket hangs from its own piece of the rail. */

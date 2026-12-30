@@ -14,10 +14,13 @@ mqtt=127.0.0.1:$(free); port=$(free); nats=nats://127.0.0.1:$port
 sleep 1
 "$work/usturoi" stations "$mqtt" & jobs_+=($!)
 "$work/usturoi" kitchen "$mqtt" "$nats" "$work/journal" & jobs_+=($!)
+export DOOR=${DOOR:-$(free)}
+"$work/usturoi" door "$nats" & jobs_+=($!)
 sleep 1
 "$work/usturoi" order "$nats" owl steak fries salad
 "$work/usturoi" order "$nats" bat pizza tiramisu
 sleep 2
 "$work/usturoi" order "$nats" fox falafel burger hummus
+echo "supper time, for a minute: tools/rush.py $DOOR 60"
 echo "another one: $work/usturoi order $nats owl steak fries"
 wait

@@ -1,0 +1,117 @@
+/// The door's book: which orders are in the house, and whether there is room for another one. pricolici says so: a permit is a
+/// place in the house, and an app that sends too much finds the places of the others closed to it.
+///
+/// The book mirrors the NATS stream, where an order stays until it is served. So a new door can write it again. Pure.
+namespace usturoi
+
+/// The apps that we cook for. An order of anybody else did not come through the door.
+pub const APPS: [str; 3] = ["owl", "bat", "fox"]
+/// Orders in the house: those that are cooked, and as many that wait.
+const HOUSE: u64 = 2 * PLACES
+/// An order whose fate at the stream is not known is forgotten after this long, if the stream does not have it by then.
+const UNHEARD: u64 = 10 * skeyti.SECOND
+
+pub fn app_of(name: str) -> Option<u64> {
+    for i in 0..APPS.len() { if APPS[i] == name { return .Some(i) } }
+    .None
+}
+
+/// Each app has a priority of its own only for the places that this reserves. Without modes, none goes before another.
+priv fn priority_of(app: Option<u64>) -> pricolici.Priority { match app { .Some(0) => .High, .Some(1) => .Normal, .Some(2) => .Low, _ => .Critical } }
+
+/// `sequence` is its number in the stream, or 0 if we do not know yet. `placed` is false for an order that is in the house
+/// although there was no room.
+struct Entry { id: str, app: Option<u64>, sequence: u64, since: u64, placed: bool }
+
+pub linear struct Book { priv limiter: pricolici.Limiter, priv permits: Vec<pricolici.Permit>, priv entries: Vec<Entry> }
+
+@derive(Copy, Eq, Show)
+pub enum Knock {
+    /// It has a place, and has to go to the stream now.
+    In,
+    /// The stream has it already.
+    Known,
+    Full,
+}
+
+pub fn Book.new() -> Book fails { pricolici.ConfigError } {
+    let limiter = pricolici.Limiter.new(pricolici.Config {
+        // How long an order takes says what was ordered, not how busy we are. So nothing is learnt from it.
+        id: 1, algorithm: .Fixed, initial_limit: HOUSE, min_limit: HOUSE, max_limit: HOUSE,
+        shares: pricolici.Shares { critical: 0, high: 200, normal: 200, low: 200 },
+        modes: .None,
+    })?
+    Book { limiter: move limiter, permits: Vec.new_linear<pricolici.Permit>(), entries: [] }
+}
+
+priv fn Book.place(mut b: Book, app: Option<u64>, at: u64) -> bool {
+    match move b.limiter.acquire(at, priority_of(app)) {
+        .Granted(permit) => { b.permits.push_linear(move permit); true },
+        .Shed(_) => false,
+    }
+}
+
+/// Gives back one permit of this app. They are all alike.
+priv fn Book.free(mut b: Book, app: Option<u64>, at: u64) {
+    let others = Vec.new_linear<pricolici.Permit>()
+    let found = false
+    while !found && !b.permits.is_empty_linear() {
+        match move (try b.permits.pop_linear()) {
+            .Ok(p) => if p.priority() == priority_of(app) {
+                found = true
+                match move b.limiter.release(move p, at, .Ignored) { .Done => (), .Foreign(stray) => pricolici.Permit.abandon(move stray) }
+            } else { others.push_linear(move p) },
+            .Err(_) => (),
+        }
+    }
+    for p in move others { b.permits.push_linear(move p) }
+}
+
+/// An app brings the order `id`.
+pub fn Book.knock(mut b: Book, id: str, app: u64, at: u64) -> Knock {
+    // An app that did not hear our answer sends the same order again.
+    if b.entries.find_index({ e => e.id == id }) is .Some(i) { return if b.entries[i].sequence == 0 { .In } else { .Known } }
+    if !b.place(.Some(app), at) { return .Full }
+    b.entries.push(Entry { id: id.clone(), app: .Some(app), sequence: 0, since: at, placed: true })
+    .In
+}
+
+/// The stream has this order. One that we do not know came in by another way, or to the door before us.
+pub fn Book.found(mut b: Book, sequence: u64, id: str, app: str, at: u64) {
+    if b.entries.find_index({ e => e.id == id }) is .Some(i) { b.entries[i].sequence = sequence; return }
+    b.entries.push(Entry { id: id.clone(), app: app_of(app), sequence, since: at, placed: b.place(app_of(app), at) })
+}
+
+/// The order is not in the house any more. Says whose it was.
+pub fn Book.left(mut b: Book, id: str, at: u64) -> Option<u64> {
+    let .Some(i) = b.entries.find_index({ e => e.id == id }) else { return .None }
+    let app = b.entries[i].app
+    if b.entries[i].placed { b.free(app, at) }
+    let _gone = try b.entries.remove(i)
+    // Whoever is in without a place gets the next one.
+    for k in 0..b.entries.len() { if !b.entries[k].placed && b.place(b.entries[k].app, at) { b.entries[k].placed = true } }
+    app
+}
+
+/// Orders with their numbers in the stream, to look whether they are still there.
+pub fn Book.known(b: Book) -> Vec<(u64, str)> { [(e.sequence, e.id.clone()) for e in b.entries if e.sequence > 0] }
+
+/// Forgets orders that never reached the stream. To be called after a look at all that is new there.
+pub fn Book.forget(mut b: Book, at: u64) {
+    let gone: Vec<str> = [e.id.clone() for e in b.entries if e.sequence == 0 && at > e.since && at - e.since > UNHEARD]
+    for id in gone { let _app = b.left(id, at) }
+}
+
+pub fn Book.inside(b: Book) -> u64 { b.entries.len() }
+pub fn Book.of_app(b: Book, app: u64) -> u64 {
+    let n: u64 = 0
+    for e in b.entries { if e.app == .Some(app) { n += 1 } }
+    n
+}
+
+/// Answers how many permits were still out.
+pub fn Book.close(move b: Book) -> u64 {
+    let Book { limiter, permits, entries: _ } = move b
+    for p in move permits { pricolici.Permit.abandon(move p) }
+    pricolici.Limiter.close(move limiter)
+}

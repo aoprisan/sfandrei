@@ -165,3 +165,70 @@ test "one loop that hangs is found among many" {
     rest(mut all, "nobody")
     assert stuck(all, late + 1) == .None && all.len() == 4
 }
+
+test "a loud app fills the house, but not the places of the others" {
+    let b = Book.new()?
+    let loud: u64 = 0
+    for i in 0..100 { if b.knock("bat-$i", 1, 5) == .In { loud += 1 } }
+    let quiet: u64 = 0
+    for i in 0..10 { for a in [0u64, 2] { if b.knock("${APPS[a]}-$i", a, 5) == .In { quiet += 1 } } }
+    assert loud == 9 && quiet == 6 && b.of_app(1) == 9 && b.inside() == 15
+    // The last place is for orders that did not come through the door.
+    b.found(99, "cat-1", "cat", 5)
+    assert b.inside() == 16 && b.known().len() == 1
+    assert b.left("bat-0", 6) == .Some(1) && b.left("bat-0", 6) == .None && b.left("cat-1", 6) == .None
+    assert b.knock("bat-x", 1, 6) == .In && b.knock("bat-y", 1, 6) == .Full
+    assert Book.close(move b) == 15
+}
+
+test "the book of a new door is as full as the house" {
+    let b = Book.new()?
+    // More than fit, because somebody went around the door.
+    for i in 0..20 { b.found(i + 1, "bat-$i", "bat", 1); b.found(i + 1, "bat-$i", "bat", 1) }
+    assert b.inside() == 20 && b.knock("bat-new", 1, 1) == .Full
+    // Those without a place get the ones that are free first.
+    for i in 0..11 { let _app = b.left("bat-$i", 2) }
+    assert b.inside() == 9 && b.knock("bat-new", 1, 2) == .Full
+    let _app = b.left("bat-11", 2)
+    assert b.knock("bat-new", 1, 2) == .In
+    assert Book.close(move b) == 9
+}
+
+test "an order that comes twice has one place, and one that never arrived gives it back" {
+    let b = Book.new()?
+    assert b.knock("owl-1", 0, 1) == .In && b.knock("owl-1", 0, 2) == .In && b.inside() == 1
+    b.found(7, "owl-1", "owl", 3)
+    assert b.knock("owl-1", 0, 4) == .Known && b.inside() == 1
+    assert b.knock("owl-2", 0, 4) == .In
+    b.forget(4 + UNHEARD)
+    assert b.inside() == 2
+    b.forget(5 + UNHEARD)
+    assert b.inside() == 1 && b.known().len() == 1
+    assert Book.close(move b) == 1
+}
+
+test "windows of the door's news say when to come back" {
+    let news: std.sync.Channel<kvisl.Stamped<News>> = std.sync.Channel.new(64)
+    for i in 0..20 { let _sent = news.send(kvisl.Stamped { at: SPAN + i * EVERY / 2, value: News { app: i % 3, event: if i % 2 == 0 { .Left } else { .Refused } } }) }
+    let _sent = news.send(kvisl.Stamped { at: 100 * EVERY, value: News { app: 77, event: .Taken } })
+    news.close()
+    let windows = kvisl.hopping_fold(kvisl.from_channel(news), SPAN, EVERY, Tally {})
+    let best: u64 = 10
+    while windows.next() is .Some(w) { best = std.num.min(best, come_back(w.value)) }
+    std.sync.Channel.release(move news)
+    // Ten left within ten seconds.
+    assert best == 1 && come_back([Count {}; 3]) == 10
+    assert come_back([Count { left: 3 }, Count {}, Count { left: 1 }]) == 3
+}
+
+test "a sign that is damaged or absurd is not shown" {
+    let s = Sign { places: 16, inside: 3, wait: 2, apps: [Caller { app: "owl", inside: 3, taken: 4, refused: 5 }] }
+    let good = std.json.encode(s)
+    assert read_sign(std.bytes.of_str(good)) == .Some(s.clone())
+    for n in 0..good.len() { assert read_sign(std.bytes.of_str(good)[0..n]) == .None }
+    assert read_sign(std.bytes.of_str(good.replace("owl", "<b>"))) == .None
+    assert read_sign(std.bytes.of_str(good.replace("16", "160"))) == .None
+    let b = Board.new()
+    b.sign(s, 5 * MS)
+    assert b.rail(6 * MS, 60, 1).door == .Some(s) && b.rail(3006 * MS, 60, 1).door == .None
+}

@@ -11,6 +11,7 @@ const LOOK: u64 = 50
 /// What all threads of the kitchen share.
 shareable service Pass {
     fn reach(is: bool)
+    fn sign(s: Sign, at: i64)
     fn hear(station: u64, celsius: f64, since: i64, jobs: Vec<Job>)
     fn lose(station: u64)
     fn word(station: u64, job: str) -> Word
@@ -45,6 +46,7 @@ layer Pass.Counter: Pass {
     let pulses: std.sync.Shared<std.sync.Mutex<Vec<Pulse>>> = shared_pulses()
 
     fn reach(is: bool) { std.sync.Shared.with_mutex(board, { mut b => b.reach(is) }) }
+    fn sign(s: Sign, at: i64) { std.sync.Shared.with_mutex(board, { mut b => b.sign(s, at) }) }
     fn hear(station: u64, celsius: f64, since: i64, jobs: Vec<Job>) { std.sync.Shared.with_mutex(board, { mut b => b.hear(station, celsius, since, jobs) }) }
     fn lose(station: u64) { std.sync.Shared.with_mutex(board, { mut b => b.lose(station) }) }
     fn word(station: u64, job: str) -> Word { std.sync.Shared.with_mutex(board, { b => b.word(station, job) }) }

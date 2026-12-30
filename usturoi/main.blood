@@ -1,13 +1,16 @@
 /// usturoi kitchen MQTT NATS JOURNAL
+/// usturoi door NATS
 /// usturoi stations MQTT
 /// usturoi order NATS APP DISH...
 ///
 /// A pretend kitchen that times every dish of an order. SPEED says how many of its seconds go into one of ours: 60 if not
-/// set. PORT is the page's, 8090 if not set.
+/// set. PORT is the page's, 8090 if not set, and DOOR the
+/// door's, 8091 if not set.
 namespace usturoi
 
 const USAGE: str = """
 usage: usturoi kitchen MQTT NATS JOURNAL   like 127.0.0.1:1883 nats://127.0.0.1:4222 journal
+       usturoi door NATS                   takes orders of owl, bat and fox over HTTP
        usturoi stations MQTT               the pretend grill, fryer, cold station and oven
        usturoi order NATS APP DISH...      steak fries salad burger hummus pizza falafel tiramisu
 """
@@ -33,10 +36,18 @@ pub fn main() -> u8 {
             let args = a.slice(if house { 2 } else { 1 }, a.len())
             let mqtt = skeyti.Place.parse(args[0]) catch { _ => { std.sys.Stdio.eprintln("usturoi: that is no MQTT server"); return WRONG } }
             // `house` is for the father only.
-            if !house { return father(args, signals) }
+            if !house { return father("kitchen", "house", args, signals) }
             let life: u64 = std.num.parse_u64(a[1]) catch { std.Malformed { .. } => return WRONG, std.Overflow { .. } => return WRONG }
             let s = Settings { mqtt, nats: args[1].clone(), journal: args[2].clone(), port: port.to_u16(), speed, life }
             draculea.heir { => kitchen(s, signals) }
+        }
+        let doorman = a.len() == 3 && a[0] == "doorman"
+        if doorman || a.len() == 2 && a[0] == "door" {
+            let .Some(entrance) = number("DOOR", 8091, 1, 65535) else { std.sys.Stdio.eprintln("usturoi: DOOR makes no sense"); return WRONG }
+            let signals = std.sys.Signals.open([.Int, .Term]) catch { _ => { std.sys.Stdio.eprintln("usturoi: no signals"); return 1 } }
+            defer std.sys.SignalWatcher.close(move signals) ?? ()
+            if !doorman { return father("door", "doorman", [a[1].clone()], signals) }
+            draculea.heir { => door(a[2], entrance.to_u16(), signals) }
         }
         if a.len() == 2 && a[0] == "stations" {
             let mqtt = skeyti.Place.parse(a[1]) catch { _ => { std.sys.Stdio.eprintln("usturoi: that is no MQTT server"); return 2 } }

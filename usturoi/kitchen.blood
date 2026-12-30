@@ -173,6 +173,13 @@ fn ready(js: vircolac.nats.JetStream, c: vircolac.nats.Client) needs { std.tasks
     let _cooks = js.create_consumer(c, STREAM, vircolac.nats.ConsumerConfig { name: COOKS, ack_wait: .Some(std.time.seconds(SILENCE)) })?
 }
 
+/// Reads what the door says, for the page.
+fn read_signs(c: vircolac.nats.Client) needs { Pass, std.sys.Clock, std.sys.Stdio } {
+    let signs = c.subscribe(SIGN, vircolac.nats.SubscribeOptions { capacity: 8 }) catch { e => { std.sys.Stdio.eprintln("kitchen: no word from the door: $e"); return } }
+    while signs.next() is .Some(m) { if read_sign(m.payload) is .Some(s) { Pass.sign(s, wall()) } }
+    c.unsubscribe(move signs)
+}
+
 fn orders(s: Settings, oracle: Oracle) needs { Pass, vircolac.Transport, std.tasks.Tasks, std.sys.Random, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     while true {
         try {
@@ -186,8 +193,10 @@ fn orders(s: Settings, oracle: Oracle) needs { Pass, vircolac.Transport, std.tas
                 let flow = js.flow(c, STREAM, COOKS, vircolac.nats.FlowOptions { ahead: 1 })?
                 defer c.end_flow(move flow)
                 let watch = fork { while !(c.status() is .Stopped(_)) { Pass.reach(c.status() is .Connected); std.sys.Clock.sleep(std.time.millis(300)) } }
+                let signs = fork { read_signs(c) }
                 std.tasks.for_n_unordered(PLACES, PLACES) { i => place("place $i", flow, c, s, oracle) }
                 std.tasks.Task.join_ok(move watch)
+                std.tasks.Task.join_ok(move signs)
             }
         } catch { e => std.sys.Stdio.eprintln("orders: $e") }
         Pass.reach(false)
