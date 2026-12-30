@@ -24,7 +24,11 @@ shareable service Pass {
     fn answer(job: str, a: Answer) -> Result<(), str>
     fn answer_to(job: str) -> Option<Answer>
     fn forget(job: str)
-    fn rail(now: i64, speed: i64) -> Rail
+    fn rail(now: i64, speed: i64, life: u64) -> Rail
+    /// See `pulse.blood`.
+    fn mark(who: str, at: u64)
+    fn rest(who: str)
+    fn stuck(now: u64) -> Option<str>
     /// Puts a job on its way to a station. False if there is no room.
     fn start(station: u64, job: str) -> bool
     fn next() -> Option<(u64, str)>
@@ -33,9 +37,12 @@ shareable service Pass {
 fn shared_board() -> std.sync.Shared<std.sync.Mutex<Board>> { std.sync.Shared.new_mutex(Board.new()) }
 fn shared_jobs() -> std.sync.Shared<std.sync.Mutex<Vec<(u64, str)>>> { std.sync.Shared.new_mutex([]) }
 
+fn shared_pulses() -> std.sync.Shared<std.sync.Mutex<Vec<Pulse>>> { std.sync.Shared.new_mutex([]) }
+
 layer Pass.Counter: Pass {
     let board: std.sync.Shared<std.sync.Mutex<Board>> = shared_board()
     let out: std.sync.Shared<std.sync.Mutex<Vec<(u64, str)>>> = shared_jobs()
+    let pulses: std.sync.Shared<std.sync.Mutex<Vec<Pulse>>> = shared_pulses()
 
     fn reach(is: bool) { std.sync.Shared.with_mutex(board, { mut b => b.reach(is) }) }
     fn hear(station: u64, celsius: f64, since: i64, jobs: Vec<Job>) { std.sync.Shared.with_mutex(board, { mut b => b.hear(station, celsius, since, jobs) }) }
@@ -51,7 +58,10 @@ layer Pass.Counter: Pass {
     fn answer(job: str, a: Answer) -> Result<(), str> { std.sync.Shared.with_mutex(board, { mut b => b.answer(job, a) }) }
     fn answer_to(job: str) -> Option<Answer> { std.sync.Shared.with_mutex(board, { b => b.answer_to(job) }) }
     fn forget(job: str) { std.sync.Shared.with_mutex(board, { mut b => b.forget(job) }) }
-    fn rail(now: i64, speed: i64) -> Rail { std.sync.Shared.with_mutex(board, { b => b.rail(now, speed) }) }
+    fn rail(now: i64, speed: i64, life: u64) -> Rail { std.sync.Shared.with_mutex(board, { b => b.rail(now, speed, life) }) }
+    fn mark(who: str, at: u64) { std.sync.Shared.with_mutex(pulses, { mut p => mark(mut p, who, at) }) }
+    fn rest(who: str) { std.sync.Shared.with_mutex(pulses, { mut p => rest(mut p, who) }) }
+    fn stuck(now: u64) -> Option<str> { std.sync.Shared.with_mutex(pulses, { p => stuck(p, now) }) }
     fn start(station: u64, job: str) -> bool { std.sync.Shared.with_mutex(out, { mut o => if o.len() < 64 { o.push((station, job.clone())); true } else { false } }) }
     fn next() -> Option<(u64, str)> { std.sync.Shared.with_mutex(out, { mut o => if o.is_empty() { .None } else { (try o.remove(0)).ok() } }) }
 }
@@ -192,7 +202,7 @@ fn wait_turn(p: Plan, stands: [Stand], mut shown: Vec<str>) -> Turn needs { Pass
 }
 
 /// Starts one dish and returns when. The caller has written down that it will.
-fn begin(id: str, i: u64, station: u64, job: str) -> i64 needs { Pass, std.sys.Clock } fails { NoWord } {
+fn begin(id: str, i: u64, station: u64, job: str) -> i64 needs { Pass, strigoi.Heart, std.sys.Clock } fails { NoWord } {
     Pass.stage(id, i, "starts", 0)
     if !Pass.start(station, job) { fail NoWord {} }
     let sent = wall()
@@ -200,6 +210,7 @@ fn begin(id: str, i: u64, station: u64, job: str) -> i64 needs { Pass, std.sys.C
         let word = Pass.word(station, job)
         if word == .Cooking || word == .Done { return wall() }
         if wall() - sent > ANSWER_IN { fail NoWord {} }
+        strigoi.Heart.beat()
         nap()
     }
 }

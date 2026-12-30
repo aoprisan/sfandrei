@@ -10,7 +10,7 @@ Everything is pretend: the stations are a program, and the training data is made
 
 ```sh
 just show      # http://127.0.0.1:8090/ with three orders on the rail
-just orders    # the same with crashes, checked by a script, in about half a minute
+just orders    # the same with crashes, checked by a script, in about half a minute, or a little more
 ```
 
 Both need `mosquitto` and `nats-server`. `usturoi` without arguments says how to start each part by hand.
@@ -22,17 +22,19 @@ What holds, and is checked by `tools/orders.py`:
 - Every dish of an order starts so that it ends together with the slowest one, and the order is served when the last one is done.
 - When a dish is late, those that did not start yet move with it. While one is lost, they are held back.
 - **No dish is started twice.** The kitchen is killed again and again in the middle of the orders, and goes on with them at once when it is back.
+- **draculea starts the kitchen again when it crashes or hangs.** A hang is found after 5 seconds, or after about 10 if it is a single order or the page that hangs while the rest works.
 - If the kitchen died while it was starting a dish, it asks the station, which knows its jobs by name. A station that was off meanwhile has forgotten, so that dish stays in doubt until a person answers.
 - **A person answers for a dish that is lost or in doubt**, on the page: cook it again, it is ready, or call the order off. Another try is another job, so the station does not take it for a repeat. A button pressed twice counts once, and an answer to an old question is refused.
 - An order with a dish that is not on the menu is refused, and an order that comes twice is cooked once.
 
 What is missing:
 
+- An order that makes the kitchen hang in every life ends it for all: after 6 lives within a minute the father gives up.
 - A dish that is done cannot wait for one that is cooked again, so it gets cold.
 - An order can only be called off while one of its dishes is lost or in doubt. Its other dishes go on at their stations, and somebody has to throw them away.
-- The kitchen takes 8 orders at once, and nothing restarts it.
+- The kitchen takes 8 orders at once.
 - NATS and MQTT run without passwords here, so keep them on this machine.
-- leikari, kvisl, draculea and pricolici have no job in the kitchen yet. pricolici is in a trial.
+- leikari, kvisl and pricolici have no job in the kitchen yet. pricolici is in a trial.
 
 ## The trials
 
@@ -65,6 +67,7 @@ Point 2 was built in another way: the kitchen neither sleeps nor waits for an om
 
 - `menu.blood`, `order.blood`, `board.blood`: the menu, the plan of an order, and what the kitchen knows. Pure, tested in `order_tests.blood`.
 - `turn.blood`: what an order does next. Pure, too.
+- `father.blood`: starts the kitchen, and again. `pulse.blood`: who of its loops still works, asked before every beat. Pure.
 - `cook.blood`: one order as a strigoi run. Starting a dish is the only `.Once` step.
 - `kitchen.blood`: orders from the stream, the Sparkplug host, the page. `stations.blood`: the pretend stations.
 - `ui/`: the page, served on 127.0.0.1 only. Anybody on the machine may look. Answers want the key in the link that the kitchen prints; it is kept in `page.key` in the journal's folder, readable by its owner only.

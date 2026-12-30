@@ -18,7 +18,7 @@ pub struct Ticket { pub id: str, pub app: str, pub came: i64, pub ready: i64, pu
 
 /// The page's JSON. Times in it are milliseconds since 1970.
 @derive(Eq, Show, std.Json)
-pub struct Rail { pub now: i64, pub speed: i64, pub orders: bool, pub names: Vec<str>, pub stations: Vec<Heat>, pub tickets: Vec<Ticket> }
+pub struct Rail { pub now: i64, pub speed: i64, pub life: u64, pub orders: bool, pub names: Vec<str>, pub stations: Vec<Heat>, pub tickets: Vec<Ticket> }
 
 fn Ticket.over(t: Ticket) -> bool { t.served > 0 || t.off > 0 }
 
@@ -128,6 +128,6 @@ pub fn Board.forget(mut b: Board, job: str) {
     if b.answers.find_index({ x => x.0 == job }) is .Some(i) { let _old = try b.answers.remove(i) }
 }
 
-pub fn Board.rail(b: Board, now: i64, speed: i64) -> Rail {
-    Rail { now: now / MS, speed, orders: b.orders, names: [s.clone() for s in STATIONS], stations: b.heats.clone(), tickets: b.tickets.clone() }
+pub fn Board.rail(b: Board, now: i64, speed: i64, life: u64) -> Rail {
+    Rail { now: now / MS, speed, life, orders: b.orders, names: [s.clone() for s in STATIONS], stations: b.heats.clone(), tickets: b.tickets.clone() }
 }

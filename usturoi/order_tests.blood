@@ -129,7 +129,7 @@ test "only a question that is open takes an answer, and only one" {
     b.stage("owl-1", k.0, "lost", 0)
     b.call_off("owl-1", 5 * MS)
     assert b.answer("owl-1/2.2-steak", .Off) is .Err(_)
-    let r = b.rail(0, 1)
+    let r = b.rail(0, 1, 1)
     assert r.tickets[0].off == 5 && r.tickets[0].bars.all({ x => x.stage == "called off" })
 }
 
@@ -141,7 +141,7 @@ test "the rail keeps what is open and the last few that were served" {
         b.open(plan(o, [1, 1, 1, 1], i.to_i64(), 0))
         if i > 0 { b.served(o.id, 5_000_000) }
     }
-    let r = b.rail(9 * MS, 60)
+    let r = b.rail(9 * MS, 60, 1)
     assert r.now == 9 && r.tickets[0].id == "owl-0" && r.tickets[0].served == 0
     assert r.tickets.len() <= SERVED + 2
     b.open(plan(some_order(), [1, 1, 1, 1], 0, 0))
@@ -149,6 +149,19 @@ test "the rail keeps what is open and the last few that were served" {
     b.stage("owl-1", 0, "cooking", 3 * MS)
     b.stage("nobody", 0, "cooking", 3 * MS)
     b.stage("owl-1", 99, "cooking", 3 * MS)
-    let mine = [t.clone() for t in b.rail(0, 1).tickets if t.id == "owl-1"]
+    let mine = [t.clone() for t in b.rail(0, 1, 1).tickets if t.id == "owl-1"]
     assert mine.len() == 1 && mine[0].bars[0].stage == "cooking" && mine[0].bars[0].began == 3
+}
+
+test "one loop that hangs is found among many" {
+    let all: Vec<Pulse> = []
+    for i in 0..5 { mark(mut all, "place $i", 100) }
+    let late = 100 + STUCK
+    assert stuck(all, late) == .None && stuck(all, 0) == .None
+    assert stuck(all, late + 1).is_some()
+    for i in 0..5 { if i != 3 { mark(mut all, "place $i", late) } }
+    assert stuck(all, late + 1) == .Some("place 3") && all.len() == 5
+    rest(mut all, "place 3")
+    rest(mut all, "nobody")
+    assert stuck(all, late + 1) == .None && all.len() == 4
 }

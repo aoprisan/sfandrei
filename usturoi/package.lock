@@ -1,6 +1,15 @@
 Lock {
   deps: [
     LockedDep {
+      name: "draculea"
+      url: "https://github.com/aoprisan/draculea.git"
+      version: "0.3.1"
+      ref: "refs/tags/v0.3.1"
+      commit: "d627c5eb7523914006ac4a4282a60dd18402f232"
+      hash: "blake3:7e5c2b04b2f565a9b65ffd1b2466a6d39c576ff3b9e3c718b2f64ef241de613e"
+      caps: [.Clock, .Process, .Scheduler, .Stdio]
+    }
+    LockedDep {
       name: "html"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

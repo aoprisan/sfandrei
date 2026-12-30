@@ -25,12 +25,18 @@ pub fn main() -> u8 {
         let a = std.os.args()
         let .Some(speed) = number("SPEED", 60, 1, 3600) else { std.sys.Stdio.eprintln("usturoi: SPEED is 1 to 3600"); return 2 }
         let .Some(port) = number("PORT", 8090, 1, 65535) else { std.sys.Stdio.eprintln("usturoi: PORT makes no sense"); return 2 }
-        if a.len() == 4 && a[0] == "kitchen" {
+        let house = a.len() == 5 && a[0] == "house"
+        if house || a.len() == 4 && a[0] == "kitchen" {
             // Before any thread starts, so that all of them leave these signals to us.
             let signals = std.sys.Signals.open([.Int, .Term]) catch { _ => { std.sys.Stdio.eprintln("usturoi: no signals"); return 1 } }
             defer std.sys.SignalWatcher.close(move signals) ?? ()
-            let mqtt = skeyti.Place.parse(a[1]) catch { _ => { std.sys.Stdio.eprintln("usturoi: that is no MQTT server"); return 2 } }
-            return kitchen(Settings { mqtt: mqtt, nats: a[2].clone(), journal: a[3].clone(), port: port.to_u16(), speed }, signals)
+            let args = a.slice(if house { 2 } else { 1 }, a.len())
+            let mqtt = skeyti.Place.parse(args[0]) catch { _ => { std.sys.Stdio.eprintln("usturoi: that is no MQTT server"); return WRONG } }
+            // `house` is for the father only.
+            if !house { return father(args, signals) }
+            let life: u64 = std.num.parse_u64(a[1]) catch { std.Malformed { .. } => return WRONG, std.Overflow { .. } => return WRONG }
+            let s = Settings { mqtt, nats: args[1].clone(), journal: args[2].clone(), port: port.to_u16(), speed, life }
+            draculea.heir { => kitchen(s, signals) }
         }
         if a.len() == 2 && a[0] == "stations" {
             let mqtt = skeyti.Place.parse(a[1]) catch { _ => { std.sys.Stdio.eprintln("usturoi: that is no MQTT server"); return 2 } }

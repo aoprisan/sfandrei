@@ -5,7 +5,7 @@
 
 NATS_SERVER names the program if it is not on the PATH. Every check has servers of its own, and they run side by side.
 """
-import collections, concurrent.futures, json, os, pathlib, random, shutil, socket, subprocess, tempfile, time, urllib.error, urllib.request
+import collections, concurrent.futures, json, os, pathlib, random, re, shutil, socket, subprocess, tempfile, time, urllib.error, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path(tempfile.mkdtemp(prefix="usturoi-"))
@@ -241,6 +241,50 @@ def cook_again():
         return f"a lost steak was cooked once more, although the button was pressed twice and the kitchen died after it, and the rest was ready within {max(ends) - min(ends)} ms of it"
 
 
+def restarted():
+    """Only the father is started by hand. The kitchen crashes, and later it hangs."""
+    with Kitchen("restarted", 60) as k:
+        def son(): return int(re.findall(r"kitchen, life \d+, pid (\d+)", k.log("kitchen"))[-1])
+        def life(n): k.until(lambda: k.rail()["life"] == n, f"life {n}")
+        ids = [k.order("owl", "steak", "fries", "salad") for _ in range(2)]
+        k.until(lambda: len(k.jobs()) == 2, "two steaks")
+        os.kill(son(), 9)
+        life(2)
+        os.kill(son(), 19)
+        t = time.time()
+        k.until(lambda: "life 2 is over" in k.log("kitchen"), "a kitchen that is killed because it hangs")
+        t = time.time() - t
+        life(3)
+        k.until(lambda: all((k.ticket(i) or {}).get("served") for i in ids), "both orders")
+        assert len(k.jobs()) == 6 and "hangs" not in k.log("kitchen"), k.log("kitchen")
+        last = son()
+        # Without its father the kitchen dies, too, or a new one would find the old one beside it.
+        k.kill("kitchen")
+        k.until(lambda: not k.open(k.page) and not pathlib.Path(f"/proc/{last}/cwd").exists(), "the end of the son", 5)
+        k.kitchen()
+        life(1)
+        k.alive["kitchen"].terminate()
+        assert k.alive["kitchen"].wait(10) == 0
+        return f"one crash and one hang, found after {t:.1f} s, and 6 dishes in 2 orders, none twice; the kitchen dies with its father"
+
+
+def one_hangs():
+    """One order hangs while everything else works: its journal is a pipe that nobody writes to, so opening it takes for ever."""
+    with Kitchen("one_hangs", 200) as k:
+        k.kill("kitchen")
+        bad = k.dir / "journal" / "owl-bad"
+        bad.mkdir()
+        for name in ("CURRENT", "LOCK", "MANIFEST-00000003", "strigoi.tail", "wal-00000002.log"): os.mkfifo(bad / name)
+        k.kitchen()
+        k.until(lambda: "owl-bad hangs" in k.log("kitchen"), "the name of the order that hangs")
+        assert k.rail()["life"] == 1
+        shutil.rmtree(bad)
+        k.until(lambda: k.rail()["life"] == 2, "another life")
+        i = k.order("bat", "salad")
+        k.until(lambda: (k.ticket(i) or {}).get("served"), "an order after that")
+        return "an order that hung was named, and the kitchen was started again although everything else in it worked"
+
+
 def ready_or_off():
     with Kitchen("ready_or_off", 200) as k:
         i = k.lose("steak", "salad")
@@ -262,7 +306,7 @@ subprocess.run(["blood", "build", "usturoi.main", "-o", PROGRAM], cwd=HERE, chec
 failed = False
 try:
     with concurrent.futures.ThreadPoolExecutor() as pool:
-        for name, job in {f.__name__: pool.submit(f) for f in (on_time, strange, killed, in_doubt, no_word, dead_station, cook_again, ready_or_off)}.items():
+        for name, job in {f.__name__: pool.submit(f) for f in (on_time, strange, killed, in_doubt, no_word, dead_station, cook_again, restarted, one_hangs, ready_or_off)}.items():
             try: print(f"ok      {name}: {job.result()}")
             except Exception as e:
                 failed = True

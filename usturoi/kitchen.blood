@@ -15,7 +15,7 @@ const PLACES: u64 = 8
 /// The stream gives an order to somebody else after this long without a sign from us. A `Beat` comes far more often.
 const SILENCE: i64 = 10
 
-struct Settings { mqtt: skeyti.Place, nats: str, journal: str, port: u16, speed: i64 }
+struct Settings { mqtt: skeyti.Place, nats: str, journal: str, port: u16, speed: i64, life: u64 }
 
 /// Guesses how long a dish takes.
 struct Oracle { cook: transilvania.Forest }
@@ -32,7 +32,12 @@ fn host(at: skeyti.Place) needs { Pass, std.sys.Net, std.sys.Dns, std.sys.Poll, 
     let options = skeyti.sparkplug.HostOptions { id: HOST, groups: [GROUP], client: client_of(HOST) }
     let h = skeyti.sparkplug.HostApp.new(at.clone(), move options) catch { _ => { std.sys.Stdio.eprintln("host: cannot start"); return } }
     let line = skeyti.sparkplug.NodeId { group: GROUP, node: LINE }
+    let blamed = false
     while !h.is_stopped() {
+        // The father hears nothing if any other loop hangs, and starts all of us again.
+        let bad = Pass.stuck(std.sys.Clock.now())
+        if bad is .Some(who) { if !blamed { std.sys.Stdio.eprintln("kitchen: $who hangs") } } else { draculea.beat() }
+        blamed = bad.is_some()
         match move h.next(skeyti.SECOND / 50) {
             .Some(.DeviceBorn { node, device, .. }) => if node == line { hear(h, line, device) },
             .Some(.Data { node, device: .Some(device), .. }) => if node == line { hear(h, line, device) },
@@ -64,23 +69,38 @@ fn hear(h: skeyti.sparkplug.HostApp, line: skeyti.sparkplug.NodeId, device: str)
     }
 }
 
-/// Tells the stream that an order is still being cooked. It beats from the loop of that order, so an order that hangs goes
-/// to somebody else.
-layer Beat(c: vircolac.nats.Client, d: vircolac.nats.Delivery): strigoi.Heart { fn beat() { let _told = try d.working(c) } }
+/// Tells the stream once a second that an order is still being cooked, and the kitchen that the place still works. It beats
+/// from the loop of that order.
+layer Beat(c: vircolac.nats.Client, d: vircolac.nats.Delivery, who: str): strigoi.Heart needs { Pass, std.sys.Clock } {
+    let told: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+
+    fn beat() {
+        let now = std.sys.Clock.now()
+        Pass.mark(who, now)
+        if now - told.load(.SeqCst) < skeyti.SECOND { return }
+        told.store(now, .SeqCst)
+        let _told = try d.working(c)
+    }
+}
+
+/// The same for an order that did not come from the stream in this life.
+layer Mark(who: str): strigoi.Heart needs { Pass, std.sys.Clock } { fn beat() { Pass.mark(who, std.sys.Clock.now()) } }
 
 /// Takes one order after the other.
-fn place(flow: vircolac.nats.Flow, c: vircolac.nats.Client, s: Settings, oracle: Oracle) needs { Pass, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+fn place(who: str, flow: vircolac.nats.Flow, c: vircolac.nats.Client, s: Settings, oracle: Oracle) needs { Pass, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    defer Pass.rest(who)
     while true {
+        Pass.mark(who, std.sys.Clock.now())
         match (try flow.next_within(c, std.time.seconds(1))) {
             .Ok(.None) => return,
             .Err(.Conn(.Timeout)) => {},
             .Err(e) => { std.sys.Stdio.eprintln("orders: $e"); std.sys.Clock.sleep(std.time.seconds(1)) },
-            .Ok(.Some(d)) => cook(c, d, s, oracle),
+            .Ok(.Some(d)) => cook(who, c, d, s, oracle),
         }
     }
 }
 
-fn cook(c: vircolac.nats.Client, d: vircolac.nats.Delivery, s: Settings, oracle: Oracle) needs { Pass, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+fn cook(who: str, c: vircolac.nats.Client, d: vircolac.nats.Delivery, s: Settings, oracle: Oracle) needs { Pass, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     let order = match read_order(d.message.payload) {
         .Ok(o) => o.clone(),
         .Err(why) => { std.sys.Stdio.eprintln("an order is refused: $why"); let _told = try d.reject(c, why); return },
@@ -98,7 +118,7 @@ fn cook(c: vircolac.nats.Client, d: vircolac.nats.Delivery, s: Settings, oracle:
         times.push((sec * 1000.0).to_i64() * MS / s.speed)
     }
     let first = plan(order, times, now, 1000 * MS)
-    provide { Beat(c, d) } {
+    provide { Beat(c, d, who) } {
         provide { strigoi.Beating(std.time.seconds(2)) } {
             while true {
                 let fine = try { live(s.journal, order.id, .Some(first.clone()))? } catch {
@@ -114,10 +134,8 @@ fn cook(c: vircolac.nats.Client, d: vircolac.nats.Delivery, s: Settings, oracle:
             }
         }
     }
-    let _told = try d.ack_confirmed(c, std.time.seconds(5))
+    let _told = try d.ack_confirmed(c, std.time.seconds(2))
 }
-
-layer NoBeat: strigoi.Heart { fn beat() {} }
 
 /// Goes on at once with the orders that the last life of the kitchen left open. The stream would bring them back only after
 /// its patience, and by then the fries are late. When it does, the order is locked, or served already.
@@ -129,18 +147,22 @@ fn resume(journal: str) needs { Pass, std.tasks.Tasks, std.sys.Fs, std.sys.Clock
     }
     let ids: Vec<str> = [e.name.clone() for e in entries if is_name(e.name)]
     if ids.is_empty() { return }
-    provide { NoBeat } {
-        std.tasks.for_n_unordered(ids.len(), 64) { i =>
-            while true {
-                let fine = try { live(journal, ids[i], .None)? } catch {
-                    // Another kitchen has it.
-                    strigoi.Halt.Store(.Locked) => true,
-                    std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("${ids[i]}: ${kind.message()}"); true },
-                    e => { std.sys.Stdio.eprintln("${ids[i]}: stuck: $e"); true },
-                }
-                if fine { break }
-                std.sys.Clock.sleep(std.time.seconds(1))
+    std.tasks.for_n_unordered(ids.len(), 64) { i => go_on(journal, ids[i]) }
+}
+
+fn go_on(journal: str, id: str) needs { Pass, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    defer Pass.rest(id)
+    provide { Mark(id) } {
+        while true {
+            strigoi.Heart.beat()
+            let fine = try { live(journal, id, .None)? } catch {
+                // One of our places has it, or a kitchen that is just dying.
+                strigoi.Halt.Store(.Locked) => false,
+                std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("$id: ${kind.message()}"); true },
+                e => { std.sys.Stdio.eprintln("$id: stuck: $e"); true },
             }
+            if fine { break }
+            std.sys.Clock.sleep(std.time.seconds(1))
         }
     }
 }
@@ -164,7 +186,7 @@ fn orders(s: Settings, oracle: Oracle) needs { Pass, vircolac.Transport, std.tas
                 let flow = js.flow(c, STREAM, COOKS, vircolac.nats.FlowOptions { ahead: 1 })?
                 defer c.end_flow(move flow)
                 let watch = fork { while !(c.status() is .Stopped(_)) { Pass.reach(c.status() is .Connected); std.sys.Clock.sleep(std.time.millis(300)) } }
-                std.tasks.for_n_unordered(PLACES, PLACES) { _i => place(flow, c, s, oracle) }
+                std.tasks.for_n_unordered(PLACES, PLACES) { i => place("place $i", flow, c, s, oracle) }
                 std.tasks.Task.join_ok(move watch)
             }
         } catch { e => std.sys.Stdio.eprintln("orders: $e") }
@@ -193,7 +215,7 @@ fn key_of(journal: str) -> str needs { std.sys.Fs, std.sys.Random } fails { std.
 
 /// The page. Anybody on this machine may look. An answer wants the key: any website that is open in the browser can send
 /// requests here. It listens on 127.0.0.1 only.
-layer Rails(html: str, css: str, js: str, key: str, port: u16, speed: i64): http.App needs { Pass, std.sys.Clock } {
+layer Rails(html: str, css: str, js: str, key: str, port: u16, speed: i64, life: u64): http.App needs { Pass, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 0)?
         b.add(.Get, "/rail.css", 1)?
@@ -210,7 +232,7 @@ layer Rails(html: str, css: str, js: str, key: str, port: u16, speed: i64): http
             0 => dressed(http.Response.text(200, html.clone()), "text/html; charset=utf-8"),
             1 => dressed(http.Response.text(200, css.clone()), "text/css; charset=utf-8"),
             2 => dressed(http.Response.text(200, js.clone()), "text/javascript; charset=utf-8"),
-            3 => dressed(http.Response.json(200, Pass.rail(wall(), speed)), "application/json"),
+            3 => dressed(http.Response.json(200, Pass.rail(wall(), speed, life)), "application/json"),
             _ => {
                 let said = req.bearer() ?? ""
                 if !std.crypto.ct_eq(std.bytes.of_str(said), std.bytes.of_str(key)) { return dressed(http.Response.text(401, "open the link that the kitchen printed"), "text/plain") }
@@ -254,8 +276,8 @@ fn kitchen(s: Settings, signals: std.sys.SignalWatcher) -> u8
             let work = fork { provide { vircolac.Transport.Tcp } { orders(s, oracle) } }
             let old = fork { resume(s.journal) }
             std.sys.Stdio.eprintln("kitchen: open http://127.0.0.1:$port/#$key")
-            provide { Rails(html, css, js, key, port, s.speed) } {
-                http.serve_on_signals(listener, signals, http.ServeOptions { drain_ms: 300 }, { _ => .Continue }) catch { _ => std.sys.Stdio.eprintln("kitchen: the page is gone") }
+            provide { Rails(html, css, js, key, port, s.speed, s.life) } {
+                http.serve_on_signals(listener, signals, http.ServeOptions { drain_ms: 300, tick_ms: .Some(500) }, { _ => Pass.mark("the page", std.sys.Clock.now()); .Continue }) catch { _ => { std.sys.Stdio.eprintln("kitchen: the page is gone"); std.sys.Process.exit(1) } }
             }
             // Orders may sleep for a long time. Their journals are made for a sudden end, so there is no other one.
             std.sys.Process.exit(0)

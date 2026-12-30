@@ -118,7 +118,7 @@ function draw() {
 }
 
 function show() {
-  put($('speed'), `One second here is ${state.speed === 60 ? 'a minute' : `${state.speed} seconds`} in the kitchen`)
+  put($('speed'), `One second here is ${state.speed === 60 ? 'a minute' : `${state.speed} seconds`} in the kitchen${state.life > 1 ? `. It was started again ${state.life === 2 ? 'once' : `${state.life - 1} times`}` : ''}`)
   const shelf = $('stations')
   state.names.forEach((name, i) => {
     const s = state.stations[i]
