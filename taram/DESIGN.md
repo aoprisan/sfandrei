@@ -43,6 +43,16 @@ It pays what a thing will be worth to it when a whole lot more is on the shelf, 
 
 It takes its offers back and makes new ones after each sale. What it has is in its wallet and what it offers in its receipts, so it keeps nothing, and a new life takes over the offers of the last.
 
+## Quests
+
+They are a program next to the bank and not a part of it. The bank has to write everything down one by one, so whatever is not about value should not be in its way. Without the quests everybody plays on, and later they catch up.
+
+Each player has a diary, an actor in a crypt of its own. The letter with a fact has its number, and a diary ignores what is not newer than the last. That is only right if facts come in order. A NATS consumer with several facts on their way does not promise it: after a crash the unconfirmed ones come again after newer ones. So there is one on its way at a time, and it is confirmed when it is on disk. Nobody has to write down how far the program has read, and when the consumer is lost it can begin from the start.
+
+The end of a quest and the debt are one write. Then the bank is asked until it says yes, with an id made of quest and round, and only then the debt is crossed out. Whoever dies in between asks again, and the bank knows the id for a week.
+
+Rounds go by the time in the fact and not by the clock when it is read, or a program that catches up would count yesterday's berries for today.
+
 ## The map
 
 One actor for each region. It alone moves who is in it, so there are no locks between players, only one at the border. `atlas.blood` has the book of who is where, and a copy of each region from its last tick, from which a crashed actor starts again. A body changes hands in the atlas in one step, and the neighbour takes it in with its next tick. The first plan sent it by mailbox, where it could be lost in a crash or doubled by an old copy.

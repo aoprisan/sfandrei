@@ -1,0 +1,117 @@
+/// Quests without the bank, and their diaries on a real disk.
+namespace taram
+
+const MONDAY: u64 = 1_767_571_200_000
+
+fn a_quest(name: str, deed: Deed, good: str, n: u64) -> Quest { Quest { name: name.clone(), title: name.clone(), deed, good: good.clone(), n, coins: 10 } }
+
+fn some_quests() -> Quests {
+    let next = a_quest("saw", .Make, "plank", 3)
+    next.after = "chop"
+    let daily = a_quest("daily", .Find, "wood", 2)
+    daily.every = .Day
+    Quests { name: "quests", budget: 1000, skip: ["shop"], quests: [a_quest("chop", .Find, "wood", 5), next, daily, a_quest("trade", .Sell, "", 4)] }
+}
+
+fn Diary.did(mut d: Diary, n: u64, at: u64, deed: Deed, good: str, k: u64) { d.hear(some_quests(), "ana", .Heard { n, at, all: [Did { deed, good: good.clone(), n: k }] }) }
+fn Diary.ids(d: Diary) -> Vec<str> { [g.id.clone() for g in d.owed] }
+
+test "a quest is done once, and pays once" {
+    let d = Diary {}
+    d.did(1, MONDAY, .Find, "wood", 1)
+    // It came again, and an older one, too.
+    d.did(1, MONDAY, .Find, "wood", 1)
+    assert d.marks[0].have == 1 && d.owed.is_empty()
+    d.did(3, MONDAY, .Find, "wood", 5)
+    d.did(2, MONDAY, .Find, "wood", 5)
+    d.did(4, MONDAY, .Find, "wood", 5)
+    assert d.ids() == ["quest-chop-0", "quest-daily-${MONDAY / 86_400_000}"]
+    assert d.owed[0] == Gift { who: "ana", id: "quest-chop-0", coins: 10, budget: "quests" }
+    d.hear(some_quests(), "ana", .Paid { id: "quest-chop-0" })
+    assert d.owed.len() == 1 && d.marks[0].done && d.marks[0].have == 5
+}
+
+test "the next quest counts only from the end of the one before it" {
+    let d = Diary {}
+    d.did(1, MONDAY, .Make, "plank", 3)
+    let before = d.tasks(some_quests(), MONDAY)
+    assert before[1].state == .Later && before[1].have == 0
+    d.did(2, MONDAY, .Find, "wood", 5)
+    assert d.tasks(some_quests(), MONDAY)[1].state == .Open
+    d.did(3, MONDAY, .Make, "plank", 3)
+    let after = d.tasks(some_quests(), MONDAY)
+    assert after[1].state == .Done && after[1].owed && after[1].again == 0
+}
+
+test "one deed cannot end a quest and begin the next" {
+    let q = some_quests()
+    q.quests[1] = Quest { after: "chop", ..a_quest("more", .Find, "wood", 5) }
+    let d = Diary {}
+    d.hear(q, "ana", .Heard { n: 1, at: MONDAY, all: [Did { deed: .Find, good: "wood", n: 5 }] })
+    assert d.tasks(q, MONDAY)[0].state == .Done && d.tasks(q, MONDAY)[1].have == 0
+}
+
+test "a daily quest begins again at midnight" {
+    let d = Diary {}
+    let midnight = MONDAY + 86_400_000
+    d.did(1, midnight - 2, .Find, "wood", 1)
+    d.did(2, midnight, .Find, "wood", 1)
+    assert d.owed.is_empty()
+    d.did(3, midnight + 1, .Find, "wood", 1)
+    // A clock that went back opens nothing that is over.
+    d.did(4, midnight - 1, .Find, "wood", 1)
+    assert d.ids() == ["quest-daily-${midnight / 86_400_000}"]
+    let now = d.tasks(some_quests(), midnight + 5)
+    let later = d.tasks(some_quests(), midnight + 86_400_000)
+    assert now[2].state == .Done && now[2].again == midnight + 86_400_000
+    assert later[2].state == .Open && later[2].have == 0 && later[2].owed
+}
+
+test "weeks begin on Monday" {
+    assert Every.Week.round(MONDAY) == Every.Week.round(MONDAY - 1) + 1
+    assert Every.Week.round(MONDAY) == Every.Week.round(MONDAY + 7 * 86_400_000 - 1)
+    assert Every.Week.ends(MONDAY - 1) == MONDAY && Every.Week.ends(MONDAY) == MONDAY + 7 * 86_400_000
+}
+
+fn sale(seller: str, buyer: str) -> Fact { .Sold { good: "wood", n: 2, price: 1, seller: seller.clone(), buyer: buyer.clone() } }
+
+test "a sale counts for both, and nothing for a shop or for somebody alone" {
+    let q = some_quests()
+    assert q.deeds(sale("ana", "ben")) == [("ana", [Did { deed: .Sell, good: "wood", n: 2 }]), ("ben", [Did { deed: .Buy, good: "wood", n: 2 }])]
+    assert q.deeds(sale("ana", "shop")).len() == 1 && q.deeds(sale("ana", "ana")).is_empty()
+    assert q.deeds(.Given { who: "ana", good: "wood", n: 5 }).is_empty()
+}
+
+test "a file that makes no sense is refused" {
+    let g = small_game()
+    assert some_quests().wrong(g).is_none()
+    let all: Vec<Quests> = [some_quests() for _i in 0..8]
+    all[0].quests[0].good = "gold"
+    all[1].quests[0].n = 0
+    all[2].quests[0].coins = 0
+    all[3].quests[0].after = "saw"
+    all[4].quests[1].after = "saw"
+    all[5].quests[1].name = "chop"
+    all[6].budget = 0
+    all[7].quests[0].goods = [Stack { good: "gold", n: 1 }]
+    for q in all { assert q.wrong(g).is_some() }
+}
+
+test "a new life knows how far everybody is and what is owed" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/quests"
+        for life in 0..4u64 {
+            let d = Diaries.open(path, some_quests())?
+            defer Diaries.close(move d) ?? ()
+            if life == 2 { assert d.creditors == ["ana"]; d.paid("ana", "quest-chop-0")? }
+            if life == 3 { assert d.creditors.is_empty() }
+            // The stream begins from the start each time.
+            for n in 1..4u64 { d.note(News { n, at: MONDAY, fact: .Found { who: "ana", good: "wood", n: 2 } })?; d.paid("ana", "quest-daily-${MONDAY / 86_400_000}")? }
+            let w = d.of("ana")?
+            assert w.marks[0].have == 5 && w.marks[0].times == 1 && w.owed.len() == (if life < 2 { 1 } else { 0 })
+            assert d.of("ben")? == Diary {}
+        }
+    }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "quests",
+  "budget": 100000,
+  "skip": ["merchant"],
+  "quests": [
+    {"name": "first-wood", "title": "Gather 10 wood", "deed": "Find", "good": "wood", "n": 10, "coins": 20},
+    {"name": "carpenter", "title": "Saw 6 planks", "deed": "Make", "good": "plank", "n": 6, "coins": 30, "after": "first-wood"},
+    {"name": "trader", "title": "Sell 20 of anything", "deed": "Sell", "n": 20, "coins": 25, "goods": [{"good": "tonic", "n": 1}]},
+    {"name": "daily-berries", "title": "Pick 15 berries today", "deed": "Find", "good": "berry", "n": 15, "coins": 10, "every": "Day"}
+  ]
+}

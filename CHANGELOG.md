@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.0, 30 December 2026
+
+**[taram](taram/README.md) has quests**, and a game needs only a file for them. sfandrei and usturoi do the same as in 0.9.0.
+
+- **Quests out of a file:** gather, make, sell or buy so much of something, once, every day or every week, one after the other if you like. `taram quests` is a new program that follows the news and gives the rewards out of a budget. `games/quests.json` is an example, and `just show` has it.
+- **`GET /quests`** tells a player how far they are.
+- Everybody plays on when the quests are away. What was done meanwhile counts later.
+
+Nothing changes for a game without quests, and no folder has to be converted.
+
+**How it was tested.** taram: 49 tests, and twelve checks with real servers. In the one with 24 players all six programs are killed, 21 times in all, and each player's progress and rewards are what the news says.
+
 ## 0.9.0, 30 December 2026
 
 Four features for **[taram](taram/README.md)**, and the first numbers on how much it can take. sfandrei and usturoi do the same as in 0.8.0.
