@@ -3,6 +3,7 @@
 ///
 /// ```text
 /// program ─▶ wallet ─▶ market ─▶ wallets
+///              ├──▶ another wallet
 ///              │  └──▶ wager ──▶ wallets, treasury
 ///              └─────▶ treasury ──▶ budget ──▶ wallets
 ///
@@ -24,12 +25,18 @@ pub enum Letter {
     Order { id: str, side: Side, good: str, n: u64, price: u64 },
     Cancel { id: str, good: str, order: str },
     Make { id: str, recipe: str, times: u64 },
+    /// To another player.
+    Pay { id: str, to: str, coins: u64 },
     Bet { id: str, wager: str, pick: u64, stake: u64 },
     /// A program takes something, for whatever it gives in its own world.
     Charge { id: str, coins: u64, goods: Vec<Stack> },
     // To a wallet, from other actors.
     /// Value for it, and nothing to say about a command.
     Take { coins: u64, goods: Vec<Stack> },
+    /// The present for a newcomer, which they may spend and not give away.
+    Greeting { coins: u64 },
+    /// Another player pays.
+    Paid { from: str, coins: u64 },
     /// How a command went, with what comes back or comes out of it.
     Told { id: str, state: Fate, note: str, coins: u64, goods: Vec<Stack> },
     /// How some bets ended, with what all of them together bring. One letter, or a full wager would keep the bank busy for seconds.
