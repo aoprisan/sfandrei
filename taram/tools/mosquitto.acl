@@ -1,0 +1,6 @@
+# Whoever has no name may listen, and that is all. A player who could publish here could show everybody a price that does not exist.
+topic read taram/#
+
+# bank and world, with MQTT_USER=taram and MQTT_PASSWORD.
+user taram
+topic readwrite taram/#

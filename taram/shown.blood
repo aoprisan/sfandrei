@@ -1,0 +1,66 @@
+/// What everybody may see of the bank. Pure.
+namespace taram
+
+/// A message for a topic: always the whole state of what it is about.
+@derive(Eq, Hash)
+pub struct Outgoing { pub topic: str, pub payload: str }
+
+pub const ROOT: str = "taram"
+
+/// So many wanted or offered at one price.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Level { pub price: u64, pub n: u64 }
+
+@derive(Eq, Show, std.Json)
+pub struct Board { pub good: str, pub last: u64, pub bids: Vec<Level>, pub asks: Vec<Level> }
+
+priv fn levels(all: Vec<Offer>) -> Vec<Level> {
+    let out: Vec<Level> = []
+    for o in all {
+        let k = out.len()
+        if k > 0 && out[k - 1].price == o.price { out[k - 1].n += o.n } else if k == 10 { break } else { out.push(Level { price: o.price, n: o.n }) }
+    }
+    out
+}
+
+pub fn board(good: str, m: Market) -> Board { Board { good: good.clone(), last: m.last, bids: levels(m.bids), asks: levels(m.asks) } }
+
+@derive(Eq, Show, std.Json)
+pub struct Odds { pub name: str, pub chance: u64, pub pool: u64 }
+
+/// A wager without who staked what.
+@derive(Eq, Show, std.Json)
+pub struct Slip { pub id: str, pub title: str, pub stage: Stage, pub picks: Vec<Odds>, pub closes: i64, pub due: i64, pub winner: Option<u64> }
+
+pub fn slip(id: str, w: Wager) -> Slip {
+    Slip { id: id.clone(), title: w.title.clone(), stage: w.stage, picks: [Odds { name: w.picks[i].name.clone(), chance: w.picks[i].chance, pool: w.pools[i] } for i in 0..w.picks.len()], closes: w.closes, due: w.due, winner: w.winner }
+}
+
+/// Prices of one good in one span of time.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Bar { pub at: u64, pub open: u64, pub high: u64, pub low: u64, pub close: u64, pub volume: u64 }
+
+@derive(Copy, Eq, Show)
+pub struct Sold { pub good: u64, pub n: u64, pub price: u64 }
+
+@derive(Copy)
+struct ByGood {}
+impl kvisl.Route<kvisl.Stamped<Sold>> for ByGood { fn key(mut _f: Self, s: kvisl.Stamped<Sold>) -> u64 { s.value.good } }
+
+/// Folds trades into a bar. `at` is filled in from the window.
+@derive(Copy)
+struct Draw { bar: Bar = Bar { at: 0, open: 0, high: 0, low: 0, close: 0, volume: 0 } }
+impl kvisl.Fold<kvisl.Stamped<Sold>, Bar> for Draw {
+    fn add(mut f: Self, move s: kvisl.Stamped<Sold>) {
+        let p = s.value.price
+        if f.bar.volume == 0 { f.bar.open = p; f.bar.high = p; f.bar.low = p }
+        f.bar.high = std.num.max(f.bar.high, p)
+        f.bar.low = std.num.min(f.bar.low, p)
+        f.bar.close = p
+        f.bar.volume += s.value.n
+    }
+    fn finish(mut f: Self) -> Bar { let b = f.bar; f.bar = Bar { at: 0, open: 0, high: 0, low: 0, close: 0, volume: 0 }; b }
+}
+
+/// How long a bar is, in nanoseconds.
+pub const BAR: u64 = 10_000_000_000

@@ -1,0 +1,78 @@
+/// A backend for open-world games. See README.md.
+namespace taram
+
+const USAGE: str = """
+usage: taram bank MQTT NATS GAME FOLDER   keeps everything of value, in FOLDER
+       taram world MQTT NATS GAME FILE    moves everybody, and writes the map to FILE
+       taram gate NATS PORT FILE          lets players in, and keeps the secret of all keys in FILE
+       taram derby NATS MODEL SECONDS     runs races on the meadow, with SECONDS to bet on each
+       taram ask NATS bank|world JSON     asks once, for a person or a script
+
+MQTT is like 127.0.0.1:1883, with MQTT_USER and MQTT_PASSWORD. NATS is like nats://127.0.0.1:4222, or - for what is in NATS_URL.
+"""
+
+/// A program under its father, or without one as `son ROLE`.
+fn start(role: str, a: Vec<str>, signals: std.sys.SignalWatcher) -> u8
+    needs { skeyti.Store, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.sys.Fs, std.sys.Random, std.tasks.Tasks }
+{
+    provide { Hall.Live } {
+        let login = read_login()
+        if role == "bank" && a.len() == 4 {
+            let .Some(at) = place(a[0], login) else { return WRONG }
+            let .Some(game) = game_at(a[2]) else { return WRONG }
+            return bank(at, nats_at(a[1]), a[3], move game, signals, login)
+        }
+        if role == "world" && a.len() == 4 {
+            let .Some(at) = place(a[0], login) else { return WRONG }
+            let .Some(game) = game_at(a[2]) else { return WRONG }
+            return world(at, nats_at(a[1]), a[3], game, signals, login)
+        }
+        if role == "gate" && a.len() == 3 {
+            let port = std.num.parse_u64(a[1]) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+            if port == 0 || port > 65535 { std.sys.Stdio.eprintln("taram: ${a[1]} is no port"); return WRONG }
+            return gate(nats_at(a[0]), port.to_u16(), a[2], signals)
+        }
+        if role == "derby" && a.len() == 3 {
+            let open_s = std.num.parse_u64(a[2]) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+            if open_s == 0 || open_s > 3600 { std.sys.Stdio.eprintln("taram: betting is open for 1 to 3600 seconds"); return WRONG }
+            return derby(nats_at(a[0]), a[1], open_s, signals)
+        }
+        std.sys.Stdio.eprintln(USAGE)
+        WRONG
+    }
+}
+
+/// Never outlives its father.
+fn heir(role: str, a: Vec<str>, signals: std.sys.SignalWatcher) -> u8
+    needs { skeyti.Store, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.sys.Fs, std.sys.Random, std.tasks.Tasks }
+{
+    draculea.heir { => start(role, a, signals) }
+    0
+}
+
+fn place(text: str, login: Login) -> Option<skeyti.Place> needs { std.sys.Stdio } {
+    if !login.may_go_to(text) { std.sys.Stdio.eprintln("taram: a password for MQTT goes only to a server on this machine"); return .None }
+    .Some(skeyti.Place.parse(text) catch { _ => { std.sys.Stdio.eprintln("taram: $text is no MQTT server, which is like 127.0.0.1:1883"); return .None } })
+}
+
+/// The address of the NATS server. A `-` stands for `NATS_URL`, because everybody on this machine can read the arguments of a program, and
+/// the address may have a password in it.
+fn nats_at(text: str) -> str needs { std.sys.Env } { if text == "-" { std.sys.Env.var("NATS_URL") ?? "" } else { text.clone() } }
+
+fn game_at(path: str) -> Option<Game> needs { std.sys.Fs, std.sys.Stdio } {
+    let raw = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("taram: $path: ${kind.message()}"); return .None } }
+    match read_game(raw) { .Ok(g) => .Some(g.clone()), .Err(why) => { std.sys.Stdio.eprintln("taram: $path: $why"); .None } }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, skeyti.NoStore() } {
+        let a = std.os.args()
+        if a.is_empty() { std.sys.Stdio.eprintln(USAGE); return WRONG }
+        if a[0] == "ask" && a.len() == 4 && (a[2] == "bank" || a[2] == "world") { return ask_once(nats_at(a[1]), "$ROOT.${a[2]}", a[3]) }
+        // Before any thread starts, so that all of them leave these signals to us.
+        let signals = std.sys.Signals.open([.Int, .Term]) catch { _ => { std.sys.Stdio.eprintln("taram: no signals"); return 1 } }
+        defer std.sys.SignalWatcher.close(move signals) ?? ()
+        if a[0] == "son" && a.len() > 1 { return heir(a[1], a.slice(2, a.len()), signals) }
+        father(a[0], a.slice(1, a.len()), signals)
+    }
+}

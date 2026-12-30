@@ -1,0 +1,135 @@
+/// The bank on disk: strigoi's crypt, and who has to be woken next. One command at a time goes in, and every letter that comes of it is
+/// delivered before the next. So the answer is in the wallet when a command returns, and between two commands the audit is exact.
+///
+/// `Crypt.vigil` would look at every actor there is after each letter. Here only those are woken who got one.
+namespace taram
+
+pub linear struct Vault {
+    priv crypt: strigoi.Crypt,
+    pub game: Game,
+    /// Who has letters that are due.
+    priv ready: Vec<str>,
+    /// Letters that wait for their time: when, and for whom.
+    priv timers: Vec<(i64, str)>,
+    /// The wagers that there are, oldest first.
+    pub wagers: Vec<str>,
+    /// What changed hands since somebody last took it.
+    pub trades: Vec<(str, Trade)>,
+    /// Actors whose state has changed since somebody last took them.
+    pub changed: Vec<str>,
+}
+
+/// How many wagers are listed.
+pub const LISTED: u64 = 40
+
+/// Opens the bank, and finishes what its last life left on the way.
+pub fn Vault.open(dir: str, move game: Game) -> Vault needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    let v = Vault { crypt: strigoi.Crypt.open(dir)?, game: move game, ready: [], timers: [], wagers: [], trades: [], changed: [] }
+    errdefer { Vault.drop(move v) }
+    let old: Vec<(i64, str)> = []
+    for t in v.crypt.tombs()? {
+        // Markets are shown again: nobody may have heard their last words. So are the last wagers, below.
+        if t.name.starts_with("m.") { v.changed.push(t.name.clone()) }
+        if t.name.starts_with("w.") {
+            let due = if v.crypt.look<Wager>(t.name)? is .Some(w) { w.closes } else { 0 }
+            old.push((due, t.name[2..t.name.len()].clone()))
+        }
+        if t.waiting > 0 { v.ready.push(t.name.clone()) }
+    }
+    old.sort_by_key({ o => o.0 })
+    v.wagers = [o.1.clone() for o in old]
+    for i in std.u64.saturating_sub(v.wagers.len(), LISTED)..v.wagers.len() { v.changed.push(wager_of(v.wagers[i])) }
+    v.say(TREASURY, "genesis", .Genesis { supply: v.game.supply })?
+    v
+}
+
+priv fn Vault.drop(move v: Vault) needs { std.sys.Fs } {
+    let Vault { crypt, .. } = move v
+    strigoi.Crypt.seal(move crypt) ?? ()
+}
+
+pub fn Vault.close(move v: Vault) needs { std.sys.Fs } fails { strigoi.Halt } {
+    let Vault { crypt, .. } = move v
+    strigoi.Crypt.seal(move crypt)?
+}
+
+/// Sends one letter and delivers all that comes of it. `id` counts once for each actor. A program's ids and those of players must begin
+/// differently, or one could use up the other's.
+pub fn Vault.say(mut v: Vault, to: str, id: str, letter: Letter) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    let _new = v.crypt.send(to, id, letter)?
+    v.ready.push(to.clone())
+    v.settle()?
+}
+
+/// Delivers everything that is due.
+pub fn Vault.settle(mut v: Vault) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    let now = std.sys.Clock.wall().ns
+    for t in v.timers { if t.0 <= now { v.ready.push(t.1.clone()) } }
+    v.timers.retain({ t => t.0 > now })
+    while (try v.ready.pop()).ok() is .Some(name) {
+        while v.wake(name)? {}
+        // It may have another one for later. After a restart nobody else knows.
+        if v.crypt.stirs_at(name)? is .Some(t) { if !v.timers.any({ x => x.0 == t.ns && x.1 == name }) { v.timers.push((t.ns, name.clone())) } }
+        if !v.changed.any({ c => c == name }) { v.changed.push(name.clone()) }
+    }
+}
+
+/// Hands an actor its next letter. False if it has none that is due.
+priv fn Vault.wake(mut v: Vault, name: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    let now = std.sys.Clock.wall().ns
+    let key = if name.len() > 2 { name[2..name.len()].clone() } else { "" }
+    let out: Vec<Post> = []
+    let g = v.game.clone()
+    let woke = if name == TREASURY {
+        v.crypt.wake(name, Treasury {}) { n, s: Treasury, l: Letter => let t = s; t.hear(l, mut out); send_all(mut n, out); t }?
+    } else if name.starts_with("p.") {
+        v.crypt.wake(name, Wallet {}) { n, s: Wallet, l: Letter => let w = s.clone(); w.hear(g, key, l, now, mut out); send_all(mut n, out); w }?
+    } else if name.starts_with("m.") {
+        let trades: Vec<Trade> = []
+        let woke = v.crypt.wake(name, Market {}) { n, s: Market, l: Letter => let m = s.clone(); m.hear(key, l, mut out, mut trades); send_all(mut n, out); m }?
+        for t in trades { v.trades.push((key.clone(), t)) }
+        woke
+    } else {
+        v.crypt.wake(name, Wager {}) { n, s: Wager, l: Letter => let w = s.clone(); w.hear(key, g.rake, l, now, mut out); send_all(mut n, out); w }?
+    }
+    // What was told is in the mailboxes only now.
+    for p in out { if p.at is .None { v.ready.push(p.to.clone()) } }
+    woke
+}
+
+priv fn send_all(mut n: strigoi.Night, out: Vec<Post>) {
+    for p in out { match p.at { .None => n.tell(p.to, p.letter), .Some(at) => n.tell_at(p.to, std.time.Timestamp { ns: at }, p.letter) } }
+}
+
+/// The wallet of `who`, if somebody has that name.
+pub fn Vault.wallet(mut v: Vault, who: str) -> Option<Wallet> needs { std.sys.Fs } fails { strigoi.Halt } {
+    match v.crypt.look<Wallet>(wallet_of(who))? { .Some(w) => if w.claim == "" { .None } else { .Some(w.clone()) }, .None => .None }
+}
+pub fn Vault.market(mut v: Vault, good: str) -> Market needs { std.sys.Fs } fails { strigoi.Halt } { v.crypt.look<Market>(market_of(good))? ?? Market {} }
+pub fn Vault.wager(mut v: Vault, id: str) -> Option<Wager> needs { std.sys.Fs } fails { strigoi.Halt } { v.crypt.look<Wager>(wager_of(id))? }
+
+/// Opens a wager. The caller has asked [[opens]]. The same id again changes nothing.
+pub fn Vault.open_wager(mut v: Vault, id: str, title: str, picks: Vec<Pick>, closes: i64, due: i64) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    v.say(wager_of(id), "open", .Open { title: title.clone(), picks: picks.clone(), closes, due })?
+    if !v.wagers.any({ w => w == id }) { v.wagers.push(id.clone()) }
+}
+
+/// Forgets the ids of what is older than a week. Whoever sends such a command again gives a new one.
+pub fn Vault.tidy(mut v: Vault) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } { let _n = v.crypt.forget_ids(std.time.seconds(7 * 86400))? }
+
+/// Counts everything. Reads the whole bank, so not to be done all the time.
+pub fn Vault.audit(mut v: Vault) -> Audit needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    v.settle()?
+    let c = Count {}
+    let aside: Vec<str> = []
+    for t in v.crypt.tombs()? {
+        if !t.staked.is_empty() { aside.push("letters of ${t.name} are set aside") }
+        if t.name == TREASURY { if v.crypt.look<Treasury>(t.name)? is .Some(s) { c.treasury(s) } }
+        else if t.name.starts_with("p.") { if v.crypt.look<Wallet>(t.name)? is .Some(s) { c.wallet(s) } }
+        else if t.name.starts_with("m.") { let good = t.name[2..t.name.len()].clone(); if v.crypt.look<Market>(t.name)? is .Some(s) { c.market(good, s) } }
+        else { if v.crypt.look<Wager>(t.name)? is .Some(s) { c.wager(s) } }
+    }
+    let a = c.verdict()
+    for w in aside { a.wrong.push(w.clone()); a.ok = false }
+    a
+}

@@ -1,0 +1,119 @@
+namespace taram.tests
+
+fn wide_game() -> taram.Game {
+    taram.Game {
+        name: "field", land: taram.Land { wide: 3, high: 2, size: 8 }, home_x: 7, home_y: 7, speed: 4000, goods: ["wood", "berry"],
+        patches: [taram.Patch { kind: "tree", good: "wood", x: 7, y: 6, most: 6, regrow_ms: 1000 }, taram.Patch { kind: "bush", good: "berry", x: 20, y: 12, most: 3, regrow_ms: 500 }],
+        recipes: [], supply: 1000, welcome: 10, rake: 0,
+    }
+}
+
+test "a body walks at its speed and stops where it was sent" {
+    let g = wide_game()
+    let r = taram.Region { bodies: [taram.newcomer(g, "ana")] }
+    assert r.walk(g, 0, 3, 7).status == 202
+    r.tick(g, 500)
+    assert r.bodies[0].x == 5500 && r.bodies[0].y == 7500
+    // However long a pause was, nobody goes further than in a second.
+    r.tick(g, 100_000)
+    assert r.bodies[0].x == 3500
+    r.tick(g, 1000)
+    assert r.bodies[0].x == 3500 && r.bodies[0].y == 7500
+    assert r.walk(g, 0, 24, 0).status == 400
+}
+
+test "gathering has a reach, a rest and an end, and the same id gives the same" {
+    let g = wide_game()
+    let r = taram.new_region(g, 0)
+    r.bodies.push(taram.newcomer(g, "ana"))
+    let .Ok(first) = r.gather(g, 0, "a", 7, 6, 100) else { assert false; return }
+    assert first.goods == [taram.Stack { good: "wood", n: 5 }] && first.who == "ana"
+    assert r.gather(g, 0, "a", 7, 6, 100) == .Ok(first)
+    assert r.plots[0].left == 1
+    assert r.gather(g, 0, "b", 7, 6, 1) is .Err(x) && x.status == 429
+    r.tick(g, 500)
+    assert r.gather(g, 0, "c", 7, 6, 3) is .Ok(x) && x.goods[0].n == 1
+    r.tick(g, 499)
+    assert r.plots[0].left == 0
+    r.tick(g, 1)
+    // The rest of what grew before counts, too.
+    assert r.plots[0].left == 1
+    assert r.gather(g, 0, "", 7, 6, 1) is .Err(x) && x.status == 400
+    r.bodies[0].x = 100
+    assert r.gather(g, 0, "d", 7, 6, 1) is .Err(x) && x.status == 409
+    r.tick(g, 1_000_000)
+    assert r.plots[0].left == 6
+}
+
+test "a player who sleeps comes back where they were" {
+    let g = wide_game()
+    let a = taram.Atlas.new(g)
+    let i = a.wake(g, "ana") ?? 99
+    let r = a.exchange(g, i, taram.new_region(g, i))
+    assert r.bodies.len() == 1
+    r.bodies[0].x = 1234
+    r.bodies[0].to_x = 1234
+    r.bodies[0].idle = taram.DOZE
+    assert a.exchange(g, i, r).bodies.is_empty()
+    assert a.body("ana").is_none()
+    let b = taram.Atlas.read(g, a.sheet(g))
+    assert b.wake(g, "ana") == .Some(i)
+    assert b.body("ana") is .Some(x) && x.x == 1234 && x.idle == 0
+}
+
+// The rule: whatever the actors do, in any order, and whichever of them dies, everybody is in exactly one region.
+test "nobody is lost or doubled at a border" {
+    verify.property(seed: 11, trials: 200) { mut t =>
+        let g = wide_game()
+        let a = taram.Atlas.new(g)
+        let regions = a.regions.clone()
+        let names: Vec<str> = ["ana", "bob", "cid", "dan"]
+        for n in names { let _at = a.wake(g, n) }
+        for _k in 0..60 {
+            let i = t.uint_span(0, 5)
+            match t.uint_span(0, 9) {
+                // It dies, and starts again from its copy.
+                0 => { regions[i] = a.regions[i].clone() },
+                // The whole process starts again.
+                1 => { a = taram.Atlas.read(g, a.sheet(g)); regions = a.regions.clone() },
+                x => {
+                    if x < 6 && regions[i].bodies.len() > 0 { let _said = regions[i].walk(g, t.uint_span(0, regions[i].bodies.len() - 1), t.uint_span(0, 23), t.uint_span(0, 15)) }
+                    regions[i].tick(g, t.uint_span(0, 1000))
+                    regions[i] = a.exchange(g, i, regions[i])
+                },
+            }
+            for n in names {
+                let there: u64 = 0
+                for r in a.regions { if r.find(n).is_some() { there += 1 } }
+                if there != 1 || a.body(n).is_none() { return false }
+            }
+        }
+        // And once all have had a turn, the actors agree with the book.
+        for i in 0..6 { regions[i] = a.exchange(g, i, regions[i]) }
+        for i in 0..6 { regions[i] = a.exchange(g, i, regions[i]) }
+        for n in names {
+            let there: u64 = 0
+            for r in regions { if r.find(n).is_some() { there += 1 } }
+            if there != 1 { return false }
+        }
+        true
+    }
+}
+
+test "a crowded home lets nobody in, and nobody is lost for it" {
+    let g = wide_game()
+    let a = taram.Atlas.new(g)
+    for i in 0..taram.CROWD { assert a.wake(g, "p$i").is_some() }
+    assert a.wake(g, "late").is_none() && a.body("late").is_none()
+    a.remove("p7")
+    assert a.wake(g, "late").is_some()
+}
+
+test "one player's tries run out and come back, and nobody else's do" {
+    let l = taram.Ledger.new(0)
+    for _i in 0..taram.PAID { assert l.may("ana", true, 5) }
+    assert !l.may("ana", true, 5) && l.may("ana", false, 5) && l.may("ben", true, 5)
+    assert !l.may("ana", true, taram.PAID_EVERY) && l.may("ana", true, taram.PAID_EVERY + 5) && !l.may("ana", true, taram.PAID_EVERY + 5)
+    // A clock that goes back gives nothing.
+    assert !l.may("ana", true, 0)
+}

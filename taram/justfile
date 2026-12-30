@@ -1,0 +1,21 @@
+export PATH := env_var('HOME') + "/.blood/bin:" + env_var('PATH')
+
+default: ci
+
+ci:
+    blood pkg fetch
+    blood check --all-errors
+    blood test
+    blood lint
+
+# The real processes with a crowd, killed again and again; needs mosquitto, its clients and nats-server
+realm *names:
+    tools/realm.py {{names}}
+
+# The whole realm on this machine, to look at, until Ctrl-C
+show:
+    tools/show.py
+
+# Trains the derby's model again; needs lightgbm and numpy
+train:
+    python3 model/train.py

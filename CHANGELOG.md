@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.8.0, 30 December 2026
+
+A third application on the same eight libraries: **[taram](taram/README.md)**, a backend for open-world games. sfandrei and usturoi do the same as in 0.7.0, with the same Blood 0.0.27 and the same versions of the libraries, and nothing has to change when you upgrade.
+
+**What taram does.**
+
+- **It is a platform and no game.** The map, the goods, the recipes and the money are in a game file, and everything else is a program that speaks NATS. Players walk, gather, make, trade and bet over HTTP, and hear the news over MQTT.
+- **Value moves only inside letters** between undead actors (strigoi): wallets, markets and wagers. So coins and goods can be counted at any time, and a command that is sent again happens once.
+- **A market** for each good with limit orders, and prices drawn into bars (kvisl). **Wagers** are a pool, so the house cannot lose, and without a result everybody gets the stake back.
+- **The map** is a grid of regions with an actor each (leikari). Nobody is lost or doubled at a border, whatever dies.
+- **Races** as the example of a game's own program, with a hint from a model for those who bet (transilvania).
+- **Every program comes back** after a crash or a hang (draculea). What was gathered while the bank was away waits in a stream (vircolac). At the gate money goes before walking (pricolici).
+
+`just show` in `taram/` starts all of it with three pretend players.
+
+**What is open in taram.** Its README has the whole list. The most important:
+
+- Coins are play money. There is no way to buy them or to pay them out, and it is not made for that.
+- Whoever reaches the NATS server is master of the realm, and the gate has no TLS. Keep it on one machine.
+- There is one bank, on one machine, and nobody measured how many players it is enough for. It never forgets anything, so its folder grows.
+
+What was open in sfandrei and usturoi 0.7.0 and before, below, still is.
+
+**How it was tested.** taram: 29 tests, among them random commands with all money counted after every step; and nine checks with real servers, in which 24 players go on while bank, world, gate and derby are killed 14 times, and not a coin is lost or made up. sfandrei and usturoi: no code changed, and their own checks ran again in CI.
+
 ## 0.7.0, 30 December 2026
 
 Both applications move to Blood 0.0.27 and to the releases of the eight libraries for it. sfandrei and usturoi do the same as in 0.6.0, but come through short breaks of NATS more often.

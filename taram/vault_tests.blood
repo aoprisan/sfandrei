@@ -1,0 +1,50 @@
+/// The bank with strigoi and a real folder.
+namespace taram
+
+test "a new life of the bank knows everything, and the same id counts once" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/bank"
+        for life in 0..3u64 {
+            let v = Vault.open(path, small_game())?
+            defer Vault.close(move v) ?? ()
+            for who in ["ana", "ben"] { v.say(wallet_of(who), "join", .Join { claim: "c-$who" })? }
+            v.say("p.ana", "g:1", .Found { good: "wood", n: 10 })?
+            v.say("p.ana", "c:sell", .Order { id: "sell", side: .Sell, good: "wood", n: 5, price: 4 })?
+            v.say("p.ben", "c:buy$life", .Order { id: "buy$life", side: .Buy, good: "wood", n: 1, price: 6 })?
+            let now = std.sys.Clock.wall().ns
+            v.open_wager("race", "race", [Pick { name: "a" }, Pick { name: "b" }], now + 3600 * SECOND, now + 7200 * SECOND)?
+            v.say("p.ben", "c:bet", .Bet { id: "bet", wager: "race", pick: 1, stake: 100 })?
+            let ben = v.wallet("ben")? ?? Wallet {}
+            assert ben.coins == 1000 - 100 - 4 * (life + 1)
+            assert count(ben.goods, "wood") == life + 1
+            assert ben.receipt("bet") is .Some(Receipt { state: .Working, .. })
+            assert v.wagers == ["race"]
+            assert v.audit()?.wrong == []
+        }
+    }
+}
+
+test "what is being made is ready although the bank was away" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Test } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/bank"
+        let game = small_game()
+        game.recipes[0].seconds = 1
+        {
+            let v = Vault.open(path, game.clone())?
+            defer Vault.close(move v) ?? ()
+            v.say("p.ana", "join", .Join { claim: "c" })?
+            v.say("p.ana", "g:1", .Found { good: "wood", n: 10 })?
+            v.say("p.ana", "c:m", .Make { id: "m", recipe: "saw", times: 5 })?
+            assert count((v.wallet("ana")? ?? Wallet {}).goods, "plank") == 0
+        }
+        std.sys.Clock.Test.advance(std.time.millis(1100))
+        let v = Vault.open(path, game.clone())?
+        defer Vault.close(move v) ?? ()
+        assert count((v.wallet("ana")? ?? Wallet {}).goods, "plank") == 15
+        assert v.audit()?.wrong == []
+    }
+}

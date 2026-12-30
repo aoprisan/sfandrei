@@ -1,0 +1,93 @@
+/// The letters that the bank's actors send each other. Value moves only inside them: who pays takes it out of its state and
+/// puts it into a letter, and strigoi writes both down at once. Pure.
+///
+/// ```text
+/// program ─▶ wallet ─▶ market ─▶ wallets
+///              │  └──▶ wager ──▶ wallets, treasury
+///              └─────▶ treasury
+/// ```
+namespace taram
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Side { Buy, Sell }
+
+/// `id` is always the one of the player's command, so that the answer finds its receipt.
+@derive(Eq, Show, std.Json)
+pub enum Letter {
+    // To a wallet, from outside.
+    /// Somebody wants this name. `claim` is theirs alone, so that they can ask again and nobody else can.
+    Join { claim: str },
+    /// The world says that this player has picked something.
+    Found { good: str, n: u64 },
+    Order { id: str, side: Side, good: str, n: u64, price: u64 },
+    Cancel { id: str, good: str, order: str },
+    Make { id: str, recipe: str, times: u64 },
+    Bet { id: str, wager: str, pick: u64, stake: u64 },
+    /// A program takes something, for whatever it gives in its own world.
+    Charge { id: str, coins: u64, goods: Vec<Stack> },
+    // To a wallet, from other actors.
+    /// Value for it, and nothing to say about a command.
+    Take { coins: u64, goods: Vec<Stack> },
+    /// How a command went, with what comes back or comes out of it.
+    Told { id: str, state: Fate, note: str, coins: u64, goods: Vec<Stack> },
+    /// From itself: what it made is ready.
+    Ready { id: str, gives: Vec<Stack> },
+    // To the treasury.
+    Genesis { supply: u64 },
+    Welcome { who: str, coins: u64 },
+    Reward { who: str, coins: u64 },
+    Fee { coins: u64 },
+    // To a market.
+    Offer { who: str, id: str, side: Side, n: u64, price: u64 },
+    Withdraw { who: str, id: str, order: str },
+    // To a wager.
+    Open { title: str, picks: Vec<Pick>, closes: i64, due: i64 },
+    Stake { who: str, id: str, pick: u64, stake: u64 },
+    Result { winner: u64 },
+    /// From itself: the result should be here.
+    Due,
+}
+
+/// Something to bet on. `chance` is what the program that opened the wager believes, in thousandths. It decides nothing.
+@derive(Eq, Show, std.Json)
+pub struct Pick { pub name: str, pub chance: u64 = 0 }
+
+/// How a command stands.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Fate { Working, Done, Refused }
+
+/// A letter on its way. `at` holds it back until then, in nanoseconds since 1970.
+@derive(Eq, Show)
+pub struct Post { pub to: str, pub at: Option<i64> = .None, pub letter: Letter }
+
+pub const TREASURY: str = "treasury"
+pub fn wallet_of(who: str) -> str { "p.$who" }
+pub fn market_of(good: str) -> str { "m.$good" }
+pub fn wager_of(id: str) -> str { "w.$id" }
+
+fn post(mut out: Vec<Post>, to: str, move letter: Letter) { out.push(Post { to: to.clone(), letter: move letter }) }
+
+/// Says how a command went. All that is not used goes back with it.
+fn told(mut out: Vec<Post>, who: str, id: str, state: Fate, note: str, coins: u64, goods: Vec<Stack>) {
+    post(mut out, wallet_of(who), .Told { id: id.clone(), state, note: note.clone(), coins, goods: goods.clone() })
+}
+
+/// Puts more of a good on a pile.
+pub fn add(mut pile: Vec<Stack>, good: str, n: u64) {
+    if n == 0 { return }
+    if pile.find_index({ s => s.good == good }) is .Some(i) { pile[i].n = std.u64.saturating_add(pile[i].n, n) } else { pile.push(Stack { good: good.clone(), n }) }
+}
+
+pub fn count(pile: Vec<Stack>, good: str) -> u64 { if pile.find_index({ s => s.good == good }) is .Some(i) { pile[i].n } else { 0 } }
+
+/// Takes all of `wants` from a pile, or nothing.
+pub fn take(mut pile: Vec<Stack>, wants: Vec<Stack>) -> bool {
+    let sums: Vec<Stack> = []
+    for w in wants { add(mut sums, w.good, w.n) }
+    for s in sums { if count(pile, s.good) < s.n { return false } }
+    for s in sums { if pile.find_index({ p => p.good == s.good }) is .Some(i) { pile[i].n -= s.n } }
+    pile.retain({ p => p.n > 0 })
+    true
+}
+
+fn times(all: Vec<Stack>, n: u64) -> Vec<Stack> { [Stack { good: s.good.clone(), n: s.n * n } for s in all] }

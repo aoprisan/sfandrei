@@ -1,0 +1,252 @@
+/// The world's process: an actor for each region of the map, and a few hands that carry what is asked to the right one.
+///
+/// ```text
+/// NATS ─▶ wishes ─▶ [hands] ─▶ mailbox ─▶ [region] ─┐ tick
+///                      │                     ▲      ▼
+///                      └─▶ NATS stream       └── atlas ─▶ [scribe] ─▶ file
+/// ```
+namespace taram
+
+enum Call {
+    Do { who: str, command: Command, to: std.sync.Sink<Heard> },
+    /// Puts or sends a thing. It stays where it is without `at`.
+    Move { name: str, at: Option<(u64, u64)>, goal: (u64, u64), speed: u64, to: std.sync.Sink<Heard> },
+    Remove { name: str, to: std.sync.Sink<Heard> },
+    Tick,
+}
+
+/// What a region answers.
+enum Heard { Reply(Reply), Picked(Gift), Elsewhere }
+
+const TICK: i64 = 100
+const HANDS: u64 = 8
+
+/// The mailbox of each region.
+struct Boxes { all: Vec<std.sync.Channel<Call>> }
+
+fn Boxes.new(n: u64) -> Boxes {
+    let all = Vec.new_linear<std.sync.Channel<Call>>()
+    for _i in 0..n { all.push_linear(std.sync.Channel.new(256)) }
+    Boxes { all: move all }
+}
+
+fn drop_call(move c: Call) { match move c { .Do { to, .. } | .Move { to, .. } | .Remove { to, .. } => std.sync.Sink.release(move to), .Tick => () } }
+
+fn Boxes.release(move b: Boxes) {
+    let Boxes { all } = move b
+    for box in move all { for c in move std.sync.Channel.into_vec(move box) { drop_call(move c) } }
+}
+
+/// Asks region `i`, with what `make` makes of the way back.
+fn Boxes.ask(b: Boxes, i: u64, make: (move std.sync.Sink<Heard>) -> Call from {}) -> Option<Heard> {
+    match move leikari.ask(b.all.view_linear()[i], std.time.millis(500), make) {
+        .Ok(s) => .Some(s),
+        .Err(.Undelivered { msg }) | .Err(.Full { msg }) => { drop_call(move msg); .None },
+        .Err(.NoReply) | .Err(.Timeout) => .None,
+    }
+}
+
+/// What an actor holds. `at` is when it last ticked, `shown` what it last told.
+struct Keeper { land: Region, at: u64, turn: u64 = 0, shown: str = "" }
+
+fn Region.act(mut r: Region, g: Game, who: str, c: Command) -> Heard {
+    let .Some(i) = r.find(who) else { return .Elsewhere }
+    if c.act == "walk" { return .Reply(r.walk(g, i, c.x, c.y)) }
+    match r.gather(g, i, c.id, c.x, c.y, c.n) { .Ok(x) => .Picked(x.clone()), .Err(why) => .Reply(why.clone()) }
+}
+
+/// The actor of region `i`, until its mailbox is closed.
+fn keep(group: leikari.Group, b: Boxes, atlas: std.sync.Mutex<Atlas>, g: Game, i: u64) -> leikari.Exit needs { Hall, std.sys.Clock } {
+    let topic = "land/${i % g.land.wide}/${i / g.land.wide}"
+    group.run_keyed(i, b.all.view_linear()[i], { (timers: leikari.OwnTimers<u64, u64>) -> Keeper =>
+        timers.every(0, std.time.millis(TICK), .FixedDelay, 0)
+        Keeper { land: atlas.with { a => a.regions[i].clone() }, at: std.sync.wait_clock_ns() }
+    }, { (mut k: Keeper, _timers: leikari.OwnTimers<u64, u64>, move c: Call) -> leikari.Step =>
+        match move c {
+            .Do { who, command, to } => leikari.answer(move to, k.land.act(g, who, command)),
+            .Move { name, at, goal, speed, to } => if k.land.find(name) is .Some(j) {
+                if at is .Some((x, y)) { k.land.bodies[j].x = milli(x); k.land.bodies[j].y = milli(y) }
+                k.land.bodies[j].to_x = milli(goal.0)
+                k.land.bodies[j].to_y = milli(goal.1)
+                k.land.bodies[j].speed = speed
+                leikari.answer(move to, Heard.Reply(yes(202, name)))
+            } else { leikari.answer(move to, Heard.Elsewhere) },
+            .Remove { name, to } => if k.land.find(name) is .Some(j) {
+                atlas.with { mut a => a.remove(name) }
+                let _out = try k.land.bodies.remove(j)
+                leikari.answer(move to, Heard.Reply(yes(202, name)))
+            } else { leikari.answer(move to, Heard.Elsewhere) },
+            .Tick => {
+                let now = std.sync.wait_clock_ns()
+                k.land.tick(g, std.u64.saturating_sub(now, k.at) / 1_000_000)
+                k.at = now
+                k.land = atlas.with { mut a => a.exchange(g, i, k.land) }
+                k.turn += 1
+                // Five times a second at most, and only if there is something new.
+                if k.turn % 2 == 0 {
+                    let scene = std.json.encode(k.land.scene(g, i))
+                    if scene != k.shown { Hall.tell(topic, scene); k.shown = scene }
+                }
+                Hall.mark("region $i")
+            },
+        }
+        leikari.Step.Continue
+    }, { move _due => Call.Tick })
+}
+
+fn hold(why: str) -> Reply { no(504, why) }
+
+/// Does what a player wants. What was picked is in the stream before we say so.
+fn serve_player(b: Boxes, atlas: std.sync.Mutex<Atlas>, g: Game, c: vircolac.nats.Client, who: str, command: Command) -> Reply needs { std.tasks.Tasks, std.sys.Clock } {
+    if !is_name(who) { return no(400, "that is no name") }
+    for _try in 0..5 {
+        let .Some(i) = (atlas.with { mut a => a.wake(g, who) }) else { return no(503, "it is too crowded at home at the moment") }
+        match (b.ask(i, { move to => Call.Do { who: who.clone(), command: command.clone(), to: move to } })) {
+            .None => return hold("the world is busy: ask again with the same id"),
+            .Some(.Reply(r)) => return r.clone(),
+            .Some(.Picked(x)) => {
+                let js = vircolac.nats.JetStream { limit: std.time.seconds(1) }
+                match (try js.publish(c, FOUND, std.bytes.of_str(std.json.encode(x)))) {
+                    .Ok(_) => return yes(200, x),
+                    // The region remembers it, so the same id brings the same again, and the bank takes it only once.
+                    .Err(_) => return hold("it may be on its way: ask again with the same id"),
+                }
+            },
+            // They are crossing a border, and the neighbour takes them in with its next tick.
+            .Some(.Elsewhere) => std.sys.Clock.sleep(std.time.millis(TICK / 2 + 10)),
+        }
+    }
+    hold("they are between two regions: ask again with the same id")
+}
+
+fn serve(b: Boxes, atlas: std.sync.Mutex<Atlas>, g: Game, c: vircolac.nats.Client, w: Wish) -> Reply needs { std.tasks.Tasks, std.sys.Clock } {
+    match w {
+        .Do { who, command } => serve_player(b, atlas, g, c, who, command),
+        .Where { who } => match (atlas.with { a => a.body(who) }) { .Some(x) => yes(200, x.going()), .None => no(404, "they are not on the map") },
+        .See { x, y } => {
+            if x >= g.land.wide || y >= g.land.high { return no(404, "there is no such region") }
+            let i = y * g.land.wide + x
+            yes(200, atlas.with { a => a.regions[i].scene(g, i) })
+        },
+        .Put { name, kind, x, y, speed } => {
+            if !is_name(name) || !is_name(kind) || kind == "player" || x >= g.land.width() || y >= g.land.height() || speed > 20_000 { return no(400, "that is no thing for this map") }
+            let key = "thing:$name"
+            let new: Option<bool> = atlas.with { mut a =>
+                if a.home.lookup(key).is_some() { Option<bool>.None } else { Option<bool>.Some(a.enter(g, Body { name: key.clone(), kind: kind.clone(), x: milli(x), y: milli(y), to_x: milli(x), to_y: milli(y), speed })) }
+            }
+            if new is .Some(true) { return yes(202, name) }
+            if new is .Some(false) { return no(503, "it is too crowded there") }
+            tell_thing(b, atlas, key, { move to => Call.Move { name: key.clone(), at: .Some((x, y)), goal: (x, y), speed, to: move to } })
+        },
+        .Go { name, x, y, speed } => {
+            if x >= g.land.width() || y >= g.land.height() || speed > 20_000 { return no(400, "that is not on the map") }
+            let key = "thing:$name"
+            tell_thing(b, atlas, key, { move to => Call.Move { name: key.clone(), at: .None, goal: (x, y), speed, to: move to } })
+        },
+        .Remove { name } => {
+            let key = "thing:$name"
+            tell_thing(b, atlas, key, { move to => Call.Remove { name: key.clone(), to: move to } })
+        },
+    }
+}
+
+/// Finds the region that has a thing, also while it crosses a border.
+fn tell_thing(b: Boxes, atlas: std.sync.Mutex<Atlas>, key: str, make: (move std.sync.Sink<Heard>) -> Call from {}) -> Reply needs { std.sys.Clock } {
+    for _try in 0..5 {
+        let .Some(i) = (atlas.with { a => a.home.lookup(key) }) else { return no(404, "there is no such thing") }
+        match (b.ask(i, make)) {
+            .Some(.Reply(r)) => return r.clone(),
+            .Some(.Elsewhere) => std.sys.Clock.sleep(std.time.millis(TICK / 2 + 10)),
+            _ => return hold("the world is busy: ask again"),
+        }
+    }
+    hold("it is between two regions: ask again")
+}
+
+/// One of several that take what is asked, so that a slow stream does not hold up everybody.
+fn hand(b: Boxes, atlas: std.sync.Mutex<Atlas>, g: Game, c: vircolac.nats.Client, wishes: std.sync.Channel<vircolac.nats.Message>) needs { std.tasks.Tasks, std.sys.Clock } {
+    while (try wishes.recv()) is .Ok(m) {
+        let r = match (try std.json.decode_bytes<Wish>(m.payload)) { .Ok(w) => serve(b, atlas, g, c, w), .Err(_) => no(400, "the world does not understand") }
+        let _told = try c.respond(m, std.bytes.of_str(std.json.encode(r)))
+    }
+}
+
+fn listen(c: vircolac.nats.Client, wishes: std.sync.Channel<vircolac.nats.Message>) needs { std.sys.Stdio, std.sys.Process } {
+    let sub = c.subscribe(WORLD, vircolac.nats.SubscribeOptions { capacity: 512 }) catch { e => { std.sys.Stdio.eprintln("world: $e"); std.sys.Process.exit(1); return } }
+    while sub.next() is .Some(m) { let _gone = wishes.send(m) }
+    c.unsubscribe(move sub)
+}
+
+/// Writes the map down. Whoever needs more than this after a crash asks the bank, where everything of value is.
+fn write_down(atlas: std.sync.Mutex<Atlas>, g: Game, path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let text = std.json.encode(atlas.with { a => a.sheet(g) })
+    std.sys.Fs.write(path, std.bytes.of_str(text)) catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("world: $path: ${kind.message()}") }
+}
+
+/// The last map, or a new one if there is none.
+fn last_map(g: Game, path: str) -> Atlas needs { std.sys.Fs, std.sys.Stdio } {
+    let raw = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return Atlas.new(g) }
+    let s = std.json.decode_bytes<Sheet>(raw) catch { std.json.Bad { .. } => { std.sys.Stdio.eprintln("world: $path makes no sense, so everybody begins at home"); return Atlas.new(g) } }
+    Atlas.read(g, s)
+}
+
+/// Beats for the father, and writes the map down every two seconds.
+fn watch_over(c: vircolac.nats.Client, atlas: std.sync.Mutex<Atlas>, g: Game, path: str, signals: std.sys.SignalWatcher) -> u8 needs { Hall, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals } {
+    let asked = false
+    let turn: u64 = 0
+    while !asked && !(c.status() is .Stopped(_)) {
+        asked = asked_to_stop(signals)
+        if Hall.stuck() is .Some(who) { std.sys.Stdio.eprintln("world: $who hangs") } else { draculea.beat() }
+        std.sys.Clock.sleep(std.time.millis(100))
+        turn += 1
+        if turn % 20 == 0 { write_down(atlas, g, path) }
+    }
+    write_down(atlas, g, path)
+    if asked { 0 } else { 1 }
+}
+
+fn world(at: skeyti.Place, url: str, path: str, g: Game, signals: std.sys.SignalWatcher, login: Login) -> u8
+    needs { Hall, skeyti.Store, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.sys.Fs, std.sys.Random, std.tasks.Tasks }
+{
+    let n = g.land.wide * g.land.high
+    let atlas = std.sync.Mutex.new(last_map(g, path))
+    let boxes = Boxes.new(n)
+    let group = leikari.Group.new(.OneForOne, leikari.Policy {}, n)
+    let wishes: std.sync.Channel<vircolac.nats.Message> = std.sync.Channel.new(64)
+    provide { vircolac.Transport.Tcp } {
+        while !asked_to_stop(signals) {
+            draculea.beat()
+            try {
+                let c = vircolac.nats.Client.open(url, vircolac.nats.Options { name: "taram world", discover: false })?
+                defer vircolac.nats.Client.release(move c)
+                scope {
+                    let io = fork { c.run() }
+                    defer c.close(move io)
+                    ready(vircolac.nats.JetStream { limit: std.time.seconds(2) }, c)?
+                    let keeping = fork {
+                        std.tasks.for_n_unordered(n, n) { i =>
+                            // It only ends if something is wrong. The father starts all of us again.
+                            std.sys.Stdio.eprintln("world: region $i is over: ${keep(group, boxes, atlas, g, i)}")
+                            std.sys.Process.exit(1)
+                        }
+                    }
+                    let serving = fork { std.tasks.for_n_unordered(HANDS, HANDS) { _i => hand(boxes, atlas, g, c, wishes) } }
+                    let listening = fork { listen(c, wishes) }
+                    let telling = fork { herald(at, "world", login) }
+                    std.sys.Stdio.eprintln("world: open, $n regions")
+                    std.sys.Process.exit(watch_over(c, atlas, g, path, signals))
+                    std.tasks.Task.join_ok(move keeping)
+                    std.tasks.Task.join_ok(move serving)
+                    std.tasks.Task.join_ok(move listening)
+                    std.tasks.Task.join_ok(move telling)
+                }
+            } catch { e => std.sys.Stdio.eprintln("world: $e") }
+            std.sys.Clock.sleep(std.time.seconds(1))
+        }
+    }
+    std.sync.Channel.release(move wishes)
+    leikari.Group.release(move group)
+    Boxes.release(move boxes)
+    let _last = std.sync.Mutex.into_inner(move atlas)
+    0
+}

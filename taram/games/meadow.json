@@ -1,0 +1,23 @@
+{
+  "name": "meadow",
+  "land": {"wide": 4, "high": 3, "size": 32},
+  "home_x": 48, "home_y": 48,
+  "speed": 6000,
+  "goods": ["wood", "stone", "berry", "plank", "tonic"],
+  "patches": [
+    {"kind": "tree", "good": "wood", "x": 52, "y": 46, "most": 20, "regrow_ms": 4000},
+    {"kind": "tree", "good": "wood", "x": 30, "y": 40, "most": 20, "regrow_ms": 4000},
+    {"kind": "tree", "good": "wood", "x": 70, "y": 70, "most": 20, "regrow_ms": 4000},
+    {"kind": "rock", "good": "stone", "x": 44, "y": 52, "most": 10, "regrow_ms": 9000},
+    {"kind": "rock", "good": "stone", "x": 100, "y": 20, "most": 40, "regrow_ms": 5000},
+    {"kind": "bush", "good": "berry", "x": 50, "y": 53, "most": 8, "regrow_ms": 2500},
+    {"kind": "bush", "good": "berry", "x": 12, "y": 80, "most": 30, "regrow_ms": 1500}
+  ],
+  "recipes": [
+    {"name": "saw", "takes": [{"good": "wood", "n": 2}], "gives": [{"good": "plank", "n": 3}], "fee": 1, "seconds": 3},
+    {"name": "brew", "takes": [{"good": "berry", "n": 3}, {"good": "stone", "n": 1}], "gives": [{"good": "tonic", "n": 1}], "fee": 2, "seconds": 5}
+  ],
+  "supply": 1000000,
+  "welcome": 200,
+  "rake": 500
+}

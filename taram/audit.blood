@@ -1,0 +1,34 @@
+/// Counts everything of value. If no letter is on its way, nothing may be missing or too much. Pure.
+namespace taram
+
+pub struct Count { coins: u64 = 0, supply: u64 = 0, goods: Vec<Stack> = [], made: Vec<Stack> = [], used: Vec<Stack> = [] }
+
+pub fn Count.wallet(mut c: Count, w: Wallet) {
+    c.coins += w.coins
+    for s in w.goods { add(mut c.goods, s.good, s.n) }
+    for s in w.made { add(mut c.made, s.good, s.n) }
+    for s in w.used { add(mut c.used, s.good, s.n) }
+}
+pub fn Count.market(mut c: Count, good: str, m: Market) {
+    for o in m.bids { c.coins += o.n * o.price }
+    for o in m.asks { add(mut c.goods, good, o.n) }
+}
+pub fn Count.wager(mut c: Count, w: Wager) { for s in w.stakes { c.coins += s.stake } }
+pub fn Count.treasury(mut c: Count, t: Treasury) { c.coins += t.coins; c.supply = t.supply }
+
+@derive(Eq, Show, std.Json)
+pub struct Audit { pub ok: bool, pub supply: u64, pub coins: u64, pub goods: Vec<Stack>, pub wrong: Vec<str> }
+
+pub fn Count.verdict(c: Count) -> Audit {
+    let wrong: Vec<str> = []
+    if c.coins != c.supply { wrong.push("${c.coins} coins, and not ${c.supply}") }
+    let seen: Vec<str> = []
+    for s in c.made { seen.push(s.good.clone()) }
+    for s in c.goods { if !seen.any({ x => x == s.good }) { seen.push(s.good.clone()) } }
+    for good in seen {
+        // Written as a sum, so that nothing goes below zero when it is wrong.
+        let (here, made, used) = (count(c.goods, good), count(c.made, good), count(c.used, good))
+        if here + used != made { wrong.push("$here $good, and not $made made less $used used") }
+    }
+    Audit { ok: wrong.is_empty(), supply: c.supply, coins: c.coins, goods: c.goods.clone(), wrong }
+}

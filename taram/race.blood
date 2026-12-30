@@ -1,0 +1,71 @@
+/// The rules of a race between beasts. Pure. This is a game's own business and no part of the platform: it could be any other game.
+namespace taram
+
+@derive(Eq, Show)
+struct Beast { name: str, pace: u64, stamina: u64, weight: u64 }
+
+/// All beasts there are. `pace` in thousandths of a tile a second, `stamina` 0 to 100, `weight` 1 to 10.
+fn stable() -> Vec<Beast> {
+    [
+        Beast { name: "zmeu", pace: 8600, stamina: 35, weight: 8 },
+        Beast { name: "balaur", pace: 8900, stamina: 15, weight: 10 },
+        Beast { name: "strigoi", pace: 8200, stamina: 60, weight: 3 },
+        Beast { name: "capcaun", pace: 7900, stamina: 80, weight: 9 },
+        Beast { name: "pajura", pace: 8700, stamina: 25, weight: 2 },
+        Beast { name: "iele", pace: 8100, stamina: 75, weight: 1 },
+        Beast { name: "varcolac", pace: 8400, stamina: 50, weight: 6 },
+        Beast { name: "spiridus", pace: 7700, stamina: 95, weight: 1 },
+    ]
+}
+
+const FIELD: u64 = 4
+const LEGS: u64 = 6
+const LUCK: u64 = 900
+
+/// How fast a beast runs on a leg, with `dice` from 0 to 65535. `model/train.py` learned from the same rule.
+fn Beast.speed(b: Beast, leg: u64, mud: u64, dice: u64) -> u64 {
+    let tired = leg * (100 - std.num.min(b.stamina, 100)) * 4 + mud * b.weight * 60
+    std.u64.saturating_sub(b.pace + std.num.min(dice, 65535) * (2 * LUCK + 1) / 65536, tired + LUCK)
+}
+
+/// `FIELD` different beasts, picked by the dice.
+fn field(dice: [u8]) -> Vec<Beast> {
+    let left = stable()
+    let out: Vec<Beast> = []
+    for i in 0..std.num.min(FIELD, dice.len()) {
+        let k = dice[i].to_u64() % left.len()
+        out.push(left[k].clone())
+        let _taken = try left.remove(k)
+    }
+    out
+}
+
+/// The columns that the model wants for beast `i`.
+fn row(all: Vec<Beast>, i: u64, mud: u64) -> [f64; 8] {
+    let (best, pace, stamina, weight) = (0u64, 0u64, 0u64, 0u64)
+    for k in 0..all.len() {
+        if k == i { continue }
+        best = std.num.max(best, all[k].pace)
+        pace += all[k].pace
+        stamina += all[k].stamina
+        weight += all[k].weight
+    }
+    let n = std.num.max(all.len(), 2).to_f64() - 1.0
+    [all[i].pace.to_f64(), all[i].stamina.to_f64(), all[i].weight.to_f64(), mud.to_f64(), best.to_f64(), pace.to_f64() / n, stamina.to_f64() / n, weight.to_f64() / n]
+}
+
+const COLUMNS: str = "pace stamina weight mud best_pace mean_pace mean_stamina mean_weight"
+
+/// Chances in thousandths that add up to 1000. Everybody has at least one, and nobody has to believe them: what a bet pays comes from the
+/// pool alone.
+fn shares(guess: Vec<f64>) -> Vec<u64> {
+    let good: Vec<f64> = [if g > 0.0 && g <= 1.0 { g } else { 0.0 } for g in guess]
+    let sum = 0.0
+    for g in good { sum += g }
+    let out: Vec<u64> = [if sum > 0.0 { std.num.max(1, (g / sum * 1000.0).to_u64()) } else { 1000 / good.len() } for g in good]
+    // What rounding left goes to the first of the best.
+    let (total, best) = (0u64, 0u64)
+    for i in 0..out.len() { total += out[i]; if out[i] > out[best] { best = i } }
+    if total < 1000 { out[best] += 1000 - total } else { out[best] -= std.num.min(total - 1000, out[best] - 1) }
+    out
+}

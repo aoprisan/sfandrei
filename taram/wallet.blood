@@ -1,0 +1,129 @@
+/// The wallet of a player, and the treasury. Pure.
+namespace taram
+
+/// How many answers a wallet keeps, for a client that asks again.
+pub const RECEIPTS: u64 = 64
+/// Things that one player makes at the same time.
+pub const BENCHES: u64 = 8
+
+@derive(Eq, Show, std.Json)
+pub struct Receipt { pub id: str, pub state: Fate, pub note: str }
+
+/// `claim` is empty until somebody has the name. `made` and `used` count what came into the world and went out of it through this
+/// wallet, so that the audit can tell whether the rest is all there.
+@derive(Eq, Show, std.Json)
+pub struct Wallet {
+    pub claim: str = "",
+    pub coins: u64 = 0,
+    pub goods: Vec<Stack> = [],
+    pub making: u64 = 0,
+    pub receipts: Vec<Receipt> = [],
+    pub made: Vec<Stack> = [],
+    pub used: Vec<Stack> = [],
+}
+
+/// Writes down how a command stands. A new one may push out the oldest that is over.
+pub fn Wallet.note(mut w: Wallet, id: str, state: Fate, note: str) {
+    if w.receipts.find_index({ r => r.id == id }) is .Some(i) { w.receipts[i].state = state; w.receipts[i].note = note.clone(); return }
+    if w.receipts.len() >= RECEIPTS {
+        let old = w.receipts.find_index({ r => r.state != .Working }) ?? 0
+        let _gone = try w.receipts.remove(old)
+    }
+    w.receipts.push(Receipt { id: id.clone(), state, note: note.clone() })
+}
+
+pub fn Wallet.receipt(w: Wallet, id: str) -> Option<Receipt> { if w.receipts.find_index({ r => r.id == id }) is .Some(i) { .Some(w.receipts[i].clone()) } else { .None } }
+
+/// Whether amounts are ones that we count with.
+priv fn fits(n: u64) -> bool { n > 0 && n <= MOST }
+
+/// Hands the wallet of `who` one letter.
+pub fn Wallet.hear(mut w: Wallet, g: Game, who: str, l: Letter, now: i64, mut out: Vec<Post>) {
+    match l {
+        .Join { claim } => if w.claim == "" { w.claim = claim.clone(); post(mut out, TREASURY, .Welcome { who: who.clone(), coins: g.welcome }) },
+        .Found { good, n } => if g.has_good(good) && fits(n) {
+            add(mut w.goods, good, n)
+            add(mut w.made, good, n)
+        },
+        .Take { coins, goods } => w.gain(coins, goods),
+        .Told { id, state, note, coins, goods } => { w.gain(coins, goods); w.note(id, state, note) },
+        .Ready { id, gives } => {
+            w.gain(0, gives)
+            w.making = std.u64.saturating_sub(w.making, 1)
+            w.note(id, .Done, "it is ready")
+            for s in gives { add(mut w.made, s.good, s.n) }
+        },
+        .Order { id, side, good, n, price } => {
+            if !g.has_good(good) || !fits(n) || !fits(price) { w.note(id, .Refused, "no such order"); return }
+            let paid = match side {
+                .Buy => { let cost = n * price; if w.coins >= cost { w.coins -= cost; true } else { false } },
+                .Sell => take(mut w.goods, [Stack { good: good.clone(), n }]),
+            }
+            if !paid { w.note(id, .Refused, "you do not have that much"); return }
+            w.note(id, .Working, "on its way to the market")
+            post(mut out, market_of(good), .Offer { who: who.clone(), id: id.clone(), side, n, price })
+        },
+        .Cancel { id, good, order } => {
+            if !g.has_good(good) { w.note(id, .Refused, "no such good"); return }
+            w.note(id, .Working, "on its way to the market")
+            post(mut out, market_of(good), .Withdraw { who: who.clone(), id: id.clone(), order: order.clone() })
+        },
+        .Make { id, recipe, times: n } => {
+            let .Some(i) = g.recipe(recipe) else { w.note(id, .Refused, "no such recipe"); return }
+            if n == 0 || n > 1000 { w.note(id, .Refused, "1 to 1000 at once"); return }
+            if w.making >= BENCHES { w.note(id, .Refused, "all $BENCHES benches are in use"); return }
+            let r = g.recipes[i].clone()
+            let fee = r.fee * n
+            let needs = times(r.takes, n)
+            if w.coins < fee || !take(mut w.goods, needs) { w.note(id, .Refused, "you do not have what it takes"); return }
+            w.coins -= fee
+            w.making += 1
+            w.note(id, .Working, "in the making")
+            if fee > 0 { post(mut out, TREASURY, .Fee { coins: fee }) }
+            for s in needs { add(mut w.used, s.good, s.n) }
+            out.push(Post { to: wallet_of(who), at: .Some(now + r.seconds.to_i64() * SECOND), letter: .Ready { id: id.clone(), gives: times(r.gives, n) } })
+        },
+        .Bet { id, wager, pick, stake } => {
+            if !fits(stake) { w.note(id, .Refused, "a stake is 1 to $MOST"); return }
+            if w.coins < stake { w.note(id, .Refused, "you do not have that much"); return }
+            w.coins -= stake
+            w.note(id, .Working, "on its way")
+            post(mut out, wager_of(wager), .Stake { who: who.clone(), id: id.clone(), pick, stake })
+        },
+        .Charge { id, coins, goods } => {
+            if coins > MOST || goods.any({ s => !fits(s.n) }) { w.note(id, .Refused, "no such charge"); return }
+            if w.coins < coins || !take(mut w.goods, goods) { w.note(id, .Refused, "you do not have that much"); return }
+            w.coins -= coins
+            w.note(id, .Done, "charged")
+            if coins > 0 { post(mut out, TREASURY, .Fee { coins }) }
+            for s in goods { add(mut w.used, s.good, s.n) }
+        },
+        // Nobody writes anything else to a wallet.
+        _ => (),
+    }
+}
+
+priv fn Wallet.gain(mut w: Wallet, coins: u64, goods: Vec<Stack>) {
+    w.coins += coins
+    for s in goods { add(mut w.goods, s.good, s.n) }
+}
+
+/// Nanoseconds.
+pub const SECOND: i64 = 1_000_000_000
+
+/// The coins that nobody has. `supply` is set once, by the first letter of all.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Treasury { pub supply: u64 = 0, pub coins: u64 = 0 }
+
+pub fn Treasury.hear(mut t: Treasury, l: Letter, mut out: Vec<Post>) {
+    match l {
+        .Genesis { supply } => if t.supply == 0 && supply <= MOST_SUPPLY { t.supply = supply; t.coins += supply },
+        // Whoever comes when it is empty gets what is left, and in the end nothing.
+        .Welcome { who, coins } | .Reward { who, coins } => {
+            let pays = std.num.min(std.num.min(coins, MOST), t.coins)
+            if pays > 0 { t.coins -= pays; post(mut out, wallet_of(who), .Take { coins: pays, goods: [] }) }
+        },
+        .Fee { coins } => { t.coins += coins },
+        _ => (),
+    }
+}

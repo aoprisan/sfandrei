@@ -1,0 +1,139 @@
+/// A game's own program next to the platform: races between beasts, with a wager for each. It uses nothing that another program could not
+/// use: things in the world, and a wager that it opens and settles.
+///
+/// If it dies in a race, nobody reports a result, and at `due` the bank gives everybody their stake back.
+namespace taram
+
+/// The track goes through four regions of the meadow.
+const START: u64 = 4
+const FINISH: u64 = 118
+/// The beasts run on for a bit, so that whoever is ahead when somebody is through has won.
+const BEYOND: u64 = 124
+const LANE: u64 = 60
+
+const SHORT: i64 = 1000
+
+/// Sleeps in small pieces, and beats. False if somebody wants us to stop.
+fn pause(ms: u64, signals: std.sys.SignalWatcher) -> bool needs { std.sys.Clock, std.sys.Stdio, std.sys.Signals } {
+    let left = ms
+    while true {
+        draculea.beat()
+        if asked_to_stop(signals) { return false }
+        if left == 0 { return true }
+        let now = std.num.min(left, 200)
+        std.sys.Clock.sleep(std.time.millis(now.to_i64()))
+        left -= now
+    }
+    true
+}
+
+fn wall_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_u64() / 1_000_000 }
+
+/// Asks until there is a yes or a no, for `ms` at most. All that the derby asks may be asked twice.
+fn insist(c: vircolac.nats.Client, subject: str, what: str, ms: u64, signals: std.sys.SignalWatcher) -> Option<Reply> needs { std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Signals } {
+    let end = wall_ms() + ms
+    while wall_ms() < end && !(c.status() is .Stopped(_)) {
+        let r = ask(c, subject, what, std.time.millis(SHORT))
+        if r.status < 500 { return .Some(r) }
+        if !pause(300, signals) { return .None }
+    }
+    .None
+}
+
+fn lane(i: u64) -> str { "lane-${i + 1}" }
+
+/// How far the beast in lane `i` is, in thousandths of a tile.
+fn place_of(c: vircolac.nats.Client, i: u64) -> Option<u64> needs { std.tasks.Tasks, std.sys.Stdio } {
+    let r = ask(c, WORLD, std.json.encode(Wish.Where { who: "thing:${lane(i)}" }), std.time.millis(SHORT))
+    if r.status != 200 { return .None }
+    let g = std.json.decode_bytes<Going>(std.bytes.of_str(r.json)) catch { std.json.Bad { .. } => return .None }
+    .Some(g.x)
+}
+
+fn dice(n: u64) -> Vec<u8> needs { std.sys.Random, std.sys.Stdio, std.sys.Process } {
+    // A race that everybody can foresee would be worse than none.
+    std.sys.Random.bytes(n) catch { _ => { std.sys.Stdio.eprintln("derby: no dice"); std.sys.Process.exit(1); [] } }
+}
+
+/// The race itself. Gives the lane of the winner, or nothing if it came to no end.
+fn run_race(c: vircolac.nats.Client, all: Vec<Beast>, mud: u64, signals: std.sys.SignalWatcher) -> Option<u64> needs { std.tasks.Tasks, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Signals } {
+    let legs: Vec<u64> = [0 for _b in all]
+    let length = (FINISH - START) * MILLI / LEGS
+    let end = wall_ms() + 60_000
+    // What nobody could know before betting closed.
+    let luck = dice(2 * FIELD * LEGS)
+    while wall_ms() < end {
+        let at: Vec<u64> = []
+        for i in 0..all.len() {
+            let .Some(x) = place_of(c, i) else { at.push(0); continue }
+            at.push(x)
+            let leg = std.u64.saturating_sub(x, milli(START)) / length
+            if leg >= LEGS { continue }
+            // `legs` counts from 1, so that 0 is a beast that still stands.
+            if legs[i] <= leg {
+                let k = 2 * (i * LEGS + leg)
+                let speed = all[i].speed(leg, mud, luck[k].to_u64() * 256 + luck[k + 1].to_u64())
+                if ask(c, WORLD, std.json.encode(Wish.Go { name: lane(i), x: BEYOND, y: LANE + i, speed }), std.time.millis(SHORT)).status == 202 { legs[i] = leg + 1 }
+            }
+        }
+        let first: u64 = 0
+        for i in 0..at.len() { if at[i] > at[first] { first = i } }
+        if at[first] >= milli(FINISH) { return .Some(first) }
+        if !pause(100, signals) { return .None }
+    }
+    .None
+}
+
+/// One race from the paddock to the payout. False if there is no point in going on.
+fn meeting(c: vircolac.nats.Client, forest: transilvania.Forest, open_s: u64, signals: std.sys.SignalWatcher) -> bool
+    needs { std.tasks.Tasks, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Signals }
+{
+    let d = dice(FIELD + 1)
+    let all = field(d[0..FIELD])
+    let mud = d[FIELD].to_u64() % 3
+    for i in 0..all.len() {
+        let .Some(r) = insist(c, WORLD, std.json.encode(Wish.Put { name: lane(i), kind: all[i].name.clone(), x: START, y: LANE + i, speed: 0 }), 10_000, signals) else { return true }
+        if r.status != 202 { std.sys.Stdio.eprintln("derby: this map has no room for a track"); return false }
+    }
+    let guess: Vec<f64> = [forest.predict_f64(row(all, i, mud)) catch { transilvania.Width { .. } => 0.0 } for i in 0..all.len()]
+    let chances = shares(guess)
+    let now = wall_ms()
+    let id = "race-${now / 1000}"
+    let closes = (now + open_s * 1000).to_i64() * 1_000_000
+    let picks: Vec<Pick> = [Pick { name: all[i].name.clone(), chance: chances[i] } for i in 0..all.len()]
+    let wager = Ask.Open { id: id.clone(), title: "The race over ${FINISH - START} tiles, mud $mud", picks, closes, due: closes + 120_000_000_000 }
+    let .Some(r) = insist(c, BANK, std.json.encode(wager), 10_000, signals) else { return true }
+    if r.status != 200 { std.sys.Stdio.eprintln("derby: $id: ${r.json}"); return true }
+    std.sys.Stdio.eprintln("derby: $id: ${std.text.join([b.name.clone() for b in all], ", ")}")
+    // Nobody runs before betting is closed, or the last to bet would know more than the first.
+    if !pause(open_s * 1000 + 500, signals) { return true }
+    let .Some(winner) = run_race(c, all, mud, signals) else { std.sys.Stdio.eprintln("derby: $id came to no end"); return true }
+    let .Some(paid) = insist(c, BANK, std.json.encode(Ask.Result { id: id.clone(), winner }), 60_000, signals) else { return true }
+    std.sys.Stdio.eprintln("derby: $id: ${all[winner].name} wins, ${paid.status}")
+    true
+}
+
+fn derby(url: str, model: str, open_s: u64, signals: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.sys.Fs, std.sys.Random, std.tasks.Tasks }
+{
+    let raw = std.sys.Fs.read(model) catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("derby: $model: ${kind.message()}"); return WRONG } }
+    let forest = transilvania.load_lightgbm(raw) catch { _ => { std.sys.Stdio.eprintln("derby: $model is no model for us"); return WRONG } }
+    if std.text.join(forest.names().to_vec(), " ") != COLUMNS { std.sys.Stdio.eprintln("derby: the model has other columns"); return WRONG }
+    provide { vircolac.Transport.Tcp } {
+        while pause(0, signals) {
+            try {
+                let c = vircolac.nats.Client.open(url, vircolac.nats.Options { name: "taram derby", discover: false })?
+                defer vircolac.nats.Client.release(move c)
+                scope {
+                    let io = fork { c.run() }
+                    defer c.close(move io)
+                    std.sys.Stdio.eprintln("derby: open")
+                    while pause(1000, signals) && !(c.status() is .Stopped(_)) { if !meeting(c, forest, open_s, signals) { std.sys.Process.exit(WRONG) } }
+                    std.sys.Process.exit(if c.status() is .Stopped(_) { 1 } else { 0 })
+                }
+            } catch { e => std.sys.Stdio.eprintln("derby: $e") }
+            if !pause(1000, signals) { break }
+        }
+    }
+    0
+}

@@ -22,6 +22,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - `tools/show.sh`: the whole haunted plant with its page, to look at. `tools/demo.sh`: the pages with the made-up plant, for the web. `tools/crowd.py` (300 questions at once) and `tools/sign.py` (one request with any subject): for the night. `tools/operators.sh`: the NATS rules with an account for each person.
 - `docs/index.html`: the picture book about the libraries. Change it when a library's features change. It loads nothing from outside, fonts included, and `pages.yml` publishes it from `main`.
 - `usturoi/`: a second application, a package of its own with its own lock. Its README says what each file is and what the trials found. After a change there run `just ci` and `just orders` in it, and `just trials` after a change to `trials/` or `model/`.
+- `taram/`: a third application, a backend for open-world games, also a package of its own. After a change there run `just ci` and `just realm` in it. Its README says what each file is, and `DESIGN.md` why. **Value moves only inside letters, and a letter may never fail**: whatever does not fit is refused, and the value goes back with the refusal. A new way for coins or goods to move belongs in the property in `economy_tests.blood` and in the crowd of `tools/realm.py`.
 
 ## Rules
 

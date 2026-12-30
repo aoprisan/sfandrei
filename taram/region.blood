@@ -1,0 +1,152 @@
+/// One region of the map: what is in it, and what time does to it. Pure, and it does not even know what time it is: it is told how much
+/// has gone by.
+namespace taram
+
+/// Players are at a place, things of game programs too.
+@derive(Eq, Show, std.Json)
+pub struct Body {
+    /// Of a thing: `thing:` and its name, so that it is never mistaken for a player.
+    pub name: str,
+    pub kind: str,
+    /// In thousandths of a tile.
+    pub x: u64,
+    pub y: u64,
+    /// Where it is going.
+    pub to_x: u64,
+    pub to_y: u64,
+    /// Thousandths of a tile in a second.
+    pub speed: u64,
+    /// Until it can pick something again.
+    pub tired: u64 = 0,
+    /// Since somebody last told it something.
+    pub idle: u64 = 0,
+    /// What it picked last. Whoever asks again with the same id gets the same.
+    pub picked: Vec<Gift> = [],
+}
+
+/// What is left of a patch, and how long it has been growing towards one more.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Plot { pub patch: u64, pub left: u64, pub grown: u64 = 0 }
+
+@derive(Eq, Show, std.Json)
+pub struct Region { pub bodies: Vec<Body> = [], pub plots: Vec<Plot> = [] }
+
+const MILLI: u64 = 1000
+/// How far somebody can reach, in thousandths of a tile.
+pub const REACH: u64 = 2000
+/// Between two pickings, in ms.
+pub const REST: u64 = 500
+/// The most that one picking gives.
+pub const HANDFUL: u64 = 5
+/// A player who says nothing for so many ms falls asleep, and is not on the map until they say something.
+pub const DOZE: u64 = 600_000
+/// How many bodies fit into a region. Whoever comes later stays at the border.
+pub const CROWD: u64 = 500
+/// Longer than a tick ever should be. After a pause nobody jumps.
+const LONGEST: u64 = 1000
+
+pub fn milli(tile: u64) -> u64 { tile * MILLI + MILLI / 2 }
+
+/// The number of the region where a place is.
+pub fn Land.region_of(l: Land, x: u64, y: u64) -> u64 {
+    let column = std.num.min(x / MILLI / l.size, l.wide - 1)
+    let row = std.num.min(y / MILLI / l.size, l.high - 1)
+    row * l.wide + column
+}
+
+/// A region as it is when the game begins.
+pub fn new_region(g: Game, i: u64) -> Region {
+    let r = Region {}
+    for k in 0..g.patches.len() {
+        if g.land.region_of(milli(g.patches[k].x), milli(g.patches[k].y)) == i { r.plots.push(Plot { patch: k, left: g.patches[k].most }) }
+    }
+    r
+}
+
+pub fn newcomer(g: Game, who: str) -> Body {
+    let x = milli(g.home_x)
+    let y = milli(g.home_y)
+    Body { name: who.clone(), kind: "player", x, y, to_x: x, to_y: y, speed: g.speed }
+}
+
+/// One step on the way, straight ahead.
+priv fn Body.step(mut b: Body, ms: u64) {
+    let far_x = if b.to_x > b.x { b.to_x - b.x } else { b.x - b.to_x }
+    let far_y = if b.to_y > b.y { b.to_y - b.y } else { b.y - b.to_y }
+    let far = std.u64.isqrt(far_x * far_x + far_y * far_y)
+    let step = b.speed * ms / 1000
+    if far <= step || far == 0 { b.x = b.to_x; b.y = b.to_y; return }
+    let dx = far_x * step / far
+    let dy = far_y * step / far
+    b.x = if b.to_x > b.x { b.x + dx } else { b.x - dx }
+    b.y = if b.to_y > b.y { b.y + dy } else { b.y - dy }
+}
+
+/// `ms` go by: things grow, and bodies move.
+pub fn Region.tick(mut r: Region, g: Game, ms: u64) {
+    let gone = std.num.min(ms, LONGEST)
+    for i in 0..r.plots.len() {
+        let p = g.patches[r.plots[i].patch].clone()
+        if r.plots[i].left >= p.most { r.plots[i].grown = 0; continue }
+        // The whole time counts here, but only a full patch forgets the rest.
+        let grown = r.plots[i].grown + std.num.min(ms, 86_400_000)
+        r.plots[i].left = std.num.min(p.most, r.plots[i].left + grown / p.regrow_ms)
+        r.plots[i].grown = grown % p.regrow_ms
+    }
+    for i in 0..r.bodies.len() {
+        r.bodies[i].step(gone)
+        r.bodies[i].tired = std.u64.saturating_sub(r.bodies[i].tired, gone)
+        r.bodies[i].idle = std.u64.saturating_add(r.bodies[i].idle, gone)
+    }
+}
+
+pub fn Region.find(r: Region, who: str) -> Option<u64> { r.bodies.find_index({ b => b.name == who }) }
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Going { pub x: u64, pub y: u64, pub to_x: u64, pub to_y: u64 }
+
+pub fn Body.going(b: Body) -> Going { Going { x: b.x, y: b.y, to_x: b.to_x, to_y: b.to_y } }
+
+pub fn Region.walk(mut r: Region, g: Game, i: u64, x: u64, y: u64) -> Reply {
+    if x >= g.land.width() || y >= g.land.height() { return no(400, "that is not on the map") }
+    r.bodies[i].idle = 0
+    r.bodies[i].to_x = milli(x)
+    r.bodies[i].to_y = milli(y)
+    yes(202, r.bodies[i].going())
+}
+
+/// Picks up to `n` from the patch at `x`, `y`. What comes out still has to be brought to the bank.
+pub fn Region.gather(mut r: Region, g: Game, i: u64, id: str, x: u64, y: u64, n: u64) -> Result<Gift, Reply> {
+    r.bodies[i].idle = 0
+    if !is_id(id) { return .Err(no(400, "it needs an id of your own: 1 to 40 letters and digits")) }
+    if r.bodies[i].picked.find_index({ p => p.id == id }) is .Some(k) { return .Ok(r.bodies[i].picked[k].clone()) }
+    if r.bodies[i].tired > 0 { return .Err(no(429, "not so fast")) }
+    if x >= g.land.width() || y >= g.land.height() { return .Err(no(400, "that is not on the map")) }
+    let far_x = r.bodies[i].x.to_i64() - milli(x).to_i64()
+    let far_y = r.bodies[i].y.to_i64() - milli(y).to_i64()
+    if far_x * far_x + far_y * far_y > (REACH * REACH).to_i64() { return .Err(no(409, "it is too far away")) }
+    let .Some(k) = r.plots.find_index({ p => g.patches[p.patch].x == x && g.patches[p.patch].y == y }) else { return .Err(no(404, "nothing grows here")) }
+    if n == 0 || r.plots[k].left == 0 { return .Err(no(409, "there is nothing left")) }
+    let got = std.num.min(std.num.min(n, HANDFUL), r.plots[k].left)
+    r.plots[k].left -= got
+    r.bodies[i].tired = REST
+    let gift = Gift { who: r.bodies[i].name.clone(), id: id.clone(), goods: [Stack { good: g.patches[r.plots[k].patch].good.clone(), n: got }] }
+    if r.bodies[i].picked.len() == 16 { let _old = try r.bodies[i].picked.remove(0) }
+    r.bodies[i].picked.push(gift.clone())
+    .Ok(gift)
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Seen { pub name: str, pub kind: str, pub x: u64, pub y: u64, pub to_x: u64, pub to_y: u64 }
+@derive(Eq, Show, std.Json)
+pub struct Growing { pub kind: str, pub good: str, pub x: u64, pub y: u64, pub left: u64 }
+
+/// What anybody may see of a region.
+@derive(Eq, Show, std.Json)
+pub struct Scene { pub x: u64, pub y: u64, pub bodies: Vec<Seen>, pub patches: Vec<Growing> }
+
+pub fn Region.scene(r: Region, g: Game, i: u64) -> Scene {
+    let bodies: Vec<Seen> = [Seen { name: b.name.clone(), kind: b.kind.clone(), x: b.x, y: b.y, to_x: b.to_x, to_y: b.to_y } for b in r.bodies]
+    let patches: Vec<Growing> = [Growing { kind: g.patches[p.patch].kind.clone(), good: g.patches[p.patch].good.clone(), x: g.patches[p.patch].x, y: g.patches[p.patch].y, left: p.left } for p in r.plots]
+    Scene { x: i % g.land.wide, y: i / g.land.wide, bodies, patches }
+}

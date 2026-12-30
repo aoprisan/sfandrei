@@ -1,0 +1,240 @@
+/// The bank's process: one thread has the vault, and does one thing after the other.
+///
+/// ```text
+/// NATS requests ─▶ [asks] ──┐
+///                           ├─▶ inbox ─▶ [vault] ─▶ replies, MQTT
+/// NATS stream ───▶ [finds] ─┘               └─▶ trades ─▶ [bars] ─▶ MQTT
+/// ```
+namespace taram
+
+const STREAM: str = "TARAM"
+const TELLER: str = "bank"
+/// How long the bank waits for something to do. Then it looks whether something is due.
+const LOOK: u64 = 50_000_000
+/// How often old ids are forgotten.
+const TIDY: u64 = 3600 * skeyti.SECOND
+
+enum Job { Asked(vircolac.nats.Message), Found(vircolac.nats.Delivery) }
+
+@derive(Eq, Show, std.Json)
+struct Mine { coins: u64, goods: Vec<Stack>, making: u64, receipts: Vec<Receipt> }
+
+fn mine(w: Wallet) -> Mine { Mine { coins: w.coins, goods: w.goods.clone(), making: w.making, receipts: w.receipts.clone() } }
+
+/// How the command `id` of `who` stands, by its receipt.
+fn Vault.outcome(mut v: Vault, who: str, id: str) -> Reply needs { std.sys.Fs } fails { strigoi.Halt } {
+    let w = v.wallet(who)? ?? Wallet {}
+    let .Some(r) = w.receipt(id) else { return no(410, "this id was used too long ago") }
+    yes(match r.state { .Done => 200, .Working => 202, .Refused => 409 }, r)
+}
+
+/// `from` says who chose the id: `f` a player who found something, `g` a program. Neither can use up those of the other.
+fn Vault.gift(mut v: Vault, x: Gift, from: str) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    if x.coins > 0 { v.say(TREASURY, "$from:${x.who}:${x.id}", .Reward { who: x.who.clone(), coins: x.coins })? }
+    for i in 0..x.goods.len() { v.say(wallet_of(x.who), "$from:$i:${x.id}", .Found { good: x.goods[i].good.clone(), n: x.goods[i].n })? }
+}
+
+/// Does what somebody asks. The answer is only given once it is on disk.
+fn Vault.answer(mut v: Vault, a: Ask) -> Reply needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    let now = std.sys.Clock.wall().ns
+    match a {
+        .Join { who, claim } => {
+            if !is_name(who) || claim == "" { return no(400, "a name is 1 to 24 small letters, digits and -, and begins with a letter") }
+            if v.wallet(who)?.is_none() { v.say(wallet_of(who), "join", .Join { claim: claim.clone() })? }
+            let w = v.wallet(who)? ?? Wallet {}
+            if w.claim == claim { yes(200, mine(w)) } else { no(409, "somebody has this name") }
+        },
+        .Do { who, command } => {
+            let .Some(w) = v.wallet(who)? else { return no(404, "join first") }
+            // Every letter costs room on the disk for good, so none is sent for what is known already.
+            if w.receipt(command.id).is_some() { return v.outcome(who, command.id)? }
+            if command.act == "cancel" {
+                if !v.game.has_good(command.good) { return no(404, "there is no such good") }
+                if !v.market(command.good)?.has(who, command.order) { return no(409, "there is no such offer any more") }
+            } else if w.receipts.len() >= RECEIPTS && !w.receipts.any({ r => r.state != .Working }) { return no(409, "too much of yours is open: take something back first") }
+            let letter = match command.letter(v.game, v.wagers) { .Ok(l) => l.clone(), .Err(why) => return why.clone() }
+            v.say(wallet_of(who), "c:${command.id}", letter)?
+            v.outcome(who, command.id)?
+        },
+        .Me { who } => match v.wallet(who)? { .Some(w) => yes(200, mine(w)), .None => no(404, "join first") },
+        .Market { good } => if v.game.has_good(good) { yes(200, board(good, v.market(good)?)) } else { no(404, "there is no such good") },
+        .Wagers => {
+            let all: Vec<Slip> = []
+            let ids = v.wagers.clone()
+            let first = std.u64.saturating_sub(ids.len(), LISTED)
+            for i in first..ids.len() { if v.wager(ids[i])? is .Some(w) { all.push(slip(ids[i], w)) } }
+            yes(200, all)
+        },
+        .Open { id, title, picks, closes, due } => {
+            if !is_name(id) { return no(400, "its id is a name in small letters") }
+            if v.wager(id)?.is_none() {
+                if !opens(title, picks, closes, due, now) { return no(400, "it needs a title, 2 to 16 picks, and a close before the time for the result, within a week") }
+                v.open_wager(id, title, picks, closes, due)?
+            }
+            match v.wager(id)? { .Some(w) => yes(200, slip(id, w)), .None => no(500, "it did not open") }
+        },
+        .Result { id, winner } => {
+            let .Some(w) = v.wager(id)? else { return no(404, "there is no such wager") }
+            if w.stage == .Open && (now < w.closes || winner >= w.picks.len()) { return no(409, "betting is still open, or there is no such pick") }
+            // The first result counts, whoever says another one.
+            v.say(wager_of(id), "result", .Result { winner })?
+            match v.wager(id)? { .Some(after) => yes(200, slip(id, after)), .None => no(500, "it is gone") }
+        },
+        .Give { gift } => {
+            if !is_gift(v.game, gift) { return no(400, "that is no gift") }
+            if v.wallet(gift.who)?.is_none() { return no(404, "nobody has this name") }
+            v.gift(gift, "g")?
+            yes(200, mine(v.wallet(gift.who)? ?? Wallet {}))
+        },
+        .Charge { who, id, coins, goods } => {
+            if !is_gift(v.game, Gift { who: who.clone(), id: id.clone(), coins, goods: goods.clone() }) || !is_id(id) { return no(400, "that is no charge") }
+            if v.wallet(who)?.is_none() { return no(404, "nobody has this name") }
+            v.say(wallet_of(who), "k:$id", .Charge { id: "charge:$id", coins, goods: goods.clone() })?
+            v.outcome(who, "charge:$id")?
+        },
+        .Audit => { let sum = v.audit()?; yes(if sum.ok { 200 } else { 500 }, sum) },
+    }
+}
+
+/// Says over MQTT what has changed, and hands the trades to the bars.
+fn Vault.show(mut v: Vault, news: std.sync.Channel<kvisl.Stamped<Sold>>) needs { Hall, std.sys.Fs } fails { strigoi.Halt } {
+    let changed = std.mem.take(mut v.changed)
+    for name in changed {
+        if name.len() < 3 { continue }
+        let key = name[2..name.len()].clone()
+        if name.starts_with("m.") { Hall.tell("market/$key", std.json.encode(board(key, v.market(key)?))) }
+        if name.starts_with("w.") { if v.wager(key)? is .Some(w) { Hall.tell("wager/$key", std.json.encode(slip(key, w))) } }
+    }
+    let trades = std.mem.take(mut v.trades)
+    for t in trades {
+        let .Some(good) = v.game.goods.find_index({ g => g == t.0 }) else { continue }
+        // If nobody counts fast enough, a bar is too small. Nothing else is.
+        let _full = news.try_send(kvisl.Stamped { at: std.sync.wait_clock_ns(), value: Sold { good, n: t.1.n, price: t.1.price } })
+    }
+}
+
+@derive(Copy)
+struct Lately {}
+/// A little behind, so that no trade on its way counts as late.
+impl kvisl.Clock for Lately { fn now(mut _c: Self) -> u64 { std.u64.saturating_sub(std.sync.wait_clock_ns(), LOOK) } }
+
+/// Draws a bar for each good and span in which something was sold.
+fn bars(news: std.sync.Channel<kvisl.Stamped<Sold>>, goods: Vec<str>) needs { Hall, std.sys.Clock } {
+    let windows = kvisl.tumbling_fold_by_live(kvisl.from_channel_live(news, LOOK, Lately {}), BAR, 64, ByGood {}, Draw {})
+    while windows.next() is .Some(w) {
+        // The windows go by the clock of the machine's start. People want to know the time.
+        let ago = std.u64.saturating_sub(std.sync.wait_clock_ns(), w.start)
+        let b = Bar { at: (std.sys.Clock.wall().ns.to_u64() - ago) / 1_000_000, ..w.value }
+        Hall.tell("bar/${goods[w.key]}", std.json.encode(b))
+    }
+}
+
+/// Hands on whatever comes, and makes nobody wait if there is too much: the gate says so then.
+fn asks(c: vircolac.nats.Client, inbox: std.sync.Channel<Job>) needs { std.sys.Stdio, std.sys.Process } {
+    let sub = c.subscribe(BANK, vircolac.nats.SubscribeOptions { capacity: 512 }) catch { e => { std.sys.Stdio.eprintln("bank: $e"); std.sys.Process.exit(1); return } }
+    while sub.next() is .Some(m) { let _gone = inbox.send(.Asked(m)) }
+    c.unsubscribe(move sub)
+}
+
+/// Whoever puts gifts into the stream makes sure that it is there.
+fn ready(js: vircolac.nats.JetStream, c: vircolac.nats.Client) needs { std.tasks.Tasks } fails { vircolac.nats.Error } {
+    let _there = js.create_stream(c, vircolac.nats.StreamConfig { name: STREAM, subjects: [FOUND], retention: .WorkQueue, max_message_size: .Some(4096) })?
+}
+
+fn finds(c: vircolac.nats.Client, inbox: std.sync.Channel<Job>) needs { std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+    let js = vircolac.nats.JetStream { limit: std.time.seconds(2) }
+    let flow = js.flow(c, STREAM, TELLER, vircolac.nats.FlowOptions { ahead: 16 }) catch { e => { std.sys.Stdio.eprintln("bank: the stream: $e"); std.sys.Process.exit(1); return } }
+    defer c.end_flow(move flow)
+    while true {
+        match (try flow.next_within(c, std.time.seconds(1))) {
+            .Ok(.None) => return,
+            .Err(.Conn(.Timeout)) => (),
+            .Err(e) => { std.sys.Stdio.eprintln("bank: the stream: $e"); std.sys.Clock.sleep(std.time.seconds(1)) },
+            .Ok(.Some(d)) => { let _gone = inbox.send(.Found(d)) },
+        }
+    }
+}
+
+/// The loop of the vault. Ends only when the bank cannot go on, or is asked to stop.
+fn counter(mut v: Vault, c: vircolac.nats.Client, inbox: std.sync.Channel<Job>, news: std.sync.Channel<kvisl.Stamped<Sold>>, signals: std.sys.SignalWatcher) -> u8
+    needs { Hall, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals } fails { strigoi.Halt }
+{
+    let tidied = std.sync.wait_clock_ns()
+    while !(c.status() is .Stopped(_)) {
+        if asked_to_stop(signals) { return 0 }
+        // Not in the first hour: a gift that waited for us through a long absence has to meet its old id.
+        if std.u64.saturating_sub(std.sync.wait_clock_ns(), tidied) > TIDY {
+            v.tidy()?
+            tidied = std.sync.wait_clock_ns()
+        }
+        if Hall.stuck() is .Some(who) { std.sys.Stdio.eprintln("bank: $who hangs") } else { draculea.beat() }
+        match move inbox.recv_timeout(LOOK) {
+            .Ok(.Asked(m)) => {
+                let r = match (try std.json.decode_bytes<Ask>(m.payload)) { .Ok(a) => v.answer(a)?, .Err(_) => no(400, "the bank does not understand") }
+                // If this is lost, they ask again with the same id.
+                let _told = try c.respond(m, std.bytes.of_str(std.json.encode(r)))
+            },
+            .Ok(.Found(d)) => {
+                match (try std.json.decode_bytes<Gift>(d.message.payload)) {
+                    .Ok(x) if is_gift(v.game, x) => { v.gift(x, "f")?; let _told = try d.ack(c) },
+                    _ => { std.sys.Stdio.eprintln("bank: a gift that makes no sense"); let _told = try d.reject(c, "no gift") },
+                }
+            },
+            .Err(_) => (),
+        }
+        v.settle()?
+        v.show(news)?
+    }
+    std.sys.Stdio.eprintln("bank: no line to NATS any more")
+    1
+}
+
+fn asked_to_stop(signals: std.sys.SignalWatcher) -> bool needs { std.sys.Signals } { try { std.sys.Signals.try_recv(signals)?.is_some() } catch { std.sys.IoError { .. } => true } }
+
+/// Why the bank stops: 3 if another life would stop there, too.
+fn last_word(h: strigoi.Halt) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("bank: $h")
+    match h { .Store(_) => 1, _ => HOPELESS }
+}
+
+fn bank(at: skeyti.Place, url: str, dir: str, move game: Game, signals: std.sys.SignalWatcher, login: Login) -> u8
+    needs { Hall, skeyti.Store, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.sys.Fs, std.sys.Random, std.tasks.Tasks }
+{
+    let goods = game.goods.clone()
+    let v = Vault.open(dir, move game) catch { h => return last_word(h) }
+    defer Vault.close(move v) ?? ()
+    let inbox: std.sync.Channel<Job> = std.sync.Channel.new(64)
+    let news: std.sync.Channel<kvisl.Stamped<Sold>> = std.sync.Channel.new(1024)
+    provide { vircolac.Transport.Tcp } {
+        while !asked_to_stop(signals) {
+            draculea.beat()
+            try {
+                let c = vircolac.nats.Client.open(url, vircolac.nats.Options { name: "taram bank", discover: false })?
+                defer vircolac.nats.Client.release(move c)
+                scope {
+                    let io = fork { c.run() }
+                    defer c.close(move io)
+                    let js = vircolac.nats.JetStream { limit: std.time.seconds(2) }
+                    ready(js, c)?
+                    js.create_consumer(c, STREAM, vircolac.nats.ConsumerConfig { name: TELLER, ack_wait: .Some(std.time.seconds(10)) })?
+                    let asking = fork { asks(c, inbox) }
+                    let finding = fork { finds(c, inbox) }
+                    let drawing = fork { bars(news, goods) }
+                    let telling = fork { herald(at, "bank", login) }
+                    std.sys.Stdio.eprintln("bank: open")
+                    let end: u8 = try { counter(mut v, c, inbox, news, signals)? } catch { h => last_word(h) }
+                    // Everything is on disk with every letter, so a sudden end is an end like any other.
+                    std.sys.Process.exit(end)
+                    std.tasks.Task.join_ok(move asking)
+                    std.tasks.Task.join_ok(move finding)
+                    std.tasks.Task.join_ok(move drawing)
+                    std.tasks.Task.join_ok(move telling)
+                }
+            } catch { e => std.sys.Stdio.eprintln("bank: $e") }
+            std.sys.Clock.sleep(std.time.seconds(1))
+        }
+    }
+    std.sync.Channel.release(move news)
+    std.sync.Channel.release(move inbox)
+    0
+}
