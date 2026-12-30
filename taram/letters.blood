@@ -4,7 +4,9 @@
 /// ```text
 /// program ─▶ wallet ─▶ market ─▶ wallets
 ///              │  └──▶ wager ──▶ wallets, treasury
-///              └─────▶ treasury
+///              └─────▶ treasury ──▶ budget ──▶ wallets
+///
+/// all of them ─▶ news, which has no value
 /// ```
 namespace taram
 
@@ -17,8 +19,8 @@ pub enum Letter {
     // To a wallet, from outside.
     /// Somebody wants this name. `claim` is theirs alone, so that they can ask again and nobody else can.
     Join { claim: str },
-    /// The world says that this player has picked something.
-    Found { good: str, n: u64 },
+    /// The world says that this player has picked something, or a program gives it.
+    Found { good: str, n: u64, given: bool = false },
     Order { id: str, side: Side, good: str, n: u64, price: u64 },
     Cancel { id: str, good: str, order: str },
     Make { id: str, recipe: str, times: u64 },
@@ -30,12 +32,17 @@ pub enum Letter {
     Take { coins: u64, goods: Vec<Stack> },
     /// How a command went, with what comes back or comes out of it.
     Told { id: str, state: Fate, note: str, coins: u64, goods: Vec<Stack> },
+    /// How some bets ended, with what all of them together bring. One letter, or a full wager would keep the bank busy for seconds.
+    Settled { ids: Vec<str>, note: str, coins: u64 },
     /// From itself: what it made is ready.
     Ready { id: str, gives: Vec<Stack> },
     // To the treasury.
     Genesis { supply: u64 },
     Welcome { who: str, coins: u64 },
-    Reward { who: str, coins: u64 },
+    /// Also to a budget.
+    Reward { who: str, coins: u64, id: str = "" },
+    /// Coins for a budget: all of them, or none.
+    Grant { budget: str, coins: u64 },
     Fee { coins: u64 },
     // To a market.
     Offer { who: str, id: str, side: Side, n: u64, price: u64 },
@@ -46,6 +53,8 @@ pub enum Letter {
     Result { winner: u64 },
     /// From itself: the result should be here.
     Due,
+    // To `news`.
+    Report { at: i64, facts: Vec<Fact> },
 }
 
 /// Something to bet on. `chance` is what the program that opened the wager believes, in thousandths. It decides nothing.

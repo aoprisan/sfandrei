@@ -5,7 +5,7 @@
 
 NATS_SERVER names the program if it is not on the PATH. Every check has servers of its own, and they run side by side.
 """
-import concurrent.futures, getpass, json, os, pathlib, random, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import concurrent.futures, getpass, json, os, pathlib, random, re, shutil, socket, subprocess, sys, tempfile, threading, time, traceback, urllib.error, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path(tempfile.mkdtemp(prefix="taram-"))
@@ -14,6 +14,7 @@ MOSQUITTO = shutil.which("mosquitto") or "/usr/sbin/mosquitto"
 PASSWORD = "only for this test"
 PROGRAM = WORK / "taram"
 GAME = HERE / "games" / "meadow.json"
+STALL = HERE / "games" / "stall.json"
 
 
 def port():
@@ -23,7 +24,7 @@ def port():
 
 
 class Realm:
-    def __init__(self, name, *roles, betting=4):
+    def __init__(self, name, *roles, betting=4, roles_later=(), game=GAME):
         self.dir = WORK / name
         self.dir.mkdir()
         self.mqtt, self.nats, self.door = port(), port(), port()
@@ -35,23 +36,27 @@ class Realm:
         self.how = {
             "mosquitto": [MOSQUITTO, "-c", self.dir / "mosquitto.conf"],
             "nats": [NATS, "-js", "-sd", self.dir / "js", "-a", "127.0.0.1", "-p", self.nats],
-            "bank": [PROGRAM, "bank", m, n, GAME, self.dir / "vault"],
-            "world": [PROGRAM, "world", m, n, GAME, self.dir / "map.json"],
+            "bank": [PROGRAM, "bank", m, n, game, self.dir / "vault"],
+            "world": [PROGRAM, "world", m, n, game, self.dir / "map.json"],
             "gate": [PROGRAM, "gate", n, self.door, self.dir / "secret"],
             "derby": [PROGRAM, "derby", n, HERE / "model" / "win.txt", betting],
+            "merchant": [PROGRAM, "merchant", n, STALL],
         }
-        self.roles = roles or ("bank", "world", "gate")
+        self.roles, self.ears = roles or ("bank", "world", "gate"), None
+        self.later = roles_later
 
     def __enter__(self):
         try:
             self.start("mosquitto"), self.start("nats")
             for p in (self.mqtt, self.nats): self.until(lambda: self.open(p), "a server")
-            for r in self.roles: self.start(r)
-            for r in self.roles: self.until(lambda: f"{r}: open" in self.log(r), r)
+            if self.later: self.ears = Ears(self)
+            for r in self.roles + self.later: self.start(r)
+            for r in self.roles + self.later: self.until(lambda: f"{r}: open" in self.log(r), r)
         except BaseException: self.__exit__(); raise
         return self
 
     def __exit__(self, *_):
+        if self.ears: self.ears.over = True
         for p in self.alive.values(): p.kill()
         for p in self.alive.values(): p.wait()
 
@@ -111,6 +116,60 @@ class Realm:
     def rich(self, who, coins=0, **goods):
         code, w = self.ask("bank", {"Give": {"gift": {"who": who, "id": f"start-{who}", "coins": coins, "goods": [{"good": g, "n": n} for g, n in goods.items()]}}})
         assert code == 200, w
+
+
+class Line:
+    """Just enough NATS to ask many things at once, or to listen."""
+    def __init__(self, port, subject):
+        self.s = socket.create_connection(("127.0.0.1", port), 5)
+        self.s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.rest, self.n = b"", 0
+        self.s.sendall(b'CONNECT {"verbose":false,"pedantic":false,"headers":true}\r\nSUB %s 1\r\nPING\r\n' % subject.encode())
+        while b"PONG\r\n" not in self.rest: self.rest += self.s.recv(65536)
+        self.rest = b""
+
+    def ask(self, subject, what):
+        self.n += 1
+        raw = json.dumps(what).encode()
+        self.s.sendall(b"PUB %s in.%d %d\r\n%s\r\n" % (subject.encode(), self.n, len(raw), raw))
+        return self.n
+
+    def heard(self, wait):
+        """What has come, as (subject, JSON), after `wait` seconds at most."""
+        out = []
+        self.s.settimeout(wait)
+        try: self.rest += self.s.recv(1 << 20)
+        except TimeoutError: return out
+        while (end := self.rest.find(b"\r\n")) >= 0:
+            head = self.rest[:end].split()
+            if head[0] == b"PING":
+                self.s.sendall(b"PONG\r\n")
+                self.rest = self.rest[end + 2:]
+                continue
+            assert head[0] in (b"MSG", b"HMSG"), self.rest[:200]
+            size, skip = int(head[-1]), int(head[-2]) if head[0] == b"HMSG" else 0
+            if len(self.rest) < end + 4 + size: break
+            out.append((head[1].decode(), json.loads(self.rest[end + 2 + skip:end + 2 + size])))
+            self.rest = self.rest[end + 4 + size:]
+        return out
+
+
+class Ears(threading.Thread):
+    """Hears all news as it is said, with what is said twice."""
+    def __init__(self, realm):
+        super().__init__(daemon=True)
+        self.line, self.all, self.over = Line(realm.nats, "taram.news.*"), [], False
+        self.start()
+
+    def run(self):
+        while not self.over: self.all += [x for _, x in self.line.heard(0.2)]
+
+    def facts(self):
+        """Every fact once. None may be missing, and one that came again must be the same."""
+        seen = {}
+        for x in self.all: assert seen.setdefault(x["n"], x) == x, (seen[x["n"]], x)
+        assert sorted(seen) == list(range(1, len(seen) + 1)), f"{len(seen)} facts, and the last is {max(seen)}"
+        return [next(iter(seen[n]["fact"].items())) for n in sorted(seen)]
 
 
 class Player:
@@ -225,8 +284,8 @@ def idle(r, p, dice, stop, pause=0):
 
 
 def killed():
-    """A crowd plays while bank, world, gate and derby die again and again. Then everything is counted."""
-    with Realm("killed", "bank", "world", "gate", "derby") as r:
+    """A crowd plays while all programs die again and again. Then everything is counted."""
+    with Realm("killed", "bank", "world", "gate", "derby", roles_later=("merchant",)) as r:
         dice = random.Random(int(os.environ.get("SEED", "7")))
         crowd = [Player(r, f"p{n}") for n in range(24)]
         for p in crowd: r.rich(p.name, 1000, wood=100, plank=50, stone=50)
@@ -234,7 +293,7 @@ def killed():
         with concurrent.futures.ThreadPoolExecutor(len(crowd)) as pool:
             jobs = [pool.submit(idle, r, p, random.Random(dice.random()), stop) for p in crowd]
             # A father gives up after 5 deaths in a short time, which is what he is for.
-            dead = ["bank"] * 5 + ["world"] * 4 + ["gate"] * 3 + ["derby"] * 2
+            dead = ["bank"] * 5 + ["world"] * 4 + ["gate"] * 3 + ["derby"] * 2 + ["merchant"] * 3
             dice.shuffle(dead)
             try:
                 for who in dead:
@@ -244,10 +303,8 @@ def killed():
             finally: stop.set()
             for j in jobs: j.result()
         r.audit()
+        story = ledger(r, crowd)
         # Everything that anybody ever sent, once more. Nothing may happen a second time.
-        r.alive["derby"].terminate()
-        r.alive["derby"].wait(10)
-        quiet(r, crowd)
         then = {p.name: p.me() for p in crowd}
         money = r.audit()
         again = different = 0
@@ -265,7 +322,43 @@ def killed():
         n = sum(len(p.done) for p in crowd)
         kinds = {a for p in crowd for a, _, c, _ in p.done if c < 300}
         assert kinds >= {"walk", "gather", "buy", "sell", "make", "bet"}, kinds
-        return f"{len(dead)} deaths ({', '.join(f'{dead.count(x)} {x}' for x in sorted(set(dead)))}), {n} commands of {len(crowd)} players, {again} of them sent again: not a coin and not a plank too many or too few"
+        return f"{len(dead)} deaths ({', '.join(f'{dead.count(x)} {x}' for x in sorted(set(dead)))}), {n} commands of {len(crowd)} players, {again} of them sent again: not a coin and not a plank too many or too few. {story}"
+
+
+def ledger(r, crowd):
+    """The news alone has to tell the same story as the wallets."""
+    for name in ("derby", "merchant"):
+        r.alive[name].terminate()
+        r.alive[name].wait(10)
+    # All stone out of the book. Not through the gate, which would take its time.
+    line = Line(r.nats, "in.*")
+    n = sum(line.ask("taram.bank", {"Do": {"who": p.name, "command": {"id": f"back-{body['id']}", "act": "cancel", "good": "stone", "order": body["id"]}}}) > 0 for p in crowd for act, body, _, _ in p.done if act in ("buy", "sell") and body["good"] == "stone")
+    while n > 0:
+        got = line.heard(5)
+        assert got and all(x["status"] < 500 for _, x in got), got
+        n -= len(got)
+    quiet(r, crowd)
+    facts = r.ears.facts()
+    by = lambda kind: [f for k, f in facts if k == kind]
+    # Nothing in the meadow takes stone, so all of it is found, given, bought or sold.
+    for p in crowd:
+        stone = sum(f["n"] for k in ("Found", "Given") for f in by(k) if f["who"] == p.name and f["good"] == "stone")
+        stone += sum(f["n"] * ((f["buyer"] == p.name) - (f["seller"] == p.name)) for f in by("Sold") if f["good"] == "stone")
+        assert p.goods().get("stone", 0) == stone, (p.name, p.goods(), stone)
+    # Whoever sold something to the merchant got its present, and got it once.
+    sellers = {f["seller"] for f in by("Sold") if f["buyer"] == "merchant"}
+    hellos = [f["who"] for f in by("Rewarded") if f["budget"] == "merchant" and f["id"].startswith("hello")]
+    # What was sold in its last second waits for its next life.
+    assert len(set(hellos)) == len(hellos) and set(hellos) <= sellers and len(sellers - set(hellos)) <= 3, (sorted(sellers), sorted(hellos))
+    line.ask("$JS.API.STREAM.INFO.TARAM_NEWS", {})
+    while not (told := line.heard(5)): pass
+    kept = told[0][1]["state"]["messages"]
+    assert kept == len(facts), (kept, len(facts))
+    budget = r.ask("bank", {"Budget": {"name": "merchant"}})[1]
+    assert budget["granted"] == 20000 and budget["coins"] == 20000 - 10000 - 10 * len(hellos), (budget, len(hellos))
+    trades = sum("merchant" in (f["buyer"], f["seller"]) for f in by("Sold"))
+    assert trades, "nobody trades with the merchant"
+    return f"{len(facts)} facts in the news without a gap or a double, and they add up to what is in the wallets; the merchant made {trades} trades and greeted {len(hellos)} once"
 
 
 def sorted_goods(w): return sorted((s["good"], s["n"]) for s in w["goods"] if s["n"])
@@ -434,7 +527,97 @@ def outsiders():
         return f"nobody died of strangers with their names nor of an MQTT server that was away for 8 s, and one player got {said.count(429)} of 60 quick commands refused"
 
 
-ALL = (a_day, outsiders, strangers, killed, hangs, late_gifts, borders, races, void)
+def budgets():
+    """A quest that hears of what players do, and cannot give away more than its budget."""
+    with Realm("budgets", "bank", "gate", roles_later=("merchant",)) as r:
+        crowd = [Player(r, n) for n in ("ana", "bob", "cid")]
+        give = lambda who, id, coins, budget="quests": r.ask("bank", {"Give": {"gift": {"who": who, "id": id, "coins": coins, "goods": [{"good": "wood", "n": 1}], "budget": budget}}})
+        assert give("ana", "q", 5)[0] == 404, "a budget out of nothing"
+        for _ in range(2): assert r.ask("bank", {"Fund": {"name": "quests", "total": 100}})[1] == {"name": "quests", "granted": 100, "coins": 100}
+        assert r.ask("bank", {"Fund": {"name": "greedy", "total": 10**15}})[0] == 409
+        assert give("ana", "q", 60)[0] == give("ana", "q", 60)[0] == 200 and give("bob", "q", 60)[0] == 409
+        assert crowd[0].goods() == {"wood": 1} and crowd[1].goods() == {} and crowd[0].me()["coins"] == 260
+        # The same id works when there is more.
+        assert r.ask("bank", {"Fund": {"name": "quests", "total": 150}})[1]["coins"] == 90 and give("bob", "q", 60)[0] == 200
+        # Selling to the merchant and buying back costs something.
+        ana = crowd[0]
+        r.rich("ana", stone=20)
+        price = r.http("/market/stone")[1]
+        assert price["bids"] and price["asks"], price
+        before = ana.me()["coins"]
+        said = ana.act("sell", good="stone", n=20, price=1)
+        assert said[0] == 200, said
+        r.until(lambda: ana.me()["coins"] == before + 20 * price["bids"][0]["price"] + 10, "the price and a present")
+        r.until(lambda: r.http("/market/stone")[1]["asks"] and r.http("/market/stone")[1]["asks"][0]["n"] == 20, "a new offer")
+        said = ana.act("buy", good="stone", n=20, price=r.http("/market/stone")[1]["asks"][0]["price"])
+        assert said[0] == 200, said
+        assert ana.me()["coins"] < before + 10, ana.me()
+        # A dead merchant leaves its offers, and the next one takes them for its own.
+        for _ in range(3): r.kill_son("merchant")
+        r.until(lambda: sum(x["state"] == "Working" for x in r.ask("bank", {"Me": {"who": "merchant"}})[1]["receipts"]) == 6, "two offers for each ware")
+        assert r.ask("bank", {"Budget": {"name": "merchant"}})[1]["coins"] == 9990
+        # Without the stream the bank goes on, and the news waits for a new one.
+        line = Line(r.nats, "in.*")
+        line.ask("$JS.API.STREAM.DELETE.TARAM_NEWS", {})
+        r.until(lambda: line.heard(1), "the end of the stream")
+        begin = time.time()
+        for i in range(5): assert give("cid", f"late-{i}", 1)[0] == 200
+        assert time.time() - begin < 3, "the bank waits for the news"
+        def late():
+            line.ask("$JS.API.STREAM.INFO.TARAM_NEWS", {})
+            return any(x.get("state", {}).get("messages", 0) >= 10 for _, x in line.heard(1))
+        r.until(late, "the late news in a new stream", 15)
+        r.audit()
+        kinds = {k for k, _ in r.ears.facts()}
+        assert kinds == {"Joined", "Rewarded", "Given", "Sold"}, kinds
+        return "a budget paid what was in it and no coin more, twice asked was once paid, and buying back from the merchant cost something, and news waited for a stream that was gone"
+
+
+def places():
+    """A game in which planks are made at a sawmill and sold at the market, and nowhere else."""
+    with Realm("places", game=HERE / "games" / "valley.json") as r:
+        ana, bob = Player(r, "ana"), Player(r, "bob")
+        r.rich("ana", wood=10), r.rich("bob", fish=2, wood=1)
+        def go(p, x, y):
+            assert p.act("walk", x=x, y=y)[0] == 202
+            r.until(lambda: r.ask("world", {"Where": {"who": p.name}})[1]["x"] == x * 1000 + 500 and r.ask("world", {"Where": {"who": p.name}})[1]["y"] == y * 1000 + 500, "the end of a walk")
+        saw = {"id": "saw-1", "recipe": "saw", "n": 2}
+        code, why = r.http("/act/make", saw, ana.key)
+        assert code == 409 and "20, 32" in why["why"], (code, why)
+        code, why = r.http("/act/sell", {"id": "s", "good": "wood", "n": 1, "price": 5}, bob.key)
+        assert code == 409 and "32, 44" in why["why"] and bob.me()["receipts"] == [], (code, why)
+        # What the file ties to no place works anywhere.
+        assert bob.act("make", recipe="cook")[0] in (200, 202)
+        assert [r.http(f"/region/{x}/1")[1]["places"] for x in (0, 1)] == [[{"kind": "sawmill", "x": 20, "y": 32, "reach": 3}], [{"kind": "market", "x": 32, "y": 44, "reach": 5}]]
+        go(ana, 20, 30)
+        # The same id, which was refused only for the way, and once more after leaving.
+        assert ana.sure("/act/make", saw, ana.key)[0] in (200, 202)
+        go(ana, 32, 42), go(bob, 34, 44)
+        r.until(lambda: ana.goods() == {"wood": 6, "plank": 6}, "the planks")
+        said = ana.sure("/act/make", saw, ana.key)
+        assert said[0] == 200 and ana.goods() == {"wood": 6, "plank": 6}, (said, ana.goods())
+        assert ana.act("sell", good="plank", n=6, price=10)[0] == 202 and bob.act("buy", good="plank", n=2, price=10)[0] == 200
+        offer = ana.done[-1][1]["id"]
+        # A new life of the world has not forgotten who stands where. Without any world nobody trades here, but everybody can take back.
+        time.sleep(2.2)
+        r.kill_son("world")
+        assert bob.act("buy", good="plank", n=1, price=10)[0] == 200
+        last = r.son("world")
+        r.kill("world")
+        r.until(lambda: not pathlib.Path(f"/proc/{last}/cwd").exists(), "the end of the son", 5)
+        said = r.http("/act/buy", {"id": "b9", "good": "plank", "n": 1, "price": 10}, bob.key)
+        assert said[0] in (503, 504), said
+        assert ana.act("cancel", good="plank", order=offer)[0] == 200 and ana.goods() == {"wood": 6, "plank": 3}, (ana.done[-1], ana.goods())
+        # A program is not on the map, and answers for itself.
+        assert r.ask("bank", {"Do": {"who": "ana", "command": {"id": "p1", "act": "sell", "good": "plank", "n": 1, "price": 9}}})[0] == 202
+        r.audit()
+    with Realm("no_places", "bank", "gate") as r:
+        ana = Player(r, "ana")
+        assert ana.act("buy", good="wood", n=1, price=1)[0] == 202, "a game without places trades without a world"
+    return "planks only at a sawmill, trade only at the market, a no says where the next one is and leaves the id free, and a game without places needs no world to trade"
+
+
+ALL = (a_day, places, budgets, outsiders, strangers, killed, hangs, late_gifts, borders, races, void)
 
 if __name__ == "__main__":
     subprocess.run(["blood", "build", "taram.main", "-o", PROGRAM], cwd=HERE, check=True, stdout=subprocess.DEVNULL)
@@ -445,7 +628,7 @@ if __name__ == "__main__":
                 try: print(f"ok      {name}: {job.result()}", flush=True)
                 except Exception as e:
                     failed = True
-                    print(f"FAILED  {name}: {type(e).__name__}: {e}", flush=True)
+                    print(f"FAILED  {name}, line {[f.lineno for f in traceback.extract_tb(e.__traceback__) if f.filename == __file__]}: {type(e).__name__}: {e}", flush=True)
     finally:
         if "KEEP" in os.environ: print(WORK)
         else: shutil.rmtree(WORK, ignore_errors=True)

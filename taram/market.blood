@@ -63,6 +63,8 @@ priv fn Market.offer(mut m: Market, good: str, who: str, id: str, side: Side, n:
         left -= k
         m.last = there.price
         trades.push(Trade { n: k, price: there.price })
+        let (seller, buyer) = if buys { (there.who.clone(), who.clone()) } else { (who.clone(), there.who.clone()) }
+        fact(mut out, .Sold { good: good.clone(), n: k, price: there.price, seller, buyer })
         let goods: Vec<Stack> = [Stack { good: good.clone(), n: k }]
         let over = there.n == k
         let state: Fate = if over { .Done } else { .Working }

@@ -2,13 +2,16 @@
 ///
 /// ```text
 /// NATS requests ─▶ [asks] ──┐
-///                           ├─▶ inbox ─▶ [vault] ─▶ replies, MQTT
+///                           ├─▶ inbox ─▶ [vault] ─▶ replies, MQTT, news
 /// NATS stream ───▶ [finds] ─┘               └─▶ trades ─▶ [bars] ─▶ MQTT
 /// ```
 namespace taram
 
 const STREAM: str = "TARAM"
 const TELLER: str = "bank"
+pub const NEWS_STREAM: str = "TARAM_NEWS"
+/// Letters of news between two commands, so that many of them make nobody wait.
+const AT_ONCE: u64 = 8
 /// How long the bank waits for something to do. Then it looks whether something is due.
 const LOOK: u64 = 50_000_000
 /// How often old ids are forgotten.
@@ -21,6 +24,10 @@ struct Mine { coins: u64, goods: Vec<Stack>, making: u64, receipts: Vec<Receipt>
 
 fn mine(w: Wallet) -> Mine { Mine { coins: w.coins, goods: w.goods.clone(), making: w.making, receipts: w.receipts.clone() } }
 
+@derive(Eq, Show, std.Json)
+struct Purse { name: str, granted: u64, coins: u64 }
+fn purse(name: str, b: Budget) -> Purse { Purse { name: name.clone(), granted: b.granted, coins: b.coins } }
+
 /// How the command `id` of `who` stands, by its receipt.
 fn Vault.outcome(mut v: Vault, who: str, id: str) -> Reply needs { std.sys.Fs } fails { strigoi.Halt } {
     let w = v.wallet(who)? ?? Wallet {}
@@ -30,8 +37,8 @@ fn Vault.outcome(mut v: Vault, who: str, id: str) -> Reply needs { std.sys.Fs } 
 
 /// `from` says who chose the id: `f` a player who found something, `g` a program. Neither can use up those of the other.
 fn Vault.gift(mut v: Vault, x: Gift, from: str) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
-    if x.coins > 0 { v.say(TREASURY, "$from:${x.who}:${x.id}", .Reward { who: x.who.clone(), coins: x.coins })? }
-    for i in 0..x.goods.len() { v.say(wallet_of(x.who), "$from:$i:${x.id}", .Found { good: x.goods[i].good.clone(), n: x.goods[i].n })? }
+    if x.coins > 0 { v.say(if x.budget == "" { TREASURY } else { budget_of(x.budget) }, "$from:${x.who}:${x.id}", .Reward { who: x.who.clone(), coins: x.coins, id: x.id.clone() })? }
+    for i in 0..x.goods.len() { v.say(wallet_of(x.who), "$from:$i:${x.id}", .Found { good: x.goods[i].good.clone(), n: x.goods[i].n, given: from == "g" })? }
 }
 
 /// Does what somebody asks. The answer is only given once it is on disk.
@@ -44,7 +51,7 @@ fn Vault.answer(mut v: Vault, a: Ask) -> Reply needs { std.sys.Fs, std.sys.Clock
             let w = v.wallet(who)? ?? Wallet {}
             if w.claim == claim { yes(200, mine(w)) } else { no(409, "somebody has this name") }
         },
-        .Do { who, command } => {
+        .Do { who, command, seen } => {
             let .Some(w) = v.wallet(who)? else { return no(404, "join first") }
             // Every letter costs room on the disk for good, so none is sent for what is known already.
             if w.receipt(command.id).is_some() { return v.outcome(who, command.id)? }
@@ -53,6 +60,9 @@ fn Vault.answer(mut v: Vault, a: Ask) -> Reply needs { std.sys.Fs, std.sys.Clock
                 if !v.market(command.good)?.has(who, command.order) { return no(409, "there is no such offer any more") }
             } else if w.receipts.len() >= RECEIPTS && !w.receipts.any({ r => r.state != .Working }) { return no(409, "too much of yours is open: take something back first") }
             let letter = match command.letter(v.game, v.wagers) { .Ok(l) => l.clone(), .Err(why) => return why.clone() }
+            // After the receipt: who asks again how it went may have walked on. And before the letter, so that the id is still free.
+            let place = command.place(v.game)
+            if place != "" && seen is .Some(kind) && kind != place { return yes(WHERE_ARE_THEY, Bound { place }) }
             v.say(wallet_of(who), "c:${command.id}", letter)?
             v.outcome(who, command.id)?
         },
@@ -83,9 +93,26 @@ fn Vault.answer(mut v: Vault, a: Ask) -> Reply needs { std.sys.Fs, std.sys.Clock
         .Give { gift } => {
             if !is_gift(v.game, gift) { return no(400, "that is no gift") }
             if v.wallet(gift.who)?.is_none() { return no(404, "nobody has this name") }
+            if gift.budget != "" {
+                let b = v.budget(gift.budget)?
+                if b.granted == 0 { return no(404, "there is no such budget") }
+                // Before any letter, so that the same id still works when there is more in it.
+                if !b.can(gift.who, gift.id, gift.coins) { return no(409, "the budget has only ${b.coins} coins left") }
+            }
             v.gift(gift, "g")?
             yes(200, mine(v.wallet(gift.who)? ?? Wallet {}))
         },
+        .Fund { name, total } => {
+            if !is_name(name) || total == 0 || total > MOST_SUPPLY { return no(400, "a budget has a name in small letters, and some coins") }
+            let b = v.budget(name)?
+            if total > b.granted {
+                let more = total - b.granted
+                if v.treasury()?.coins < more { return no(409, "the treasury does not have that much") }
+                v.say(TREASURY, "b:$name:${b.granted}:$total", .Grant { budget: name.clone(), coins: more })?
+            }
+            yes(200, purse(name, v.budget(name)?))
+        },
+        .Budget { name } => { let b = v.budget(name)?; if b.granted == 0 { no(404, "there is no such budget") } else { yes(200, purse(name, b)) } },
         .Charge { who, id, coins, goods } => {
             if !is_gift(v.game, Gift { who: who.clone(), id: id.clone(), coins, goods: goods.clone() }) || !is_id(id) { return no(400, "that is no charge") }
             if v.wallet(who)?.is_none() { return no(404, "nobody has this name") }
@@ -136,6 +163,19 @@ fn asks(c: vircolac.nats.Client, inbox: std.sync.Channel<Job>) needs { std.sys.S
     c.unsubscribe(move sub)
 }
 
+/// The stream for the news. Programs read at their own pace. Whoever was away for longer than a week has missed something, and sees it by the
+/// numbers.
+fn press(js: vircolac.nats.JetStream, c: vircolac.nats.Client) needs { std.tasks.Tasks } fails { vircolac.nats.Error } {
+    let _there = js.create_stream(c, vircolac.nats.StreamConfig { name: NEWS_STREAM, subjects: ["$NEWS_ROOT.*"], max_age: .Some(std.time.seconds(7 * 86400)), max_bytes: .Some(1_000_000_000) })?
+}
+
+/// Hands facts to the stream, and is only content when all of them are in it.
+fn tell_all(js: vircolac.nats.JetStream, c: vircolac.nats.Client, all: Vec<News>) -> bool needs { std.tasks.Tasks, std.sys.Stdio } {
+    let out: Vec<vircolac.nats.NewMessage> = [vircolac.nats.NewMessage { subject: "$NEWS_ROOT.${x.fact.kind()}", payload: std.bytes.of_str(std.json.encode(x)), id: .Some("${x.n}-${x.at}") } for x in all]
+    for r in js.publish_all(c, out) { if r is .Err(e) { std.sys.Stdio.eprintln("bank: the news: $e"); let _next_time = try press(js, c); return false } }
+    true
+}
+
 /// Whoever puts gifts into the stream makes sure that it is there.
 fn ready(js: vircolac.nats.JetStream, c: vircolac.nats.Client) needs { std.tasks.Tasks } fails { vircolac.nats.Error } {
     let _there = js.create_stream(c, vircolac.nats.StreamConfig { name: STREAM, subjects: [FOUND], retention: .WorkQueue, max_message_size: .Some(4096) })?
@@ -157,9 +197,12 @@ fn finds(c: vircolac.nats.Client, inbox: std.sync.Channel<Job>) needs { std.task
 
 /// The loop of the vault. Ends only when the bank cannot go on, or is asked to stop.
 fn counter(mut v: Vault, c: vircolac.nats.Client, inbox: std.sync.Channel<Job>, news: std.sync.Channel<kvisl.Stamped<Sold>>, signals: std.sys.SignalWatcher) -> u8
-    needs { Hall, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals } fails { strigoi.Halt }
+    needs { Hall, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals } fails { strigoi.Halt }
 {
     let tidied = std.sync.wait_clock_ns()
+    let js = vircolac.nats.JetStream { limit: std.time.seconds(1) }
+    // When to try the news again. The bank goes on without them.
+    let again: u64 = 0
     while !(c.status() is .Stopped(_)) {
         if asked_to_stop(signals) { return 0 }
         // Not in the first hour: a gift that waited for us through a long absence has to meet its old id.
@@ -168,7 +211,7 @@ fn counter(mut v: Vault, c: vircolac.nats.Client, inbox: std.sync.Channel<Job>, 
             tidied = std.sync.wait_clock_ns()
         }
         if Hall.stuck() is .Some(who) { std.sys.Stdio.eprintln("bank: $who hangs") } else { draculea.beat() }
-        match move inbox.recv_timeout(LOOK) {
+        match move inbox.recv_timeout(if v.has_news() && std.sync.wait_clock_ns() >= again { 0 } else { LOOK }) {
             .Ok(.Asked(m)) => {
                 let r = match (try std.json.decode_bytes<Ask>(m.payload)) { .Ok(a) => v.answer(a)?, .Err(_) => no(400, "the bank does not understand") }
                 // If this is lost, they ask again with the same id.
@@ -176,7 +219,7 @@ fn counter(mut v: Vault, c: vircolac.nats.Client, inbox: std.sync.Channel<Job>, 
             },
             .Ok(.Found(d)) => {
                 match (try std.json.decode_bytes<Gift>(d.message.payload)) {
-                    .Ok(x) if is_gift(v.game, x) => { v.gift(x, "f")?; let _told = try d.ack(c) },
+                    .Ok(x) if is_gift(v.game, x) && x.budget == "" => { v.gift(x, "f")?; let _told = try d.ack(c) },
                     _ => { std.sys.Stdio.eprintln("bank: a gift that makes no sense"); let _told = try d.reject(c, "no gift") },
                 }
             },
@@ -184,6 +227,7 @@ fn counter(mut v: Vault, c: vircolac.nats.Client, inbox: std.sync.Channel<Job>, 
         }
         v.settle()?
         v.show(news)?
+        if std.sync.wait_clock_ns() >= again && !v.tell_news(AT_ONCE, { all => tell_all(js, c, all) })? { again = std.sync.wait_clock_ns() + 5 * skeyti.SECOND }
     }
     std.sys.Stdio.eprintln("bank: no line to NATS any more")
     1
@@ -216,6 +260,7 @@ fn bank(at: skeyti.Place, url: str, dir: str, move game: Game, signals: std.sys.
                     defer c.close(move io)
                     let js = vircolac.nats.JetStream { limit: std.time.seconds(2) }
                     ready(js, c)?
+                    press(js, c)?
                     js.create_consumer(c, STREAM, vircolac.nats.ConsumerConfig { name: TELLER, ack_wait: .Some(std.time.seconds(10)) })?
                     let asking = fork { asks(c, inbox) }
                     let finding = fork { finds(c, inbox) }

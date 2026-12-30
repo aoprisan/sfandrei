@@ -17,14 +17,19 @@ pub linear struct Vault {
     pub trades: Vec<(str, Trade)>,
     /// Actors whose state has changed since somebody last took them.
     pub changed: Vec<str>,
+    /// Whether facts wait to be told.
+    priv unheard: bool,
 }
+
+/// The news could not be handed on. They stay where they are.
+pub struct Unheard {}
 
 /// How many wagers are listed.
 pub const LISTED: u64 = 40
 
 /// Opens the bank, and finishes what its last life left on the way.
 pub fn Vault.open(dir: str, move game: Game) -> Vault needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
-    let v = Vault { crypt: strigoi.Crypt.open(dir)?, game: move game, ready: [], timers: [], wagers: [], trades: [], changed: [] }
+    let v = Vault { crypt: strigoi.Crypt.open(dir)?, game: move game, ready: [], timers: [], wagers: [], trades: [], changed: [], unheard: false }
     errdefer { Vault.drop(move v) }
     let old: Vec<(i64, str)> = []
     for t in v.crypt.tombs()? {
@@ -34,6 +39,7 @@ pub fn Vault.open(dir: str, move game: Game) -> Vault needs { std.sys.Fs, std.sy
             let due = if v.crypt.look<Wager>(t.name)? is .Some(w) { w.closes } else { 0 }
             old.push((due, t.name[2..t.name.len()].clone()))
         }
+        if t.name == NEWS { v.unheard = t.waiting > 0; continue }
         if t.waiting > 0 { v.ready.push(t.name.clone()) }
     }
     old.sort_by_key({ o => o.0 })
@@ -81,30 +87,54 @@ priv fn Vault.wake(mut v: Vault, name: str) -> bool needs { std.sys.Fs, std.sys.
     let out: Vec<Post> = []
     let g = v.game.clone()
     let woke = if name == TREASURY {
-        v.crypt.wake(name, Treasury {}) { n, s: Treasury, l: Letter => let t = s; t.hear(l, mut out); send_all(mut n, out); t }?
+        v.crypt.wake(name, Treasury {}) { n, s: Treasury, l: Letter => let t = s; t.hear(l, mut out); send_all(mut n, out, now); t }?
     } else if name.starts_with("p.") {
-        v.crypt.wake(name, Wallet {}) { n, s: Wallet, l: Letter => let w = s.clone(); w.hear(g, key, l, now, mut out); send_all(mut n, out); w }?
+        v.crypt.wake(name, Wallet {}) { n, s: Wallet, l: Letter => let w = s.clone(); w.hear(g, key, l, now, mut out); send_all(mut n, out, now); w }?
     } else if name.starts_with("m.") {
         let trades: Vec<Trade> = []
-        let woke = v.crypt.wake(name, Market {}) { n, s: Market, l: Letter => let m = s.clone(); m.hear(key, l, mut out, mut trades); send_all(mut n, out); m }?
+        let woke = v.crypt.wake(name, Market {}) { n, s: Market, l: Letter => let m = s.clone(); m.hear(key, l, mut out, mut trades); send_all(mut n, out, now); m }?
         for t in trades { v.trades.push((key.clone(), t)) }
         woke
+    } else if name.starts_with("b.") {
+        v.crypt.wake(name, Budget {}) { n, s: Budget, l: Letter => let b = s.clone(); b.hear(key, l, mut out); send_all(mut n, out, now); b }?
     } else {
-        v.crypt.wake(name, Wager {}) { n, s: Wager, l: Letter => let w = s.clone(); w.hear(key, g.rake, l, now, mut out); send_all(mut n, out); w }?
+        v.crypt.wake(name, Wager {}) { n, s: Wager, l: Letter => let w = s.clone(); w.hear(key, g.rake, l, now, mut out); send_all(mut n, out, now); w }?
     }
     // What was told is in the mailboxes only now.
-    for p in out { if p.at is .None { v.ready.push(p.to.clone()) } }
+    for p in out { if p.to == NEWS { v.unheard = true } else if p.at is .None { v.ready.push(p.to.clone()) } }
     woke
 }
 
-priv fn send_all(mut n: strigoi.Night, out: Vec<Post>) {
-    for p in out { match p.at { .None => n.tell(p.to, p.letter), .Some(at) => n.tell_at(p.to, std.time.Timestamp { ns: at }, p.letter) } }
+priv fn send_all(mut n: strigoi.Night, out: Vec<Post>, now: i64) {
+    if report(out, now) is .Some(l) { n.tell(NEWS, l) }
+    for p in out { if p.to == NEWS { continue }; match p.at { .None => n.tell(p.to, p.letter), .Some(at) => n.tell_at(p.to, std.time.Timestamp { ns: at }, p.letter) } }
+}
+
+pub fn Vault.has_news(v: Vault) -> bool { v.unheard }
+
+/// Hands on the facts of `most` letters, oldest first. A letter is over when `tell` says that they have arrived, so after a crash some are
+/// told again, with the same numbers. False if some could not be told: they wait.
+pub fn Vault.tell_news(mut v: Vault, most: u64, tell: (Vec<News>) -> bool) -> bool needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    for _i in 0..most {
+        if !v.unheard { return true }
+        v.unheard = v.crypt.wake(NEWS, Press {}) { _n, s: Press, l: Letter =>
+            let p = s
+            if l is .Report { at, facts } {
+                if !tell(p.number(at, facts)) { fail Unheard {} }
+                p.told += facts.len()
+            }
+            p
+        } catch { Unheard { .. } => return false, h => fail h }
+    }
+    true
 }
 
 /// The wallet of `who`, if somebody has that name.
 pub fn Vault.wallet(mut v: Vault, who: str) -> Option<Wallet> needs { std.sys.Fs } fails { strigoi.Halt } {
     match v.crypt.look<Wallet>(wallet_of(who))? { .Some(w) => if w.claim == "" { .None } else { .Some(w.clone()) }, .None => .None }
 }
+pub fn Vault.treasury(mut v: Vault) -> Treasury needs { std.sys.Fs } fails { strigoi.Halt } { v.crypt.look<Treasury>(TREASURY)? ?? Treasury {} }
+pub fn Vault.budget(mut v: Vault, name: str) -> Budget needs { std.sys.Fs } fails { strigoi.Halt } { v.crypt.look<Budget>(budget_of(name))? ?? Budget {} }
 pub fn Vault.market(mut v: Vault, good: str) -> Market needs { std.sys.Fs } fails { strigoi.Halt } { v.crypt.look<Market>(market_of(good))? ?? Market {} }
 pub fn Vault.wager(mut v: Vault, id: str) -> Option<Wager> needs { std.sys.Fs } fails { strigoi.Halt } { v.crypt.look<Wager>(wager_of(id))? }
 
@@ -126,6 +156,8 @@ pub fn Vault.audit(mut v: Vault) -> Audit needs { std.sys.Fs, std.sys.Clock } fa
         if !t.staked.is_empty() { aside.push("letters of ${t.name} are set aside") }
         if t.name == TREASURY { if v.crypt.look<Treasury>(t.name)? is .Some(s) { c.treasury(s) } }
         else if t.name.starts_with("p.") { if v.crypt.look<Wallet>(t.name)? is .Some(s) { c.wallet(s) } }
+        else if t.name == NEWS { continue }
+        else if t.name.starts_with("b.") { if v.crypt.look<Budget>(t.name)? is .Some(s) { c.budget(s) } }
         else if t.name.starts_with("m.") { let good = t.name[2..t.name.len()].clone(); if v.crypt.look<Market>(t.name)? is .Some(s) { c.market(good, s) } }
         else { if v.crypt.look<Wager>(t.name)? is .Some(s) { c.wager(s) } }
     }

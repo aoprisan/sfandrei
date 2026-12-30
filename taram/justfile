@@ -16,6 +16,10 @@ realm *names:
 show:
     tools/show.py
 
+# How much one bank can take, on this machine; needs mosquitto and nats-server
+load:
+    tools/load.py 4
+
 # Trains the derby's model again; needs lightgbm and numpy
 train:
     python3 model/train.py

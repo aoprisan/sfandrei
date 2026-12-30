@@ -4,14 +4,14 @@ A backend for open-world games: a map that many players share, goods that grow a
 
 The name: *tărâm*, the other realm, where people in Romanian fairy tales end up when they go down the wrong well.
 
-It is a platform and no game. How big the map is, what grows, what can be made of it and how much money there is are in a [game file](games/meadow.json). Whatever does not fit into a file is a program next to the platform, like the races in `derby.blood`. The game itself is kept as small as possible: walk, gather, make, trade, bet.
+It is a platform and no game. How big the map is, what grows, what can be made of it and how much money there is are in a [game file](games/meadow.json). Whatever does not fit into a file is a program next to the platform, like the races in `derby.blood` and the merchant in `merchant.blood`. The game itself is kept as small as possible: walk, gather, make, trade, bet.
 
 It is a sample on a pre-alpha language. **Coins are play money**: nothing here buys them or pays them out, and wagers with real money would need a licence and a lot more than this.
 
 ## The first minutes
 
 ```sh
-just show     # everything with three pretend players, and what to type to join them
+just show     # everything with three pretend players and a merchant, and what to type to join them
 just realm    # the same with crashes, checked by a script, in about a minute
 ```
 
@@ -32,15 +32,15 @@ curl -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"i
 | `POST /act/cancel` | `good`, `order`: the id of the offer |
 | `POST /act/bet` | `wager`, `pick` (from 0), `stake` |
 | `GET /me` | coins, goods, and how the last 64 commands went |
-| `GET /region/X/Y`, `/market/GOOD`, `/wagers` | what everybody may see, without a key |
+| `GET /region/X/Y` (with its places), `/market/GOOD`, `/wagers` | what everybody may see, without a key |
 
-**Every command but `walk` has an `id` that you choose. After 503, 504 or no answer at all, send the same again:** it happens once. An id is good for a week. After 429 you were too fast: a player has 4 commands a second that are written down, and 20 others. `200` is done, `202` under way, `409` refused, and `/me` tells how it ended.
+**Every command but `walk` has an `id` that you choose. After 503, 504 or no answer at all, send the same again:** it happens once. An id is good for a week. After 429 you were too fast: a player has 4 commands a second that are written down, and 20 others. `200` is done, `202` under way, `409` refused, and `/me` tells how it ended. If it was refused only because you are at the wrong place, the answer says where the next one is, and the same id still works there.
 
 The same news comes over MQTT, always as the whole state of a topic and retained: `taram/land/X/Y`, `taram/market/GOOD`, `taram/bar/GOOD` (prices in spans of 10 seconds), `taram/wager/ID`. Nothing comes in that way.
 
 ## Your own game
 
-1. Write a game file. `taram` says what is wrong with it.
+1. Write a game file. `taram` says what is wrong with it. [`valley.json`](games/valley.json) is a second one, with **places**: planks are made only at a sawmill and traded only at the market. `at` in a recipe and `market` name the kind of place, and there may be several of a kind. Without them everything goes anywhere, as in the meadow.
 2. For everything else write a program in any language that can speak NATS. It sends JSON to `taram.bank` and `taram.world`, as [`words.blood`](words.blood) describes, and `taram ask` does the same from a shell:
 
 ```sh
@@ -50,7 +50,28 @@ taram ask $NATS bank '{"Charge": {"who": "ana", "id": "toll-9", "coins": 5, "goo
 taram ask $NATS bank '"Audit"'
 ```
 
-`Open` and `Result` run a wager, `Go`, `Remove`, `Where` and `See` are for the world. Gifts and charges have an id as well, and count once.
+`Open` and `Result` run a wager, `Go`, `Remove`, `Where` and `See` are for the world. Gifts and charges have an id as well, and count once within a week.
+
+**A budget** keeps a program with a bug from giving away the treasury. `Fund` says how much the treasury has put in all in all, so the same again changes nothing, and a `Give` with a budget is refused when there is not enough left:
+
+```sh
+taram ask $NATS bank '{"Fund": {"name": "quests", "total": 5000}}'
+taram ask $NATS bank '{"Give": {"gift": {"who": "ana", "id": "quest-1", "coins": 50, "goods": [], "budget": "quests"}}}'
+```
+
+Without a budget the coins still come out of the treasury, as before.
+
+**The news** tells programs what happened in the bank: who joined, found, made, sold, staked or won something, and what programs gave and took. It is the JetStream stream `TARAM_NEWS`, with a subject for each kind, such as `taram.news.sold`. Read it with a durable consumer of your own:
+
+```json
+{"n":118,"at":1798630000000,"fact":{"Sold":{"good":"plank","n":4,"price":10,"seller":"ana","buyer":"bob"}}}
+```
+
+- **No fact gets lost and none is made up**: each is written in one go with the change that it tells of, and waits on the bank's disk until the stream has it. The stream keeps a week, and at most 1 GB.
+- `n` counts all facts without a gap. After a crash one may come again, with the same `n`. So use it, or something in the fact, as the id of whatever you do because of it, and nothing happens twice. [`merchant.blood`](merchant.blood) does it like that.
+- What happens on the map is not in it, except what was gathered.
+
+**The merchant** always buys and sells, by [its file](games/stall.json), so that the first player finds a market. The more it has of a good, the less it pays, and nobody can earn anything by selling to it and buying back. Whoever sells it something gets a small present, once a week. It has a budget like every other program, and can go broke. New wares belong at the end of the file: its offers go by the place in the list.
 
 ## The programs
 
@@ -58,10 +79,10 @@ taram ask $NATS bank '"Audit"'
 players ─HTTP─▶ gate ─NATS─▶ world ──JetStream──▶ bank
    ▲             │                                 ▲
    │             └────────────NATS─────────────────┤
-   └──────MQTT◀── world, bank                derby ┘
+   └──────MQTT◀── world, bank      derby, merchant ┘   bank ──JetStream──▶ news for programs
 ```
 
-- **bank** has everything of value, alone. **world** has the map. **gate** asks who somebody is, and keeps nothing but one secret. **derby** is a game's own program, and uses nothing that another one could not use.
+- **bank** has everything of value, alone. **world** has the map. **gate** asks who somebody is, and keeps nothing but one secret. **derby** and **merchant** are a game's own programs, and use nothing that another one could not use.
 - Each runs under a father who starts it again when it crashes or hangs, and gives up at the sixth death within a minute.
 
 | Library | Here |
@@ -69,7 +90,7 @@ players ─HTTP─▶ gate ─NATS─▶ world ──JetStream──▶ bank
 | strigoi | Wallets, markets and wagers are undead actors, so a letter with coins in it is delivered once, whoever dies when |
 | leikari | An actor for each region of the map |
 | draculea | The fathers |
-| vircolac | Requests between the programs, and a stream for what was gathered while the bank is away |
+| vircolac | Requests between the programs, a stream for what was gathered while the bank is away, and one for the news |
 | skeyti | News for the players over MQTT |
 | kvisl | Trades into bars |
 | transilvania | How likely each beast is to win, as a hint for those who bet |
@@ -79,8 +100,11 @@ players ─HTTP─▶ gate ─NATS─▶ world ──JetStream──▶ bank
 
 `just realm` starts the real programs with real servers for each of these:
 
-- **The money adds up.** 24 players do whatever they like while bank, world, gate and derby are killed 14 times. After every death, and at the end, all coins in wallets, markets, wagers and the treasury are as many as there were at the start, and of each good there is as much as was made less what was used up.
+- **The money adds up.** 24 players do whatever they like while all five programs are killed, 17 times in all. After every death, and at the end, all coins in wallets, markets, wagers and the treasury are as many as there were at the start, and of each good there is as much as was made less what was used up.
 - **A command that is sent again does nothing again.** At the end of that run the last ones are all sent a second time, and no wallet changes.
+- **The news tells the same story as the wallets.** After that run its numbers have no gap, and each player has as much stone as the news says. Everybody who sold something to the merchant was greeted once, whoever died when.
+- In a game with places nobody makes or trades anything elsewhere, and a new life of the world has not forgotten who stands where. Whatever is tied to no place works without the world.
+- A budget pays what is in it and no coin more. If the stream is gone, the bank goes on, and the news waits for a new one.
 - What was picked while the bank is away waits, through a crash of NATS as well, and comes in once.
 - A program that hangs is replaced, after 5 seconds.
 - A walk crosses the map, and a world that dies on the way throws nobody back by more than its last 2 seconds.
@@ -94,24 +118,39 @@ Money rules that a player may want to know: an offer is paid when it is made, an
 
 ## What is missing
 
-- **One machine, one bank.** The bank does one thing after the other and writes each to disk. Nobody measured how many players that is enough for.
+- **One machine, one bank.** The bank does one thing after the other and writes each to disk. See below for how much that is.
 - **Whoever reaches the NATS server is master of the realm.** Keep it on 127.0.0.1 or give it accounts. `tools/mosquitto.acl` lets players listen to MQTT and nothing else; without it they could publish lies there.
 - **No TLS.** The gate listens on 127.0.0.1 only. Something in front of it has to do that, and to limit single addresses.
 - **A key cannot be changed or taken away**, except all of them at once with a new secret. A new secret also makes all claims void, so everybody would lose their name.
 - **Somebody can come as many players.** All newcomers together are held to 2 a second, and what they get for a welcome comes out of a treasury that ends. A game that minds sets `welcome` to 0.
-- **The bank's folder grows.** One run had 40 MB after about 8000 commands. Ids are forgotten after a week, old wagers and players never, and nobody measured what the folder comes to in the end.
+- **The bank's folder grows**, by 3 to 7 KB for each command that is written down. Ids are forgotten after a week, old wagers and players never, and nobody measured what the folder comes to in the end.
 - **Many false players can still be a nuisance.** They can fill a wager, which takes 500 bets, and crowd the place where newcomers begin, which takes 500 bodies. It costs them stakes, and gives them nothing.
 - **Where everybody stands is worth less than money**: it is written every 2 seconds, and what a patch had left can be up to that old after a crash.
+- **A place counts only for players.** Programs speak to the bank directly, so a merchant trades from nowhere. And only the moment of the command counts: an offer stays in the book when its owner walks away.
 - A map without walls: everybody walks straight ahead, and through everybody else.
 - MQTT without TLS, so a password for it goes only to a server on this machine.
 - The derby's model has learned from races that a script made up by the same rules. It shows that a model fits in, not that it knows anything about beasts.
 - Out of scope: a client, fighting, chat, matchmaking.
 
+## How much one bank can take
+
+Measured with `just load` on a shared virtual machine with 4 cores, where an fsync takes about 0.1 ms: 500 players who trade, make and take back, sent straight to the bank. Release build, 4 seconds each, three runs of 0.9.0 and two of 0.8.0 in turns.
+
+| Commands on their way at once | 0.8.0, without news | 0.9.0 |
+|---|---|---|
+| 1 | 569 to 576 a second | 423 to 476 a second, half within about 2 ms |
+| 8 | 417 to 443 | 296 to 346, half within 22 to 27 ms |
+| 32 | 393 to 472 | 245 to 281, half within 110 to 130 ms |
+
+So the news costs a sixth to nearly a half, and most of that is one more write for each of its letters. The player has the answer before that. By these numbers, a bank would be busy with some 1200 players who each do something every 5 seconds. That is arithmetic, not a test: gate and world were not part of it, and another disk gives other numbers.
+
+A wager with 3000 bets is paid out in about 0.2 seconds, and nobody else is served meanwhile.
+
 ## Files
 
-- Pure: `game.blood` (the game file), `letters.blood` (what actors of the bank say to each other), `wallet.blood`, `market.blood`, `wager.blood`, `audit.blood`; `region.blood` and `atlas.blood` (the map); `words.blood` (what goes over NATS), `shown.blood` (over MQTT); `race.blood` (rules of the races).
-- `vault.blood`: the bank on disk. `bank.blood`, `world.blood`, `gate.blood`, `derby.blood`: the programs. `herald.blood`: MQTT, with `outbox.blood` from sfandrei. `father.blood` and `pulse.blood`: as in usturoi.
-- `tools/realm.py`: the checks. `tools/show.py`: the realm to look at. `model/train.py` makes the model and LightGBM's own answers; do not edit those by hand.
+- Pure: `game.blood` (the game file), `letters.blood` (what actors of the bank say to each other), `wallet.blood`, `market.blood`, `wager.blood`, `budget.blood`, `audit.blood`; `news.blood` (what happened); `region.blood` and `atlas.blood` (the map); `words.blood` (what goes over NATS), `shown.blood` (over MQTT); `race.blood` (rules of the races); `stall.blood` (the merchant's prices).
+- `vault.blood`: the bank on disk. `bank.blood`, `world.blood`, `gate.blood`, `derby.blood`, `merchant.blood`: the programs. `herald.blood`: MQTT, with `outbox.blood` from sfandrei. `father.blood` and `pulse.blood`: as in usturoi.
+- `tools/realm.py`: the checks. `tools/show.py`: the realm to look at. `tools/load.py`: how much the bank can take. `model/train.py` makes the model and LightGBM's own answers; do not edit those by hand.
 - [`DESIGN.md`](DESIGN.md): why it is built like this.
 
 It is a package of its own, with its own `package.lock`, so sfandrei does not depend on anything here.

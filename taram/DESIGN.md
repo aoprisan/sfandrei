@@ -4,7 +4,7 @@ The README says what it does. This is about the decisions, and what was thrown a
 
 ## Value moves only inside letters
 
-Every holder of value is an undead actor of strigoi with a small state: `p.NAME` (wallet), `m.GOOD` (order book), `w.ID` (wager), and `treasury`. A wallet that pays takes the coins out of its state and puts them into the letter, and strigoi writes both in one go. So there is no moment in which something is in two places or in none, and no transaction over two accounts is needed.
+Every holder of value is an undead actor of strigoi with a small state: `p.NAME` (wallet), `m.GOOD` (order book), `w.ID` (wager), `b.NAME` (budget), and `treasury`. A wallet that pays takes the coins out of its state and puts them into the letter, and strigoi writes both in one go. So there is no moment in which something is in two places or in none, and no transaction over two accounts is needed.
 
 - A letter from outside has an id, and an actor takes each id once. Ids belong to the recipient, so all commands of a player go through the player's own wallet, also those for a market or a wager. They begin with `c:` if a player chose them, `g:` for gifts and `k:` for charges, so nobody can use up the ids of somebody else.
 - **No letter may ever fail.** strigoi keeps a letter that fails, and the actor would be stuck with it for good. So whatever does not fit is refused, and the value goes back with the refusal.
@@ -21,6 +21,27 @@ All coins are in the treasury at the start. Welcome and rewards come out of it, 
 An open offer has its value in the book. That costs a player some freedom, and in return no trade can fail for want of money.
 
 Bets are a pool. Fixed odds would need somebody who takes the risk, and a bank that can go broke. Betting is closed by the clock of the bank, not by the program that runs the event, and a result before that is refused. The first result counts.
+
+## The news
+
+A program that is told of a sale after the bank has written it down can miss it: the bank may die in between. One that is told before may hear of something that never happened. So a fact is a letter to the actor `news`, in the same write as the change. That actor publishes, waits until the stream has it, and only then is the letter over. If it dies in between, the same letter goes out again with the same numbers.
+
+- The facts of one change share one letter, because each letter is a write of its own.
+- News goes out after the answer, a few letters at a time. If the stream does not take it, the bank tries again after 5 seconds and serves everybody meanwhile.
+- **It costs throughput**, see the README. Cheaper ways were a stream that may lose something, or numbers for each actor instead of one row for all. The first would have made every quest program ask the bank again, and the second would have made it hard to see that something is missing.
+- The stream's own check for doubles covers two minutes. That is why the number is in the message.
+
+## Budgets
+
+`Fund` names the total and not what to add. Ids are forgotten after a week, and a program that funds itself at every start would else get more each week. For the same reason the merchant takes its first goods only if its wallet has never done anything, and the id of its present has the week of the sale in it.
+
+A reward that a budget cannot pay is refused before there is a letter, so the same id works once there is more in it. It is never paid in part.
+
+## The merchant's price
+
+It pays what a thing will be worth to it when a whole lot more is on the shelf, and asks what it was worth with a whole lot less, and a coin on top. So its own price never moves past what somebody has just paid, and going back and forth cannot earn anything. A plain spread around a price that moves does not have this property: whoever sells enough to push the price down buys back for less.
+
+It takes its offers back and makes new ones after each sale. What it has is in its wallet and what it offers in its receipts, so it keeps nothing, and a new life takes over the offers of the last.
 
 ## The map
 
@@ -39,6 +60,16 @@ Players and programs speak to the bank in the same words, and only some of them 
 ## The gate's limit is fixed
 
 usturoi found no gain in a limit that follows latency. Here nobody tried, so it is the simpler one. Places are kept for money, because a player who cannot walk waits, and one whose bet does not come through before the close is wronged.
+
+## Places
+
+The bank has the rules and does not know where anybody is. The world knows that and nothing of money. So the gate goes between them: it brings the command to the bank, the bank says that it belongs to a sawmill, the world says whether the player is at one, and the gate brings the command again with that. Two more questions, but only for what is tied to a place. Asking the world first would have been simpler, and nobody could have traded anywhere without it.
+
+The bank looks for the receipt before the place, or somebody who asks again after walking on would hear a no for what was done. It looks at the place before it writes a letter, so a no for the way leaves the id free.
+
+## A wager is paid with one letter for each player
+
+It was one for each bet, up to 10,000 of them. Measured, 3000 took more than a second, so a full wager would have come close to the 5 seconds after which the father takes a bank for dead.
 
 ## What a second opinion changed
 

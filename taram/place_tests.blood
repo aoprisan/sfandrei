@@ -1,0 +1,47 @@
+/// Things that can only be done at certain places.
+namespace taram
+
+fn placed_game() -> Game {
+    let g = small_game()
+    g.places = [Place { kind: "mill", x: 1, y: 1, reach: 2 }, Place { kind: "mill", x: 14, y: 14, reach: 1 }, Place { kind: "square", x: 8, y: 2, reach: 3 }]
+    g.recipes[0].at = "mill"
+    g.market = "square"
+    g
+}
+
+test "a place is where its reach ends, and not further" {
+    let g = placed_game()
+    assert g.wrong().is_none()
+    for (x, y, there) in [(1u64, 1u64, true), (3, 1, true), (4, 1, false), (3, 2, false), (14, 13, true), (13, 13, false)] {
+        assert (g.stands_at("mill", milli(x), milli(y)).status == 200) == there
+    }
+    assert g.stands_at("mill", milli(12), milli(12)).json.contains("14, 14")
+    assert g.stands_at("castle", 0, 0).status == 404
+    assert g.stands_at("mill", milli(4095), 0).status == 409
+}
+
+test "a game with places that are not there is refused" {
+    let a = placed_game(); a.market = "harbour"
+    let b = placed_game(); b.recipes[0].at = "harbour"
+    let c = placed_game(); c.places[0].x = 16
+    let d = placed_game(); d.places[0].reach = 0
+    for g in [a, b, c, d] { assert g.wrong().is_some() }
+}
+
+test "only trade and what a recipe says belong to a place" {
+    let g = placed_game()
+    for (act, place) in [("buy", "square"), ("sell", "square"), ("make", "mill"), ("cancel", ""), ("bet", ""), ("gather", "")] {
+        assert Command { act: act.clone(), recipe: "saw", good: "wood" }.place(g) == place
+    }
+    assert Command { act: "make", recipe: "none" }.place(g) == ""
+    assert Command { act: "buy" }.place(small_game()) == ""
+}
+
+test "who sleeps or never came still stands somewhere" {
+    let g = placed_game()
+    let a = Atlas.new(g)
+    assert a.stands(g, "ana") == (milli(1), milli(1))
+    let _i = a.wake(g, "ana")
+    a.asleep.put("ben", Body { x: 5, y: 6, ..newcomer(g, "ben") })
+    assert a.stands(g, "ana") == (milli(1), milli(1)) && a.stands(g, "ben") == (5, 6)
+}

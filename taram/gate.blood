@@ -96,6 +96,17 @@ fn ask(c: vircolac.nats.Client, subject: str, what: str, wait: std.time.Duration
     std.json.decode_bytes<Reply>(m.payload) catch { std.json.Bad { .. } => no(502, "an answer that makes no sense") }
 }
 
+/// Brings a command to the bank. If the bank says that it belongs to a certain place, the world has to have seen the player there. So a command
+/// that can be given anywhere needs no world.
+fn bring(c: vircolac.nats.Client, who: str, command: Command) -> Reply needs { std.tasks.Tasks, std.sys.Stdio } {
+    let r = ask(c, BANK, std.json.encode(Ask.Do { who: who.clone(), command: command.clone(), seen: .Some("") }), wait())
+    if r.status != WHERE_ARE_THEY { return r }
+    let b = std.json.decode_bytes<Bound>(std.bytes.of_str(r.json)) catch { std.json.Bad { .. } => return no(502, "an answer that makes no sense") }
+    let there = ask(c, WORLD, std.json.encode(Wish.At { who: who.clone(), kind: b.place.clone() }), wait())
+    if there.status != 200 { return there }
+    ask(c, BANK, std.json.encode(Ask.Do { who: who.clone(), command: command.clone(), seen: .Some(b.place) }), wait())
+}
+
 fn said(r: Reply) -> http.Response {
     let code = if r.status >= 200 && r.status < 600 { r.status.to_u16() } else { 502 }
     let a = http.Response.text(code, r.json.clone()).with_content_type("application/json").with_header("cache-control", "no-store")
@@ -138,7 +149,7 @@ layer Doors(c: vircolac.nats.Client, secret: str, ledger: std.sync.Mutex<Ledger>
         let sent = std.json.decode_bytes<Command>(req.body_bytes()) catch { std.json.Bad { .. } => return .Reply(said(no(400, "that is no command"))) }
         // The path says what it is, because the limiter goes by it.
         let command = Command { act, ..sent.clone() }
-        let r = if command.is_worldly() { ask(c, WORLD, std.json.encode(Wish.Do { who, command }), wait()) } else { ask(c, BANK, std.json.encode(Ask.Do { who, command }), wait()) }
+        let r = if command.is_worldly() { ask(c, WORLD, std.json.encode(Wish.Do { who, command }), wait()) } else { bring(c, who, command) }
         .Reply(said(r))
     }
 }

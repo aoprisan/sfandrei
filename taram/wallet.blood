@@ -40,18 +40,21 @@ priv fn fits(n: u64) -> bool { n > 0 && n <= MOST }
 /// Hands the wallet of `who` one letter.
 pub fn Wallet.hear(mut w: Wallet, g: Game, who: str, l: Letter, now: i64, mut out: Vec<Post>) {
     match l {
-        .Join { claim } => if w.claim == "" { w.claim = claim.clone(); post(mut out, TREASURY, .Welcome { who: who.clone(), coins: g.welcome }) },
-        .Found { good, n } => if g.has_good(good) && fits(n) {
+        .Join { claim } => if w.claim == "" { w.claim = claim.clone(); post(mut out, TREASURY, .Welcome { who: who.clone(), coins: g.welcome }); fact(mut out, .Joined { who: who.clone() }) },
+        .Found { good, n, given } => if g.has_good(good) && fits(n) {
             add(mut w.goods, good, n)
             add(mut w.made, good, n)
+            fact(mut out, if given { .Given { who: who.clone(), good: good.clone(), n } } else { .Found { who: who.clone(), good: good.clone(), n } })
         },
         .Take { coins, goods } => w.gain(coins, goods),
         .Told { id, state, note, coins, goods } => { w.gain(coins, goods); w.note(id, state, note) },
+        .Settled { ids, note, coins } => { w.gain(coins, []); for id in ids { w.note(id, .Done, note) } },
         .Ready { id, gives } => {
             w.gain(0, gives)
             w.making = std.u64.saturating_sub(w.making, 1)
             w.note(id, .Done, "it is ready")
             for s in gives { add(mut w.made, s.good, s.n) }
+            fact(mut out, .Made { who: who.clone(), id: id.clone(), goods: gives.clone() })
         },
         .Order { id, side, good, n, price } => {
             if !g.has_good(good) || !fits(n) || !fits(price) { w.note(id, .Refused, "no such order"); return }
@@ -97,6 +100,7 @@ pub fn Wallet.hear(mut w: Wallet, g: Game, who: str, l: Letter, now: i64, mut ou
             w.note(id, .Done, "charged")
             if coins > 0 { post(mut out, TREASURY, .Fee { coins }) }
             for s in goods { add(mut w.used, s.good, s.n) }
+            fact(mut out, .Charged { who: who.clone(), id: id.clone(), coins, goods: goods.clone() })
         },
         // Nobody writes anything else to a wallet.
         _ => (),
@@ -115,14 +119,22 @@ pub const SECOND: i64 = 1_000_000_000
 @derive(Copy, Eq, Show, std.Json)
 pub struct Treasury { pub supply: u64 = 0, pub coins: u64 = 0 }
 
+priv fn Treasury.pay(mut t: Treasury, who: str, coins: u64, mut out: Vec<Post>) -> u64 {
+    let pays = std.num.min(std.num.min(coins, MOST), t.coins)
+    if pays > 0 { t.coins -= pays; post(mut out, wallet_of(who), .Take { coins: pays, goods: [] }) }
+    pays
+}
+
 pub fn Treasury.hear(mut t: Treasury, l: Letter, mut out: Vec<Post>) {
     match l {
         .Genesis { supply } => if t.supply == 0 && supply <= MOST_SUPPLY { t.supply = supply; t.coins += supply },
         // Whoever comes when it is empty gets what is left, and in the end nothing.
-        .Welcome { who, coins } | .Reward { who, coins } => {
-            let pays = std.num.min(std.num.min(coins, MOST), t.coins)
-            if pays > 0 { t.coins -= pays; post(mut out, wallet_of(who), .Take { coins: pays, goods: [] }) }
+        .Welcome { who, coins } => { let _paid = t.pay(who, coins, mut out) },
+        .Reward { who, coins, id } => {
+            let paid = t.pay(who, coins, mut out)
+            if paid > 0 { fact(mut out, .Rewarded { who: who.clone(), id: id.clone(), coins: paid, budget: "" }) }
         },
+        .Grant { budget, coins } => if coins <= t.coins { t.coins -= coins; post(mut out, budget_of(budget), .Take { coins, goods: [] }) },
         .Fee { coins } => { t.coins += coins },
         _ => (),
     }

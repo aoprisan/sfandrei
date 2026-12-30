@@ -13,9 +13,14 @@ pub struct Land { pub wide: u64, pub high: u64, pub size: u64 }
 @derive(Eq, Show, std.Json)
 pub struct Patch { pub kind: str, pub good: str, pub x: u64, pub y: u64, pub most: u64, pub regrow_ms: u64 }
 
-/// How to make something: `takes` and the fee go at once, `gives` comes after `seconds`.
+/// Where something can be done that cannot be done elsewhere. There may be several of a kind. Whoever is at most `reach` tiles away is there.
 @derive(Eq, Show, std.Json)
-pub struct Recipe { pub name: str, pub takes: Vec<Stack>, pub gives: Vec<Stack>, pub fee: u64 = 0, pub seconds: u64 = 0 }
+pub struct Place { pub kind: str, pub x: u64, pub y: u64, pub reach: u64 }
+
+/// How to make something: `takes` and the fee go at once, `gives` comes after `seconds`.
+/// `at` is the kind of place where it is done, or empty if that is anywhere.
+@derive(Eq, Show, std.Json)
+pub struct Recipe { pub name: str, pub takes: Vec<Stack>, pub gives: Vec<Stack>, pub fee: u64 = 0, pub seconds: u64 = 0, pub at: str = "" }
 
 @derive(Eq, Show, std.Json)
 pub struct Game {
@@ -35,6 +40,9 @@ pub struct Game {
     pub welcome: u64,
     /// The treasury's part of what the losers of a wager staked, in hundredths of a percent.
     pub rake: u64,
+    pub places: Vec<Place> = [],
+    /// The kind of place where players buy and sell, or empty if that is anywhere.
+    pub market: str = "",
 }
 
 pub const MOST_SUPPLY: u64 = 1_000_000_000_000_000
@@ -51,6 +59,7 @@ pub fn is_name(s: str) -> bool {
 }
 
 pub fn Game.has_good(g: Game, good: str) -> bool { g.goods.any({ x => x == good }) }
+pub fn Game.has_place(g: Game, kind: str) -> bool { g.places.any({ p => p.kind == kind }) }
 pub fn Game.recipe(g: Game, name: str) -> Option<u64> { g.recipes.find_index({ r => r.name == name }) }
 /// Tiles from one end of the map to the other.
 pub fn Land.width(l: Land) -> u64 { l.wide * l.size }
@@ -73,10 +82,13 @@ pub fn Game.wrong(g: Game) -> Option<str> {
     for p in g.patches {
         if !is_name(p.kind) || !g.has_good(p.good) || p.x >= l.width() || p.y >= l.height() || p.most == 0 || p.most > MOST || p.regrow_ms == 0 || p.regrow_ms > 86_400_000 { return .Some("the patch ${p.kind} at ${p.x}, ${p.y}") }
     }
+    if g.places.len() > 256 { return .Some("places: at most 256") }
+    for p in g.places { if !is_name(p.kind) || p.x >= l.width() || p.y >= l.height() || p.reach == 0 || p.reach > 256 { return .Some("the place ${p.kind} at ${p.x}, ${p.y}") } }
+    if g.market != "" && !g.has_place(g.market) { return .Some("market: there is no place of the kind ${g.market}") }
     if g.recipes.len() > 256 { return .Some("recipes: at most 256") }
     for i in 0..g.recipes.len() {
         let r = g.recipes[i].clone()
-        if !is_name(r.name) || g.recipe(r.name) != .Some(i) || r.takes.len() > 8 || r.gives.is_empty() || r.gives.len() > 8 || !stacks_fit(g, r.takes) || !stacks_fit(g, r.gives) || r.fee > MOST || r.seconds > 604_800 { return .Some("recipe ${r.name}") }
+        if !is_name(r.name) || g.recipe(r.name) != .Some(i) || r.takes.len() > 8 || r.gives.is_empty() || r.gives.len() > 8 || !stacks_fit(g, r.takes) || !stacks_fit(g, r.gives) || r.fee > MOST || r.seconds > 604_800 || r.at != "" && !g.has_place(r.at) { return .Some("recipe ${r.name}") }
     }
     if g.supply == 0 || g.supply > MOST_SUPPLY || g.welcome > MOST || g.rake > 5000 { return .Some("supply, welcome or rake") }
     .None

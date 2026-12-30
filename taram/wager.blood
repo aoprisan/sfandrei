@@ -45,6 +45,7 @@ pub fn Wager.hear(mut w: Wager, id: str, rake: u64, l: Letter, now: i64, mut out
             w.closes = closes
             w.due = due
             out.push(Post { to: wager_of(id), at: .Some(due), letter: .Due })
+            fact(mut out, .Opened { wager: id.clone(), title: title.clone() })
         },
         .Stake { who, id: command, pick, stake } => {
             let mine = w.stakes.find_index({ s => s.who == who && s.pick == pick })
@@ -62,25 +63,28 @@ pub fn Wager.hear(mut w: Wager, id: str, rake: u64, l: Letter, now: i64, mut out
                 w.stakes[i].ids.push(command.clone())
             } else { w.stakes.push(Staked { who: who.clone(), pick, stake, ids: [command.clone()] }) }
             told(mut out, who, command, .Working, "$stake on ${w.picks[pick].name}", 0, [])
+            fact(mut out, .Staked { who: who.clone(), wager: id.clone(), pick, stake })
         },
         // Too early is no result: betting is still open, and somebody could know it.
-        .Result { winner } => if w.stage == .Open && now >= w.closes && winner < w.picks.len() { w.settle(winner, rake, mut out) },
-        .Due => if w.stage == .Open { w.call_off("no result came", mut out) },
+        .Result { winner } => if w.stage == .Open && now >= w.closes && winner < w.picks.len() { w.settle(id, winner, rake, mut out) },
+        .Due => if w.stage == .Open { w.call_off(id, "no result came", mut out) },
         _ => (),
     }
 }
 
 /// Gives all stakes back.
-priv fn Wager.call_off(mut w: Wager, why: str, mut out: Vec<Post>) {
+priv fn Wager.call_off(mut w: Wager, id: str, why: str, mut out: Vec<Post>) {
     w.stage = .Void
+    fact(mut out, .Ended { wager: id.clone(), winner: .None })
     for s in w.stakes { pay(mut out, s, s.stake, "$why: your stake is back") }
     w.stakes = []
 }
 
-priv fn Wager.settle(mut w: Wager, winner: u64, rake: u64, mut out: Vec<Post>) {
+priv fn Wager.settle(mut w: Wager, id: str, winner: u64, rake: u64, mut out: Vec<Post>) {
     w.winner = .Some(winner)
     let right = w.pools[winner]
-    if right == 0 { w.call_off("nobody had ${w.picks[winner].name}", mut out); return }
+    if right == 0 { w.call_off(id, "nobody had ${w.picks[winner].name}", mut out); return }
+    fact(mut out, .Ended { wager: id.clone(), winner: .Some(winner) })
     let lost: u64 = 0
     for p in w.pools { lost += p }
     lost -= right
@@ -90,6 +94,7 @@ priv fn Wager.settle(mut w: Wager, winner: u64, rake: u64, mut out: Vec<Post>) {
         // Rounded down, so all of them together never get more than there is.
         let gain = if s.pick == winner { s.stake * shared / right } else { 0 }
         if s.pick == winner { pay(mut out, s, s.stake + gain, "${w.picks[winner].name} won: you get ${s.stake + gain}") } else { pay(mut out, s, 0, "${w.picks[winner].name} won") }
+        if s.pick == winner { fact(mut out, .Won { who: s.who.clone(), wager: id.clone(), coins: s.stake + gain }) }
         paid += gain
     }
     if lost > paid { post(mut out, TREASURY, .Fee { coins: lost - paid }) }
@@ -97,7 +102,4 @@ priv fn Wager.settle(mut w: Wager, winner: u64, rake: u64, mut out: Vec<Post>) {
     w.stakes = []
 }
 
-/// The coins come with the first of the bets, and the others only hear how it went.
-priv fn pay(mut out: Vec<Post>, s: Staked, coins: u64, note: str) {
-    for i in 0..s.ids.len() { told(mut out, s.who, s.ids[i], .Done, note, if i == 0 { coins } else { 0 }, []) }
-}
+priv fn pay(mut out: Vec<Post>, s: Staked, coins: u64, note: str) { post(mut out, wallet_of(s.who), .Settled { ids: s.ids.clone(), note: note.clone(), coins }) }
