@@ -4,14 +4,14 @@ A backend for open-world games: a map that many players share, goods that grow a
 
 The name: *tărâm*, the other realm, where people in Romanian fairy tales end up when they go down the wrong well.
 
-It is a platform and no game. How big the map is, what grows, what can be made of it and how much money there is are in a [game file](games/meadow.json). Whatever does not fit into a file is a program next to the platform, like the races in `derby.blood` the merchant in `merchant.blood` and the quests in `quests.blood`. The game itself is kept as small as possible: walk, gather, make, trade, bet.
+It is a platform and no game. How big the map is, what grows, what can be made of it and how much money there is are in a [game file](games/meadow.json). Whatever does not fit into a file is a program next to the platform, like the races in `derby.blood`, the merchant in `merchant.blood`, the quests in `quests.blood` and the price history in `prices.blood`. The game itself is kept as small as possible: walk, gather, make, trade, bet.
 
 It is a sample on a pre-alpha language. **Coins are play money**: nothing here buys them or pays them out, and wagers with real money would need a licence and a lot more than this.
 
 ## The first minutes
 
 ```sh
-just show     # everything with three pretend players, a merchant and quests, and what to type to join them
+just show     # everything with three pretend players, a merchant, quests and a price history, and what to type to join them
 just realm    # the same with crashes, checked by a script, in about a minute
 ```
 
@@ -33,6 +33,7 @@ curl -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"i
 | `POST /act/bet` | `wager`, `pick` (from 0), `stake` |
 | `GET /me` | coins, goods, and how the last 64 commands went |
 | `GET /quests` | every quest, how far you are, and what it brings |
+| `GET /prices/GOOD/SPAN` | what a good has cost, in bars of a `minute`, an `hour` or a `day`, without a key |
 | `GET /region/X/Y` (with its places), `/market/GOOD`, `/wagers` | what everybody may see, without a key |
 
 **Every command but `walk` has an `id` that you choose. After 503, 504 or no answer at all, send the same again:** it happens once. An id is good for a week. After 429 you were too fast: a player has 4 commands a second that are written down, and 20 others. `200` is done, `202` under way, `409` refused, and `/me` tells how it ended. If it was refused only because you are at the wrong place, the answer says where the next one is, and the same id still works there.
@@ -97,6 +98,17 @@ Without a budget the coins still come out of the treasury, as before.
 - The coins come out of the budget of the file. When it is empty rewards wait, and `/quests` says `owed`. Raise `budget`, start the quests again, and they are paid.
 - The first start counts what is still in the news, so up to a week back. Change what you like in the file, but keep the `name` of a quest, because everybody's progress goes by it.
 
+**The price history** needs neither a program nor a file of your own. `taram prices` follows the news of every sale, and a game can draw a chart from it:
+
+```json
+{"good":"wood","span":"hour","bars":[{"at":1798628400000,"open":5,"high":9,"low":2,"close":4,"volume":40}]}
+```
+
+- It keeps the last 240 minutes, 336 hours and 366 days in which a good was sold: at least 4 hours, 2 weeks and a year. **A span without a sale has no bar**, so a chart carries the last `close` on.
+- `at` is where a bar begins, in milliseconds since 1970, and days begin at midnight UTC. The oldest comes first, and the last may not be over yet. The bars over MQTT look the same, so a client can go on with those.
+- `volume` counts pieces. All sales are in it, also those of the merchant.
+- The first start counts what is still in the news, so up to a week back. After that it may be away for as long as the stream keeps the news, and misses nothing.
+
 ## The programs
 
 ```text
@@ -104,10 +116,10 @@ players ─HTTP─▶ gate ─NATS─▶ world ──JetStream──▶ bank
    ▲             │                                 ▲
    │             └────────────NATS─────────────────┤
    └──────MQTT◀── world, bank      derby, merchant ┘   bank ──JetStream──▶ news for programs
-                              and quests
+                       quests, prices
 ```
 
-- **bank** has everything of value, alone. **world** has the map. **gate** asks who somebody is, and keeps nothing but one secret. **derby**, **merchant** and **quests** are a game's own programs, and use nothing that another one could not use.
+- **bank** has everything of value, alone. **world** has the map. **gate** asks who somebody is, and keeps nothing but one secret. **derby**, **merchant**, **quests** and **prices** are a game's own programs, and use nothing that another one could not use.
 - Each runs under a father who starts it again when it crashes or hangs, and gives up at the sixth death within a minute.
 
 | Library | Here |
@@ -125,10 +137,11 @@ players ─HTTP─▶ gate ─NATS─▶ world ──JetStream──▶ bank
 
 `just realm` starts the real programs with real servers for each of these:
 
-- **The money adds up.** 24 players do whatever they like while all six programs are killed, 21 times in all. After every death, and at the end, all coins in wallets, markets, wagers and the treasury are as many as there were at the start, and of each good there is as much as was made less what was used up.
+- **The money adds up.** 24 players do whatever they like while all seven programs are killed, 25 times in all. After every death, and at the end, all coins in wallets, markets, wagers and the treasury are as many as there were at the start, and of each good there is as much as was made less what was used up.
 - **A command that is sent again does nothing again.** At the end of that run the last ones are all sent a second time, and no wallet changes.
 - **The news tells the same story as the wallets.** After that run its numbers have no gap, and each player has as much stone as the news says. Everybody who sold something to the merchant was greeted once, whoever died when.
 - **Quests count what the news says, and pay once.** In the same run each player's progress and rewards are compared with a count of the news by the script. Rewards also come once when the bank is dead at that moment, and when all news is read a second time.
+- **The price history is what the news says.** In the same run, and in one where its files or the stream are lost, a script counts every bar again from the news. If the news suddenly counts from the start, because the bank is a new one, the history stops and says so.
 - In a game with places nobody makes or trades anything elsewhere, and a new life of the world has not forgotten who stands where. Whatever is tied to no place works without the world.
 - **Whoever listens to who comes and goes is right in the end.** Eight players walk between places while the world is killed three times and the stream is deleted. Then a listener knows exactly who is where, and everybody who came to the market has the reward for it once.
 - A budget pays what is in it and no coin more. If the stream is gone, the bank goes on, and the news waits for a new one.
@@ -155,6 +168,8 @@ Money rules that a player may want to know: an offer is paid when it is made, an
 - **Where everybody stands is worth less than money**: it is written every 2 seconds, and what a patch had left can be up to that old after a crash.
 - **A place counts only for players.** Programs speak to the bank directly, so a merchant trades from nowhere. And only the moment of the command counts: an offer stays in the book when its owner walks away.
 - **Two friends can sell the same wood to each other** until a quest for selling is done. It brings them the reward once in each round and no more, so do not make such a reward large.
+- **Two friends can draw any price they like**, by selling to each other. Nobody can do it alone. So a price in the history says what was paid, and not what a thing is worth.
+- **A price history that is away for longer than a week has a hole**, and nothing in it says so. If it is killed in the same second in which the stream is lost, that second is lost, too. With a new bank it needs a new folder, and the news a new stream.
 - **Quests that are away for longer than a week miss something**, because the stream keeps no more. And their folder belongs to the bank's: with a new bank the numbers of the news begin again, so begin with a new folder for the quests as well.
 - A map without walls: everybody walks straight ahead, and through everybody else.
 - MQTT without TLS, so a password for it goes only to a server on this machine.
@@ -173,14 +188,14 @@ Measured with `just load` on a shared virtual machine with 4 cores, where an fsy
 
 So the news costs a sixth to nearly a half, and most of that is one more write for each of its letters. The player has the answer before that. By these numbers, a bank would be busy with some 1200 players who each do something every 5 seconds. That is arithmetic, not a test: gate and world were not part of it, and another disk gives other numbers.
 
-The quests read about 1200 facts a second, measured on another day with the news that this test leaves behind. The bank made no more than some 400 commands a second then, so they keep up.
+The quests read about 1200 facts a second, measured on another day with the news that this test leaves behind. The bank made no more than some 400 commands a second then, so they keep up. The price history read about 4900 sales a second, measured once with 0.13.0.
 
 A wager with 3000 bets is paid out in about 0.2 seconds, and nobody else is served meanwhile.
 
 ## Files
 
-- Pure: `game.blood` (the game file), `letters.blood` (what actors of the bank say to each other), `wallet.blood`, `market.blood`, `wager.blood`, `budget.blood`, `audit.blood`; `news.blood` (what happened); `region.blood` and `atlas.blood` (the map), `sight.blood` (who comes and goes); `words.blood` (what goes over NATS), `shown.blood` (over MQTT); `race.blood` (rules of the races); `stall.blood` (the merchant's prices); `quest.blood` (what counts for a quest).
-- `vault.blood`: the bank on disk. `bank.blood`, `world.blood`, `gate.blood`, `derby.blood`, `merchant.blood`, `quests.blood`: the programs. `herald.blood`: MQTT, with `outbox.blood` from sfandrei. `father.blood` and `pulse.blood`: as in usturoi.
+- Pure: `game.blood` (the game file), `letters.blood` (what actors of the bank say to each other), `wallet.blood`, `market.blood`, `wager.blood`, `budget.blood`, `audit.blood`; `news.blood` (what happened); `region.blood` and `atlas.blood` (the map), `sight.blood` (who comes and goes); `words.blood` (what goes over NATS), `shown.blood` (over MQTT); `race.blood` (rules of the races); `stall.blood` (the merchant's prices); `quest.blood` (what counts for a quest); `price.blood` (the bars of the price history).
+- `vault.blood`: the bank on disk. `bank.blood`, `world.blood`, `gate.blood`, `derby.blood`, `merchant.blood`, `quests.blood`, `prices.blood`: the programs. `herald.blood`: MQTT, with `outbox.blood` from sfandrei. `father.blood` and `pulse.blood`: as in usturoi.
 - `tools/realm.py`: the checks. `tools/show.py`: the realm to look at. `tools/load.py`: how much the bank can take. `model/train.py` makes the model and LightGBM's own answers; do not edit those by hand.
 - [`DESIGN.md`](DESIGN.md): why it is built like this.
 

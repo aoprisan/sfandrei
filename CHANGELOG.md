@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.13.0, 30 December 2026
+
+**[taram](taram/README.md) remembers what goods have cost.** sfandrei and usturoi do the same as in 0.12.1.
+
+- **`taram prices`**, a new program, follows the news of every sale and keeps bars of a minute, an hour and a day: the last 240, 336 and 366 in which a good was sold.
+- **`GET /prices/GOOD/minute`**, `/hour` or `/day` gives them to a client, without a key. `just show` starts it with the rest.
+
+Nothing has to be converted, and the bank did not change. The first start counts what the news still has, up to a week back. Without the program everything else works as before, and `/prices` says 503.
+
+**How it was tested.** taram: 61 tests, and fourteen checks with real servers. In the new one the program is killed, loses its files and loses the stream, and every bar has to be what a script counts from the news. In the check with the crowd it dies four times with all the others.
+
 ## 0.12.1, 30 December 2026
 
 All eight libraries move to their releases for Blood 0.0.28: skeyti 0.3.3, kvisl 0.2.2, leikari 0.2.2, transilvania 0.3.3, strigoi 0.7.2, draculea 0.3.3, pricolici 0.2.3 and vircolac 0.16.1. The applications do the same as in 0.12.0.

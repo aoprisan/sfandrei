@@ -1,0 +1,50 @@
+/// What a good has cost over time: bars of a minute, an hour and a day, made of what the news says was sold. Pure.
+///
+/// A span in which nothing was sold has no bar. So what is kept is bounded, and a good that is seldom sold remembers further back.
+namespace taram
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Span { Minute, Hour, Day }
+
+pub const SPANS: [Span; 3] = [.Minute, .Hour, .Day]
+
+/// In milliseconds. Days begin at midnight UTC.
+pub fn Span.long(s: Span) -> u64 { match s { .Minute => 60_000, .Hour => 3_600_000, .Day => 86_400_000 } }
+
+/// How many bars of this span are kept: at least 4 hours, 2 weeks and a year.
+pub fn Span.kept(s: Span) -> u64 { match s { .Minute => 240, .Hour => 336, .Day => 366 } }
+
+pub fn span_of(name: str) -> Option<Span> {
+    match name { "minute" => .Some(.Minute), "hour" => .Some(.Hour), "day" => .Some(.Day), _ => .None }
+}
+
+/// All that is kept of one good. `heard` is the number of the last news in it. It is written down together with the bars, so whoever reads
+/// the news again counts nothing twice.
+@derive(Eq, Show, std.Json)
+pub struct Chart { pub heard: u64 = 0, pub minutes: Vec<Bar> = [], pub hours: Vec<Bar> = [], pub days: Vec<Bar> = [] }
+
+/// Puts one sale at `at` into the bars of one span. They are in the order of time, and a clock that went back finds the bar where it belongs.
+fn draw(mut all: Vec<Bar>, s: Span, at: u64, n: u64, price: u64) {
+    let from = at - at % s.long()
+    let i = all.len()
+    while i > 0 && all[i - 1].at > from { i -= 1 }
+    if i > 0 && all[i - 1].at == from {
+        let b = all[i - 1]
+        all[i - 1] = Bar { high: std.num.max(b.high, price), low: std.num.min(b.low, price), close: price, volume: std.u64.saturating_add(b.volume, n), ..b }
+        return
+    }
+    all.insert(i, Bar { at: from, open: price, high: price, low: price, close: price, volume: n }) ?? ()
+    if all.len() > s.kept() { let _oldest = try all.remove(0) }
+}
+
+/// Hears of one sale, the news number `x`. False if it is in there already.
+pub fn Chart.hear(mut c: Chart, x: u64, at: u64, n: u64, price: u64) -> bool {
+    if x <= c.heard { return false }
+    c.heard = x
+    draw(mut c.minutes, .Minute, at, n, price)
+    draw(mut c.hours, .Hour, at, n, price)
+    draw(mut c.days, .Day, at, n, price)
+    true
+}
+
+pub fn Chart.bars(c: Chart, s: Span) -> Vec<Bar> { match s { .Minute => c.minutes.clone(), .Hour => c.hours.clone(), .Day => c.days.clone() } }

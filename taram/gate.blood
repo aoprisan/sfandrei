@@ -75,6 +75,7 @@ const REGION: u32 = 4
 const MARKET: u32 = 5
 const WAGERS: u32 = 6
 const QUESTS_OF: u32 = 7
+const PRICES_OF: u32 = 8
 
 /// Money goes before walking when it is tight. What was paid for must not wait for sightseers.
 layer Ranks: pricolici_http.Policy {
@@ -140,6 +141,7 @@ layer Doors(c: vircolac.nats.Client, secret: str, ledger: std.sync.Mutex<Ledger>
             return .Reply(said(ask(c, WORLD, std.json.encode(Wish.See { x, y }), wait())))
         }
         if meta.route_id == MARKET { return .Reply(said(ask(c, BANK, std.json.encode(Ask.Market { good: req.param(0) ?? "" }), wait()))) }
+        if meta.route_id == PRICES_OF { return .Reply(said(ask(c, PRICES_AT, std.json.encode(PriceOf { good: req.param(0) ?? "", span: req.param(1) ?? "" }), wait()))) }
         if meta.route_id == WAGERS { return .Reply(said(ask(c, BANK, std.json.encode(Ask.Wagers), wait()))) }
         // From here on it matters who it is.
         let .Some(who) = who_has(secret, req.bearer() ?? "") else { return .Reply(said(no(401, "that is no key of ours")) ) }
@@ -165,6 +167,7 @@ layer Site: http.Exchange {
         b.add_with_plan(.Get, "/quests", QUESTS_OF, plan)?
         b.add_with_plan(.Get, "/region/{x}/{y}", REGION, plan)?
         b.add_with_plan(.Get, "/market/{good}", MARKET, plan)?
+        b.add_with_plan(.Get, "/prices/{good}/{span}", PRICES_OF, plan)?
         b.add_with_plan(.Get, "/wagers", WAGERS, plan)?
     }
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {

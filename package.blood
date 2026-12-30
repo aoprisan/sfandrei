@@ -1,6 +1,6 @@
 Package {
     name: "sfandrei"
-    version: "0.12.1"
+    version: "0.13.0"
     toolchain: "0.0.28"
     entry: "sfandrei.main"
     caps: [.Net, .Clock, .Env, .Process, .Stdio, .Random, .Scheduler, .Fs]

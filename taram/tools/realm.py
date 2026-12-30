@@ -43,6 +43,7 @@ class Realm:
             "derby": [PROGRAM, "derby", n, HERE / "model" / "win.txt", betting],
             "merchant": [PROGRAM, "merchant", n, STALL],
             "quests": [PROGRAM, "quests", n, game, QUESTS, self.dir / "diaries"],
+            "prices": [PROGRAM, "prices", n, game, self.dir / "prices"],
         }
         self.roles, self.ears = roles or ("bank", "world", "gate"), None
         self.later = roles_later
@@ -137,7 +138,12 @@ class Line:
         return self.n
 
     def heard(self, wait):
-        """What has come, as (subject, JSON), after `wait` seconds at most."""
+        """What has come, as (subject, JSON), after `wait` seconds at most. A PING or half a message is no answer."""
+        end, out = time.monotonic() + wait, []
+        while not out and (left := end - time.monotonic()) > 0: out = self.some(left)
+        return out
+
+    def some(self, wait):
         out = []
         self.s.settimeout(wait)
         try: self.rest += self.s.recv(1 << 20)
@@ -166,12 +172,14 @@ class Ears(threading.Thread):
     def run(self):
         while not self.over: self.all += [x for _, x in self.line.heard(0.2)]
 
-    def facts(self):
-        """Every fact once. None may be missing, and one that came again must be the same."""
+    def news(self):
+        """Every fact once, with its time. None may be missing, and one that came again must be the same."""
         seen = {}
         for x in self.all: assert seen.setdefault(x["n"], x) == x, (seen[x["n"]], x)
         assert sorted(seen) == list(range(1, len(seen) + 1)), f"{len(seen)} facts, and the last is {max(seen)}"
-        return [next(iter(seen[n]["fact"].items())) for n in sorted(seen)]
+        return [seen[n] for n in sorted(seen)]
+
+    def facts(self): return [next(iter(x["fact"].items())) for x in self.news()]
 
 
 class Player:
@@ -287,7 +295,7 @@ def idle(r, p, dice, stop, pause=0):
 
 def killed():
     """A crowd plays while all programs die again and again. Then everything is counted."""
-    with Realm("killed", "bank", "world", "gate", "derby", roles_later=("merchant", "quests")) as r:
+    with Realm("killed", "bank", "world", "gate", "derby", roles_later=("merchant", "quests", "prices")) as r:
         dice = random.Random(int(os.environ.get("SEED", "7")))
         crowd = [Player(r, f"p{n}") for n in range(24)]
         for p in crowd: r.rich(p.name, 1000, wood=100, plank=50, stone=50)
@@ -295,7 +303,7 @@ def killed():
         with concurrent.futures.ThreadPoolExecutor(len(crowd)) as pool:
             jobs = [pool.submit(idle, r, p, random.Random(dice.random()), stop) for p in crowd]
             # A father gives up after 5 deaths in a short time, which is what he is for.
-            dead = ["bank"] * 5 + ["world"] * 4 + ["gate"] * 3 + ["derby"] * 2 + ["merchant"] * 3 + ["quests"] * 4
+            dead = ["bank"] * 5 + ["world"] * 4 + ["gate"] * 3 + ["derby"] * 2 + ["merchant"] * 3 + ["quests"] * 4 + ["prices"] * 4
             dice.shuffle(dead)
             try:
                 for who in dead:
@@ -324,7 +332,7 @@ def killed():
         n = sum(len(p.done) for p in crowd)
         kinds = {a for p in crowd for a, _, c, _ in p.done if c < 300}
         assert kinds >= {"walk", "gather", "buy", "sell", "make", "bet"}, kinds
-        story += quest_book(r, crowd)
+        story += quest_book(r, crowd) + price_book(r)
         return f"{len(dead)} deaths ({', '.join(f'{dead.count(x)} {x}' for x in sorted(set(dead)))}), {n} commands of {len(crowd)} players, {again} of them sent again: not a coin and not a plank too many or too few. {story}"
 
 
@@ -335,11 +343,14 @@ def ledger(r, crowd):
         r.alive[name].wait(10)
     # All stone out of the book. Not through the gate, which would take its time.
     line = Line(r.nats, "in.*")
-    n = sum(line.ask("taram.bank", {"Do": {"who": p.name, "command": {"id": f"back-{body['id']}", "act": "cancel", "good": "stone", "order": body["id"]}}}) > 0 for p in crowd for act, body, _, _ in p.done if act in ("buy", "sell") and body["good"] == "stone")
-    while n > 0:
-        got = line.heard(5)
-        assert got and all(x["status"] < 500 for _, x in got), got
-        n -= len(got)
+    back = [(p.name, body["id"]) for p in crowd for act, body, _, _ in p.done if act in ("buy", "sell") and body["good"] == "stone"]
+    # The bank lets some 500 wait and no more, so a part of them at a time.
+    for i in range(0, len(back), 100):
+        n = sum(line.ask("taram.bank", {"Do": {"who": who, "command": {"id": f"back-{id}", "act": "cancel", "good": "stone", "order": id}}}) > 0 for who, id in back[i:i + 100])
+        while n > 0:
+            got = line.heard(5)
+            assert got and all(x["status"] < 500 for _, x in got), (got, n)
+            n -= len(got)
     quiet(r, crowd)
     facts = r.ears.facts()
     by = lambda kind: [f for k, f in facts if k == kind]
@@ -388,6 +399,31 @@ def quest_book(r, crowd):
     done = sum(not id.startswith("quest-daily") for _, id in paid)
     assert done, "nobody did a quest"
     return f", and {done} quests were done and paid once each"
+
+
+SPANS = {"minute": 60_000, "hour": 3_600_000, "day": 86_400_000}
+
+
+def bars(news, good, long):
+    """The bars of a good, counted from the news by other code than ours."""
+    out = {}
+    for x in news:
+        f = x["fact"].get("Sold")
+        if f and f["good"] == good: out.setdefault(x["at"] // long * long, []).append((f["price"], f["n"]))
+    return [{"at": at, "open": s[0][0], "high": max(s)[0], "low": min(s)[0], "close": s[-1][0], "volume": sum(n for _, n in s)} for at, s in sorted(out.items())]
+
+
+def same_prices(r, goods=("wood", "plank", "stone")):
+    news = r.ears.news()
+    return all(r.http(f"/prices/{g}/{s}") == (200, {"good": g, "span": s, "bars": bars(news, g, long)}) for g in goods for s, long in SPANS.items())
+
+
+def price_book(r):
+    """The history of prices has to be what the news says."""
+    r.until(lambda: same_prices(r), "the prices that the news tells of", 20)
+    sales = sum("Sold" in x["fact"] for x in r.ears.news())
+    assert sales, "nobody sold anything"
+    return f". The price history has all {sales} sales once"
 
 
 def sorted_goods(w): return sorted((s["good"], s["n"]) for s in w["goods"] if s["n"])
@@ -706,6 +742,61 @@ def quests():
     return "one quest led to the next, rewards came once through the death of bank and quests and through a second reading of all news, and one that the budget could not pay came when there was more in it"
 
 
+def prices():
+    """What goods have cost, while the program that knows it dies, loses its files, and meets another bank."""
+    with Realm("prices", "bank", "gate", roles_later=("prices",)) as r:
+        ana, bob = Player(r, "ana"), Player(r, "bob")
+        r.rich("ana", 5000, wood=500, plank=500), r.rich("bob", 5000)
+        def sale(good, n, price): assert ana.act("sell", good=good, n=n, price=price)[0] == 202 and bob.act("buy", good=good, n=n, price=price)[0] == 200
+        assert r.http("/prices/wood/day") == (200, {"good": "wood", "span": "day", "bars": []})
+        assert [r.http(p)[0] for p in ("/prices/gold/day", "/prices/wood/week", "/prices/wood")] == [404] * 3
+        for price in (5, 9, 2, 4): sale("wood", 10, price)
+        r.until(lambda: same_prices(r), "the first prices", 5)
+        day = r.http("/prices/wood/day")[1]["bars"][-1]
+        assert day["volume"] in (10, 20, 30, 40) and day["close"] == 4, day
+        # A sudden death right after a sale, before anything is written, and sales while it is away.
+        for price in (3, 6, 8):
+            sale("wood", 1, price)
+            r.until(lambda: same_prices(r), "a price", 5)
+            r.kill_son("prices")
+            assert same_prices(r) or r.until(lambda: same_prices(r), "the same prices in another life", 5) is None
+        def away():
+            r.kill("prices")
+            r.until(lambda: r.http("/prices/wood/day")[0] == 503, "the end of the prices", 10)
+        away()
+        sale("wood", 1, 1), sale("plank", 5, 12)
+        r.start("prices")
+        r.until(lambda: same_prices(r), "what was sold meanwhile", 10)
+        # Without the bookmark it reads everything again, and counts nothing twice.
+        time.sleep(1.5)
+        away()
+        kept = r.dir / "prices"
+        assert {p.name for p in kept.glob("*.json")} == {"bookmark.json", "good.wood.json", "good.plank.json"}
+        (kept / "bookmark.json").unlink()
+        r.start("prices")
+        sale("plank", 5, 11)
+        r.until(lambda: same_prices(r), "the same after a second reading", 10)
+        # Without the stream it goes on with what it has.
+        line = Line(r.nats, "in.*")
+        line.ask("$JS.API.STREAM.DELETE.TARAM_NEWS", {})
+        r.until(lambda: line.heard(1), "the end of the stream")
+        sale("plank", 5, 10)
+        r.until(lambda: same_prices(r), "prices out of a new stream", 30)
+        # The same folder is for one program only.
+        second = subprocess.run([str(a) for a in r.how["prices"]], capture_output=True, text=True, timeout=20)
+        assert second.returncode == 3 and "another one works" in second.stderr, second
+        # A new bank counts from the start. Mixing it with the old one would be wrong, so somebody has to look.
+        r.audit()
+        r.kill("bank"), r.until(lambda: not pathlib.Path(f"/proc/{r.son('bank')}/cwd").exists(), "the end of the bank", 5)
+        shutil.rmtree(r.dir / "vault")
+        r.start("bank")
+        ana, bob = Player(r, "ana"), Player(r, "bob")
+        r.rich("ana", 5000, wood=500)
+        sale("wood", 1, 7)
+        assert r.alive["prices"].wait(15) == 3 and "A new bank needs a new folder" in r.log("prices"), r.log("prices")
+        return "the bars of three spans are those that this script counts from the news, through deaths, a lost bookmark and a lost stream, and the news of another bank is refused"
+
+
 class Watch(threading.Thread):
     """Listens to who comes and goes, as a shop would, and keeps only who is where."""
     def __init__(self, realm):
@@ -785,7 +876,7 @@ def sights():
         return f"the world told {len(w.all)} times who came and went, through 3 deaths and the loss of its stream, and in the end a listener knew exactly who is where; a dragon took its reach along, and {len(came)} visitors were rewarded once"
 
 
-ALL = (a_day, places, sights, budgets, quests, outsiders, strangers, killed, hangs, late_gifts, borders, races, void)
+ALL = (a_day, places, sights, budgets, quests, prices, outsiders, strangers, killed, hangs, late_gifts, borders, races, void)
 
 if __name__ == "__main__":
     subprocess.run(["blood", "build", "taram.main", "-o", PROGRAM], cwd=HERE, check=True, stdout=subprocess.DEVNULL)
