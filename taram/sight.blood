@@ -1,0 +1,69 @@
+/// Who has come to a place or to a thing, and who has left: for tolls, traps, and shops that greet. Pure.
+///
+/// The world does not write this down as the bank does with its facts. Instead the last word is always right: when it is not sure what was
+/// heard it says `Began`, and then once more who is where.
+namespace taram
+
+/// The subject is this and `began`, `came` or `left`.
+pub const SIGHT_ROOT: str = "taram.seen"
+
+@derive(Eq, Show, std.Json)
+pub enum Spot { Place { kind: str, x: u64, y: u64 }, Thing { name: str } }
+
+@derive(Eq, Show, std.Json)
+pub enum Sight {
+    /// Forget who is where. Everybody who is somewhere comes again after this.
+    Began,
+    Came { who: str, to: Spot },
+    Left { who: str, to: Spot },
+}
+
+/// As programs get it. `at` is in milliseconds since 1970.
+@derive(Eq, Show, std.Json)
+pub struct Sighting { pub at: u64, pub sight: Sight }
+
+pub fn Sight.kind(s: Sight) -> str { match s { .Began => "began", .Came { .. } => "came", .Left { .. } => "left" } }
+
+/// How a quest names it: the kind of a place, or `thing:` and the name.
+pub fn Spot.name(s: Spot) -> str { match s { .Place { kind, .. } => kind.clone(), .Thing { name } => "thing:$name" } }
+
+/// Everybody whose centre is at most `reach` tiles from a point, which is in thousandths of a tile. Looks only at the regions that it touches.
+pub fn Atlas.near(a: Atlas, g: Game, x: u64, y: u64, reach: u64) -> Vec<Body> {
+    let far = reach * MILLI
+    let first = g.land.region_of(std.u64.saturating_sub(x, far), std.u64.saturating_sub(y, far))
+    let last = g.land.region_of(x + far, y + far)
+    let all: Vec<Body> = []
+    for row in first / g.land.wide..last / g.land.wide + 1 {
+        for column in first % g.land.wide..last % g.land.wide + 1 {
+            for b in a.regions[row * g.land.wide + column].bodies {
+                let dx = b.x.to_i64() - x.to_i64()
+                let dy = b.y.to_i64() - y.to_i64()
+                if dx * dx + dy * dy <= (far * far).to_i64() { all.push(b.clone()) }
+            }
+        }
+    }
+    all
+}
+
+/// Every player at every place, and near every thing that has a reach.
+pub fn Atlas.sights(a: Atlas, g: Game) -> std.Map<str, (str, Spot)> {
+    let all: std.Map<str, (str, Spot)> = std.Map.new()
+    for p in g.places {
+        for b in a.near(g, milli(p.x), milli(p.y), p.reach) { if b.kind == "player" { all.put("${b.name} ${p.kind} ${p.x} ${p.y}", (b.name.clone(), Spot.Place { kind: p.kind.clone(), x: p.x, y: p.y })) } }
+    }
+    for r in a.regions {
+        for t in r.bodies {
+            if t.reach == 0 { continue }
+            for b in a.near(g, t.x, t.y, t.reach) { if b.kind == "player" { all.put("${b.name} ${t.name}", (b.name.clone(), Spot.Thing { name: t.name[6..t.name.len()].clone() })) } }
+        }
+    }
+    all
+}
+
+/// What has to be said, for whoever knows `old`.
+pub fn changes(old: std.Map<str, (str, Spot)>, new: std.Map<str, (str, Spot)>) -> Vec<Sight> {
+    let all: Vec<Sight> = []
+    for k in old.keys_view().to_vec() { if new.lookup(k).is_none() { if old.lookup(k) is .Some(x) { all.push(.Left { who: x.0.clone(), to: x.1.clone() }) } } }
+    for k in new.keys_view().to_vec() { if old.lookup(k).is_none() { if new.lookup(k) is .Some(x) { all.push(.Came { who: x.0.clone(), to: x.1.clone() }) } } }
+    all
+}

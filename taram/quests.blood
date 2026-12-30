@@ -2,9 +2,12 @@
 ///
 /// ```text
 /// taram.news ─▶ [follow] ──┐
+/// taram.seen ─▶ [follow] ──┤
 ///                          ├─▶ inbox ─▶ [diaries] ─▶ replies, rewards ─▶ bank
 /// NATS requests ─▶ [ask] ──┘
 /// ```
+///
+/// The news says what somebody did, and the world who came to a place.
 ///
 /// A diary is an actor on disk. A fact is confirmed when it is in the diaries, and the next one comes only then: so they stay in order when
 /// somebody dies. A reward is written down in the same step that ends the quest, and crossed out when the bank has said yes.
@@ -16,7 +19,7 @@ pub const QUESTS_AT: str = "taram.quests"
 @derive(Eq, Show, std.Json)
 pub struct Curious { pub who: str }
 
-enum Errand { Asked(vircolac.nats.Message), Told(vircolac.nats.Delivery) }
+enum Errand { Asked(vircolac.nats.Message), Told(vircolac.nats.Delivery), Seen(vircolac.nats.Delivery) }
 
 /// Rewards that are asked for between two facts, so that many of them hold up nobody.
 const HANDED: u64 = 4
@@ -69,6 +72,18 @@ pub fn Diaries.note(mut d: Diaries, x: News) needs { std.sys.Fs, std.sys.Clock }
     }
 }
 
+/// Writes a visit down, if it changes anything: most of them do not.
+pub fn Diaries.visit(mut d: Diaries, who: str, at: u64, place: str) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    if d.q.skip.any({ s => s == who }) { return }
+    let e = Entry.Visited { at, place: place.clone() }
+    let before = d.of(who)?
+    let after = before.clone()
+    after.hear(d.q, who, e)
+    if after == before { return }
+    let _new = d.crypt.send("q.$who", "v:$at:$place", e)?
+    d.wake(who)?
+}
+
 /// Crosses out a reward that the bank has given.
 pub fn Diaries.paid(mut d: Diaries, who: str, id: str) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
     let _new = d.crypt.send("q.$who", "p:$id", Entry.Paid { id: id.clone() })?
@@ -100,17 +115,17 @@ fn asked_quests(c: vircolac.nats.Client, inbox: std.sync.Channel<Errand>) needs 
     c.unsubscribe(move sub)
 }
 
-/// Brings one fact after the other. When something is wrong with the stream the program ends, and its next life makes a new consumer.
-fn follow(c: vircolac.nats.Client, name: str, inbox: std.sync.Channel<Errand>) needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Process } {
+/// Brings one word after the other, from the bank or from the world. When something is wrong with the stream the program ends, and its next life makes a new consumer.
+fn follow(c: vircolac.nats.Client, stream: str, name: str, inbox: std.sync.Channel<Errand>) needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Process } {
     let js = vircolac.nats.JetStream { limit: std.time.seconds(2) }
-    let flow = js.flow(c, NEWS_STREAM, name, vircolac.nats.FlowOptions { ahead: 1 }) catch { e => { std.sys.Stdio.eprintln("quests: the news: $e"); std.sys.Process.exit(1); return } }
+    let flow = js.flow(c, stream, name, vircolac.nats.FlowOptions { ahead: 1 }) catch { e => { std.sys.Stdio.eprintln("quests: the news: $e"); std.sys.Process.exit(1); return } }
     defer c.end_flow(move flow)
     while true {
         match (try flow.next_within(c, std.time.seconds(1))) {
             .Ok(.None) => return,
             .Err(.Conn(.Timeout)) => (),
             .Err(e) => { std.sys.Stdio.eprintln("quests: the news: $e"); std.sys.Process.exit(1); return },
-            .Ok(.Some(d)) => { let _gone = inbox.send(.Told(d)) },
+            .Ok(.Some(d)) => { let _gone = inbox.send(if stream == NEWS_STREAM { .Told(d) } else { .Seen(d) }) },
         }
     }
 }
@@ -137,6 +152,12 @@ fn keep_diaries(mut d: Diaries, c: vircolac.nats.Client, inbox: std.sync.Channel
                 match (try std.json.decode_bytes<News>(m.message.payload)) {
                     .Ok(x) => { d.note(x)?; let _told = try m.ack(c) },
                     .Err(_) => { std.sys.Stdio.eprintln("quests: news that makes no sense"); let _told = try m.reject(c, "no news") },
+                }
+            },
+            .Ok(.Seen(m)) => {
+                match (try std.json.decode_bytes<Sighting>(m.message.payload)) {
+                    .Ok(x) => { if x.sight is .Came { who, to } { d.visit(who, x.at, to.name())? }; let _told = try m.ack(c) },
+                    .Err(_) => { std.sys.Stdio.eprintln("quests: a sighting that makes no sense"); let _told = try m.reject(c, "no sighting") },
                 }
             },
             .Err(_) => (),
@@ -172,14 +193,19 @@ fn quests(url: str, game: Game, path: str, dir: str, signals: std.sys.SignalWatc
                         // would come after newer ones, and look as if it had been seen.
                         let filters: Vec<str> = ["$NEWS_ROOT.found", "$NEWS_ROOT.made", "$NEWS_ROOT.sold"]
                         js.create_consumer(c, NEWS_STREAM, vircolac.nats.ConsumerConfig { name: "quests-$name", filters, ack_wait: .Some(std.time.seconds(5)), max_ack_pending: .Some(1) })?
+                        // The world may not have been here yet.
+                        sight_stream(js, c)?
+                        js.create_consumer(c, SIGHT_STREAM, vircolac.nats.ConsumerConfig { name: "quests-$name", filters: ["$SIGHT_ROOT.came"], ack_wait: .Some(std.time.seconds(5)), max_ack_pending: .Some(1) })?
                         let asking = fork { asked_quests(c, inbox) }
-                        let following = fork { follow(c, "quests-$name", inbox) }
+                        let following = fork { follow(c, NEWS_STREAM, "quests-$name", inbox) }
+                        let watching = fork { follow(c, SIGHT_STREAM, "quests-$name", inbox) }
                         std.sys.Stdio.eprintln("quests: open")
                         let end: u8 = try { keep_diaries(mut d, c, inbox, signals)? } catch { h => { std.sys.Stdio.eprintln("quests: $h"); if h is .Store(_) { 1 } else { HOPELESS } } }
                         // Everything is on disk with every letter.
                         std.sys.Process.exit(end)
                         std.tasks.Task.join_ok(move asking)
                         std.tasks.Task.join_ok(move following)
+                        std.tasks.Task.join_ok(move watching)
                     }
                 }
             } catch { e => std.sys.Stdio.eprintln("quests: $e") }

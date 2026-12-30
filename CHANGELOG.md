@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.11.0, 30 December 2026
+
+**[taram](taram/README.md) tells a game's programs who is near.** sfandrei and usturoi do the same as in 0.10.0.
+
+- **Who comes and who goes:** a new stream from the world for each place in the game file and for each thing with a `reach`, such as a dragon that moves. Tolls, traps and shops that greet no longer have to ask all the time.
+- **`Near`** asks who is around a point.
+- **Quests to visit** a place or a thing: `"deed": "Visit", "place": "market"`.
+
+Nothing has to be converted. On the way back, 0.10.0 can read the map and forgets what reach a thing has. It refuses a quest file with `Visit`.
+
+**How it was tested.** taram: 54 tests, and thirteen checks with real servers. In the new one the world is killed three times and its stream is deleted, and afterwards a listener knows exactly who is where.
+
 ## 0.10.0, 30 December 2026
 
 **[taram](taram/README.md) has quests**, and a game needs only a file for them. sfandrei and usturoi do the same as in 0.9.0.

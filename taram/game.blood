@@ -83,7 +83,7 @@ pub fn Game.wrong(g: Game) -> Option<str> {
         if !is_name(p.kind) || !g.has_good(p.good) || p.x >= l.width() || p.y >= l.height() || p.most == 0 || p.most > MOST || p.regrow_ms == 0 || p.regrow_ms > 86_400_000 { return .Some("the patch ${p.kind} at ${p.x}, ${p.y}") }
     }
     if g.places.len() > 256 { return .Some("places: at most 256") }
-    for p in g.places { if !is_name(p.kind) || p.x >= l.width() || p.y >= l.height() || p.reach == 0 || p.reach > 256 { return .Some("the place ${p.kind} at ${p.x}, ${p.y}") } }
+    for p in g.places { if !is_name(p.kind) || p.x >= l.width() || p.y >= l.height() || p.reach == 0 || p.reach > FARTHEST { return .Some("the place ${p.kind} at ${p.x}, ${p.y}") } }
     if g.market != "" && !g.has_place(g.market) { return .Some("market: there is no place of the kind ${g.market}") }
     if g.recipes.len() > 256 { return .Some("recipes: at most 256") }
     for i in 0..g.recipes.len() {
