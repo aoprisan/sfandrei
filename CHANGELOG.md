@@ -1,11 +1,25 @@
 # Changelog
 
-## Not released yet
+## 0.7.0, 30 December 2026
 
-- **Blood 0.0.27** instead of 0.0.26. Run `just setup` when you upgrade. The journals stay as they are.
-- The releases of the libraries for that Blood: skeyti 0.3.2, kvisl 0.2.1, leikari 0.2.1, transilvania 0.3.2, strigoi 0.7.1, draculea 0.3.2 and pricolici 0.2.2. They do the same as before.
-- **vircolac 0.12.0** instead of 0.6.0, in both applications. A question to JetStream that gets lost is asked again, so the desk's book and the door of usturoi come through short breaks more often. Nothing has to change when you upgrade.
-- The control room's page stops reading the book after 0.7 seconds itself, as before. If a NATS server hangs in the middle of that, vircolac now waits 4 seconds, and a yes would wait behind it.
+Both applications move to Blood 0.0.27 and to the releases of the eight libraries for it. sfandrei and usturoi do the same as in 0.6.0, but come through short breaks of NATS more often.
+
+**What is new.**
+
+- **Blood 0.0.27** instead of 0.0.26.
+- **vircolac 0.12.0** instead of 0.6.0. A question to JetStream that gets lost is asked again, so the desk's book and the door of usturoi come through short breaks more often.
+- **The other seven libraries**: skeyti 0.3.2, kvisl 0.2.1, leikari 0.2.1, transilvania 0.3.2, strigoi 0.7.1, draculea 0.3.2 and pricolici 0.2.2. They do the same as before.
+- **The control room's page gives up on the book after 0.7 seconds**, as before, but now it counts that itself. If a NATS server hangs, the new vircolac tries for about 4 seconds, and a yes on the page would have to wait for that.
+
+**Coming from 0.6.0.**
+
+- Run `just setup`, which installs Blood 0.0.27, and build again.
+- The journals and the rules of the NATS server need nothing. Going back to 0.6.0 works as well: strigoi on Blood 0.0.26 and on 0.0.27 can open each other's journals.
+- **If you copied a `Grant` from our `package.blood`**, it now needs `source: .Blood`. Blood 0.0.26 refuses that field.
+
+**What is open.** Everything from 0.6.0 and before, below.
+
+**How it was tested.** With exactly these versions. sfandrei: 65 tests, the scripted night, and a storm of 45 seconds in which no battery was told twice. usturoi: 25 tests, the 15 checks with real servers, and the trials. The journals: written with strigoi on one Blood and opened on the other, both ways, with 15 MB in them.
 
 ## 0.6.0, 30 December 2026
 
