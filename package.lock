@@ -49,10 +49,10 @@ Lock {
     LockedDep {
       name: "leikari"
       url: "https://github.com/aoprisan/leikari.git"
-      version: "0.2.0"
-      ref: "refs/tags/v0.2.0"
-      commit: "5f7564c1957d406d4c41c0c23968decf85afe978"
-      hash: "blake3:38e060c1891286f2f6a78ea3464aef196e3d243a3f6d9648e59bc1385ba835ae"
+      version: "0.2.1"
+      ref: "refs/tags/v0.2.1"
+      commit: "5e451f171a693e0714ffb4b2fd2accd1743dd083"
+      hash: "blake3:7859431b1add76a9e89c6fd928b15e60d7843939783c25f843346fb9aa624664"
       deps: ["sponn"]
       caps: [.Clock, .Random, .Scheduler]
     }

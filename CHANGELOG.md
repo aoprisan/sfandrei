@@ -3,6 +3,7 @@
 ## Not released yet
 
 - **Blood 0.0.27** instead of 0.0.26. Run `just setup` when you upgrade. The journals stay as they are.
+- The releases of the libraries for that Blood: skeyti 0.3.2, kvisl 0.2.1, leikari 0.2.1, transilvania 0.3.2, strigoi 0.7.1, draculea 0.3.2 and pricolici 0.2.2. They do the same as before.
 - **vircolac 0.12.0** instead of 0.6.0, in both applications. A question to JetStream that gets lost is asked again, so the desk's book and the door of usturoi come through short breaks more often. Nothing has to change when you upgrade.
 - The control room's page stops reading the book after 0.7 seconds itself, as before. If a NATS server hangs in the middle of that, vircolac now waits 4 seconds, and a yes would wait behind it.
 
