@@ -3,10 +3,10 @@ Lock {
     LockedDep {
       name: "draculea"
       url: "https://github.com/aoprisan/draculea.git"
-      version: "0.3.1"
-      ref: "refs/tags/v0.3.1"
-      commit: "d627c5eb7523914006ac4a4282a60dd18402f232"
-      hash: "blake3:7e5c2b04b2f565a9b65ffd1b2466a6d39c576ff3b9e3c718b2f64ef241de613e"
+      version: "0.3.2"
+      ref: "refs/tags/v0.3.2"
+      commit: "90f6f8ca3658102835a1831ab534984c6550c4dc"
+      hash: "blake3:f58a7bf64a3f7de92c8bda11df2ca2d8b8102ad646980f970d5387b9834d3792"
       caps: [.Clock, .Process, .Scheduler, .Stdio]
     }
     LockedDep {
@@ -59,19 +59,19 @@ Lock {
     LockedDep {
       name: "pricolici"
       url: "https://github.com/aoprisan/pricolici.git"
-      version: "0.2.1"
-      ref: "refs/tags/v0.2.1"
-      commit: "acddc2232fa12130cfba3adc8dbd9a31045f2743"
-      hash: "blake3:600a28249112ce61269a6d3fcbcd1f669989e72a2595fc2a8121352da3734bae"
+      version: "0.2.2"
+      ref: "refs/tags/v0.2.2"
+      commit: "cff284a3a0bd091a6a91164851ceb286df80be13"
+      hash: "blake3:97c9c2dc106457adbf6a3a37887afe883e4b057e7b6e9e9831f2d2c83487d1b5"
       path: "core"
     }
     LockedDep {
       name: "pricolici_http"
       url: "https://github.com/aoprisan/pricolici.git"
-      version: "0.2.1"
-      ref: "refs/tags/v0.2.1"
-      commit: "acddc2232fa12130cfba3adc8dbd9a31045f2743"
-      hash: "blake3:ff4c477680208a691b21237e020b53663060698abfa4831485bc89a4df9ec37e"
+      version: "0.2.2"
+      ref: "refs/tags/v0.2.2"
+      commit: "cff284a3a0bd091a6a91164851ceb286df80be13"
+      hash: "blake3:c8d5e46ca8d16c2e3cb93564810835ca558d6ff884cbcb319023e2f25d7f43f6"
       path: "http"
       deps: ["http", "pricolici", "pricolici_tasks"]
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
@@ -79,10 +79,10 @@ Lock {
     LockedDep {
       name: "pricolici_tasks"
       url: "https://github.com/aoprisan/pricolici.git"
-      version: "0.2.1"
-      ref: "refs/tags/v0.2.1"
-      commit: "acddc2232fa12130cfba3adc8dbd9a31045f2743"
-      hash: "blake3:76b048d5278a1ee7aa4290a918109f7fdbbb445671bc38b957187a1d9773dce3"
+      version: "0.2.2"
+      ref: "refs/tags/v0.2.2"
+      commit: "cff284a3a0bd091a6a91164851ceb286df80be13"
+      hash: "blake3:e88a017c2f03720bc1f8db23c7a7cfe0496966e702f3a082e80d0f189221cee2"
       path: "tasks"
       deps: ["pricolici"]
       caps: [.Clock]
@@ -118,10 +118,10 @@ Lock {
     LockedDep {
       name: "strigoi"
       url: "https://github.com/aoprisan/strigoi.git"
-      version: "0.7.0"
-      ref: "refs/tags/v0.7.0"
-      commit: "484d1c13b252a136a810b49bd62b51773e15354c"
-      hash: "blake3:f28ede2dd6cd07f7d2140fcba97e70821a6aac38b7ca65b77b642592868b200f"
+      version: "0.7.1"
+      ref: "refs/tags/v0.7.1"
+      commit: "1064549d41ea279db6ba7f7538659f07c30834c0"
+      hash: "blake3:9b323e7e3c05246b0f69d6efa453286cc3495237280f8c428f17b6a0e7a8475a"
       path: "lib"
       deps: ["kv"]
       caps: [.Clock, .Fs, .Random]
