@@ -90,6 +90,16 @@ def main(seconds, players):
         begin, first = time.perf_counter(), left()
         while (last := left()) and time.perf_counter() - begin < seconds: time.sleep(0.02)
         print(f" the quests read {(first - last) / (time.perf_counter() - begin):.0f} facts a second, with {last} of them left")
+        r.alive["quests"].terminate(), r.alive["quests"].wait(10)
+        def unread():
+            line.ask("$JS.API.CONSUMER.LIST.TARAM_NEWS", {})
+            x = next((x for _, x in line.heard(5)), {})
+            return next((c["num_pending"] + c["num_ack_pending"] for c in x.get("consumers") or [] if c["name"].startswith("prices-")), None)
+        r.start("prices")
+        r.until(lambda: "prices: open" in r.log("prices") and unread(), "the prices")
+        begin, first = time.perf_counter(), unread()
+        while (last := unread()) and time.perf_counter() - begin < seconds: time.sleep(0.02)
+        print(f" the prices read {(first - last) / (time.perf_counter() - begin):.0f} sales a second, with {last} of them left")
         assert r.log("bank").count(": open") == 1, "the bank died"
         r.audit()
 

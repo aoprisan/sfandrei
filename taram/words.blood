@@ -4,6 +4,7 @@
 /// taram.bank    Ask     the gate for players, and programs of a game
 /// taram.world   Wish    the same
 /// taram.quests  Curious the gate: how far is a player with the quests?
+/// taram.prices  PriceOf the gate: what has a good cost?
 /// taram.found   Gift    into a stream: what the world owes a player
 /// taram.news.*  News    a stream from the bank: what happened
 /// taram.seen.*  Sighting  a stream from the world: who came where

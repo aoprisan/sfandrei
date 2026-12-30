@@ -221,7 +221,7 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 
 [usturoi](usturoi/README.md), a kitchen on the same eight libraries, cooks for several delivery apps. It starts every dish so that the whole order is ready at once. `just show` in its folder starts it with a page to look at.
 
-[taram](taram/README.md), also on the same eight, is a backend for open-world games: a map in regions, goods, a market, wagers and quests, with play money that is counted after every crash. `just show` in its folder starts it with a few pretend players.
+[taram](taram/README.md), also on the same eight, is a backend for open-world games: a map in regions, goods, a market with a price history, wagers and quests, with play money that is counted after every crash. `just show` in its folder starts it with a few pretend players.
 
 ## Licence
 

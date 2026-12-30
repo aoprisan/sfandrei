@@ -1,0 +1,215 @@
+/// The price history: follows the news of what was sold, and answers what a good has cost. A game can have it without writing a program.
+///
+/// ```text
+/// taram.news.sold ─▶ [follow] ──┐
+///                               ├─▶ inbox ─▶ [ledger] ─▶ replies, and files once a second
+/// NATS requests ───▶ [ask] ─────┘
+/// ```
+///
+/// What it keeps can be made again from the news, as long as the stream has it. So nothing needs a journal: it writes whole files, first those
+/// of the goods and then how far it has read. A new life reads on from there. Each good knows what it has heard, so it does not matter
+/// where the last life ended.
+namespace taram
+
+pub const PRICES_AT: str = "taram.prices"
+
+/// The question of the gate. `span` is `minute`, `hour` or `day`.
+@derive(Eq, Show, std.Json)
+pub struct PriceOf { pub good: str, pub span: str }
+
+/// The answer, with the oldest bar first. The last one may not be over yet.
+@derive(Eq, Show, std.Json)
+pub struct Priced { pub good: str, pub span: str, pub bars: Vec<Bar> }
+
+/// How far it has read: the last fact, the latest time in one, and when the stream got the last, in nanoseconds since 1970.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Bookmark { pub heard: u64 = 0, pub at: u64 = 0, pub time: u64 = 0 }
+
+/// Why there is no history. `Files` may be over in another life.
+@derive(Eq, Show)
+pub enum Lost { Files(str), Broken(str), Taken, OtherBank }
+
+pub fn Lost.words(l: Lost) -> str {
+    match l {
+        .Files(why) => why.clone(),
+        .Broken(path) => "$path makes no sense. Without the folder it begins again, with what the stream still has",
+        .Taken => "another one works in this folder",
+        .OtherBank => "the news counts from the start again. A new bank needs a new folder here, and a new stream",
+    }
+}
+
+pub linear struct Annals {
+    priv lock: std.sys.Fs.Lock,
+    priv dir: str,
+    priv goods: Vec<str>,
+    pub charts: Vec<Chart>,
+    /// Which goods have changed since they were written down.
+    priv fresh: Vec<bool>,
+    pub mark: Bookmark,
+    priv marked: Bookmark,
+}
+
+fn file_failed(path: str, kind: std.sys.IoKind) -> Lost { .Files("$path: ${kind.message()}") }
+
+/// What a file of ours says, or nothing if there is none.
+fn recall<T: std.Json>(path: str) -> Option<T> needs { std.sys.Fs } fails { Lost } {
+    let raw = std.sys.Fs.read(path) catch { std.sys.IoError { kind: .NotFound, .. } => return .None, std.sys.IoError { kind, .. } => fail file_failed(path, kind) }
+    .Some(std.json.decode_bytes<T>(raw) catch { std.json.Bad { .. } => fail .Broken(path.clone()) })
+}
+
+fn keep_file(path: str, text: str) needs { std.sys.Fs } fails { Lost } {
+    std.sys.Fs.write(path, std.bytes.of_str(text)) catch { std.sys.IoError { kind, .. } => fail file_failed(path, kind) }
+}
+
+pub fn Annals.open(dir: str, goods: Vec<str>) -> Annals needs { std.sys.Fs } fails { Lost } {
+    let there = std.sys.Fs.exists(dir) catch { std.sys.IoError { kind, .. } => fail file_failed(dir, kind) }
+    if !there { std.sys.Fs.create_dir(dir) catch { std.sys.IoError { kind, .. } => fail file_failed(dir, kind) } }
+    let got = std.sys.Fs.try_lock_path("$dir/history") catch { std.sys.IoError { kind, .. } => fail file_failed(dir, kind) }
+    let .Some(lock) = move got else { fail .Taken }
+    let a = Annals { lock: move lock, dir: dir.clone(), goods: goods.clone(), charts: [], fresh: [], mark: Bookmark {}, marked: Bookmark {} }
+    errdefer { Annals.close(move a) }
+    // The names are safe in a path: the game file has been checked.
+    for g in goods { a.charts.push(recall<Chart>("$dir/good.$g.json")? ?? Chart {}); a.fresh.push(false) }
+    a.mark = recall<Bookmark>("$dir/bookmark.json")? ?? Bookmark {}
+    a.marked = a.mark
+    a
+}
+
+pub fn Annals.close(move a: Annals) needs { std.sys.Fs } {
+    let Annals { lock, .. } = move a
+    std.sys.Fs.Lock.release(move lock)
+}
+
+/// Hears one fact, which the stream got at `time`. What is no sale, or of a good that the game does not have, only moves the bookmark.
+pub fn Annals.hear(mut a: Annals, x: News, time: u64) fails { Lost } {
+    // An old number with a new time: that was somebody else. Going on would mean to be silent until they have caught up.
+    if x.n <= a.mark.heard && x.at > a.mark.at { fail .OtherBank }
+    if x.fact is .Sold { good, n, price, .. } {
+        if a.goods.find_index({ g => g == good }) is .Some(i) { if a.charts[i].hear(x.n, x.at, n, price) { a.fresh[i] = true } }
+    }
+    a.mark = Bookmark { heard: std.num.max(a.mark.heard, x.n), at: std.num.max(a.mark.at, x.at), time: std.num.max(a.mark.time, time) }
+}
+
+/// Writes down what is new. The bookmark comes last: a life that ends before it hears some facts again, and one that ended after it with
+/// a good left out would miss them.
+pub fn Annals.save(mut a: Annals, between: () -> ()) needs { std.sys.Fs } fails { Lost } {
+    for i in 0..a.goods.len() {
+        if !a.fresh[i] { continue }
+        keep_file("${a.dir}/good.${a.goods[i]}.json", std.json.encode(a.charts[i]))?
+        a.fresh[i] = false
+        between()
+    }
+    if a.mark != a.marked { keep_file("${a.dir}/bookmark.json", std.json.encode(a.mark))?; a.marked = a.mark }
+}
+
+pub fn Annals.answer(a: Annals, q: PriceOf) -> Reply {
+    let .Some(i) = a.goods.find_index({ g => g == q.good }) else { return no(404, "there is no such good") }
+    let .Some(s) = span_of(q.span) else { return no(404, "it is minute, hour or day") }
+    yes(200, Priced { good: q.good.clone(), span: q.span.clone(), bars: a.charts[i].bars(s) })
+}
+
+enum Knock { Asked(vircolac.nats.Message), Told(vircolac.nats.Delivery), Lost(str) }
+
+fn asked_prices(c: vircolac.nats.Client, inbox: std.sync.Channel<Knock>) needs { std.sys.Stdio, std.sys.Process } {
+    let sub = c.subscribe(PRICES_AT, vircolac.nats.SubscribeOptions { capacity: 512 }) catch { e => { std.sys.Stdio.eprintln("prices: $e"); std.sys.Process.exit(1); return } }
+    while sub.next() is .Some(m) { let _gone = inbox.send(.Asked(m)) }
+    c.unsubscribe(move sub)
+}
+
+/// Brings one sale after the other. When something is wrong with the stream the program ends, and its next life begins at the bookmark.
+/// It writes everything down before that: if the stream is gone, nobody can read it again.
+fn follow_sales(c: vircolac.nats.Client, name: str, inbox: std.sync.Channel<Knock>) needs { std.tasks.Tasks } {
+    let js = vircolac.nats.JetStream { limit: std.time.seconds(2) }
+    let flow = js.flow(c, NEWS_STREAM, name, vircolac.nats.FlowOptions { ahead: 1 }) catch { e => { let _gone = inbox.send(.Lost("$e")); return } }
+    defer c.end_flow(move flow)
+    while true {
+        match (try flow.next_within(c, std.time.seconds(1))) {
+            .Ok(.None) => return,
+            .Err(.Conn(.Timeout)) => (),
+            .Err(e) => { let _gone = inbox.send(.Lost("$e")); return },
+            .Ok(.Some(d)) => { let _gone = inbox.send(.Told(d)) },
+        }
+    }
+}
+
+/// How often it writes. What came since is still in the stream.
+const WRITE: u64 = skeyti.SECOND
+
+fn keep_annals(mut a: Annals, c: vircolac.nats.Client, inbox: std.sync.Channel<Knock>, signals: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Signals } fails { Lost }
+{
+    let wrote = std.sync.wait_clock_ns()
+    while !(c.status() is .Stopped(_)) {
+        if asked_to_stop(signals) { a.save({ => draculea.beat() })?; return 0 }
+        draculea.beat()
+        match move inbox.recv_timeout(LOOK) {
+            .Ok(.Asked(m)) => {
+                let r = match (try std.json.decode_bytes<PriceOf>(m.payload)) { .Ok(q) => a.answer(q), .Err(_) => no(400, "the prices do not understand") }
+                let _told = try c.respond(m, std.bytes.of_str(std.json.encode(r)))
+            },
+            .Ok(.Told(d)) => {
+                match (try std.json.decode_bytes<News>(d.message.payload)) {
+                    // Not on disk yet, but the bookmark is not either.
+                    .Ok(x) => { a.hear(x, d.time)?; let _told = try d.ack(c) },
+                    .Err(_) => { std.sys.Stdio.eprintln("prices: news that makes no sense"); let _told = try d.reject(c, "no news") },
+                }
+            },
+            .Ok(.Lost(why)) => { std.sys.Stdio.eprintln("prices: the news: $why"); break },
+            .Err(_) => (),
+        }
+        let now = std.sync.wait_clock_ns()
+        if std.u64.saturating_sub(now, wrote) > WRITE { a.save({ => draculea.beat() })?; wrote = now }
+    }
+    a.save({ => draculea.beat() })?
+    1
+}
+
+/// Where to read on: a minute before the last fact, because what comes twice does no harm.
+fn Bookmark.start(b: Bookmark) -> vircolac.nats.Start {
+    if b.time == 0 { return .First }
+    .Time(std.time.format_rfc3339(std.time.Timestamp { ns: std.u64.saturating_sub(b.time, 60 * skeyti.SECOND).to_i64() }))
+}
+
+fn say_lost(l: Lost) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("prices: ${l.words()}")
+    match l { .Files(_) => 1, _ => HOPELESS }
+}
+
+fn prices(url: str, game: Game, dir: str, signals: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.sys.Fs, std.sys.Random, std.tasks.Tasks }
+{
+    let a = Annals.open(dir, game.goods) catch { l => return say_lost(l) }
+    defer Annals.close(move a)
+    let inbox: std.sync.Channel<Knock> = std.sync.Channel.new(64)
+    provide { vircolac.Transport.Tcp } {
+        while pause(0, signals) {
+            try {
+                let name = "prices-${std.sys.Clock.wall().ns}"
+                let c = vircolac.nats.Client.open(url, vircolac.nats.Options { name: "taram prices", discover: false })?
+                defer vircolac.nats.Client.release(move c)
+                scope {
+                    let io = fork { c.run() }
+                    defer c.close(move io)
+                    let js = vircolac.nats.JetStream { limit: std.time.seconds(2) }
+                    // The bank may not have been here yet.
+                    press(js, c)?
+                    // The consumer is for this life only, and the server forgets it afterwards. One fact at a time, so that they stay in order.
+                    js.create_consumer(c, NEWS_STREAM, vircolac.nats.ConsumerConfig {
+                        name: name.clone(), durable: false, inactive_threshold: .Some(std.time.seconds(30)), start: a.mark.start(), filters: ["$NEWS_ROOT.sold"],
+                        ack_wait: .Some(std.time.seconds(5)), max_ack_pending: .Some(1),
+                    })?
+                    let asking = fork { asked_prices(c, inbox) }
+                    let following = fork { follow_sales(c, name, inbox) }
+                    std.sys.Stdio.eprintln("prices: open")
+                    let end: u8 = try { keep_annals(mut a, c, inbox, signals)? } catch { l => say_lost(l) }
+                    std.sys.Process.exit(end)
+                    std.tasks.Task.join_ok(move asking)
+                    std.tasks.Task.join_ok(move following)
+                }
+            } catch { e => std.sys.Stdio.eprintln("prices: $e") }
+            if !pause(1000, signals) { break }
+        }
+    }
+    std.sync.Channel.release(move inbox)
+    0
+}

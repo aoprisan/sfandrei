@@ -53,6 +53,17 @@ The end of a quest and the debt are one write. Then the bank is asked until it s
 
 Rounds go by the time in the fact and not by the clock when it is read, or a program that catches up would count yesterday's berries for today.
 
+## The price history
+
+It is a program of its own for the same reason as the quests: the bank should not write down what is not about value.
+
+Unlike a diary it is no actor on disk. Everything in it can be made again from the news, so a journal would only pay twice for that. It keeps the bars in memory, and once a second it writes whole files: first each good that has changed, with the number of the last fact in it, and then a bookmark with how far it has read. A new life reads on from a minute before the bookmark, and each good leaves out what it has already. So it may die anywhere between two files.
+
+- **Its place is on its own disk and not with the server.** A consumer that remembers would have to be told only after each write. Here each life has a consumer of its own, which the server forgets, and a fact is confirmed at once. There is still only one on its way at a time, or the first and the last price of a bar could change places after a reconnect.
+- When the stream is gone, it writes before it ends. The first version did not, and the check with a deleted stream found it: a second of sales was gone for good.
+- An old number with a new time can only come from another bank. Without that check it would take everything from a new bank for repeats, and stand still without a word.
+- What is kept is counted in bars and not in time. So a clock that jumps ahead pushes out one bar, and not a whole year.
+
 ## The map
 
 One actor for each region. It alone moves who is in it, so there are no locks between players, only one at the border. `atlas.blood` has the book of who is where, and a copy of each region from its last tick, from which a crashed actor starts again. A body changes hands in the atlas in one step, and the neighbour takes it in with its next tick. The first plan sent it by mailbox, where it could be lost in a crash or doubled by an old copy.
