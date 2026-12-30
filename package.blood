@@ -12,9 +12,9 @@ Package {
         Dep { name: "strigoi", source: .Git { url: "https://github.com/aoprisan/strigoi.git", tag: "v0.7.0", path: "lib" }, caps: [.Fs, .Clock, .Random] }
         Dep { name: "transilvania", source: .Git { url: "https://github.com/aoprisan/transilvania.git", tag: "v0.3.1" } }
         Dep { name: "pricolici", source: .Git { url: "https://github.com/aoprisan/pricolici.git", tag: "v0.2.1", path: "core" } }
-        Dep { name: "vircolac", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.6.0", path: "core" }, caps: [.Clock, .Net, .Random, .Scheduler] }
-        Dep { name: "vircolac.nats", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.6.0", path: "nats" }, caps: [.Clock, .Net, .Random, .Scheduler] }
-        Dep { name: "vircolac.tls", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.6.0", path: "tls" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
+        Dep { name: "vircolac", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.11.0", path: "core" }, caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "vircolac.nats", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.11.0", path: "nats" }, caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "vircolac.tls", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.11.0", path: "tls" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         // For the certificates that the desk and the room trust. skeyti and vircolac.tls bring it along anyway.
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
