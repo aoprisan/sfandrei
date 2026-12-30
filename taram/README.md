@@ -22,6 +22,8 @@ All three need `mosquitto` with its clients and `nats-server`. `taram` without a
 
 Open [Admin](http://127.0.0.1:8081/admin) and enter the separate admin key printed by `just play`. Set `WEB_PORT` to change the browser port. The local monitor reports supervisor status and observed process lives, samples simulated commands roughly once a second, and checks the bank and wood prices roughly every ten seconds. Audit timing includes the local command round trip. Admin can pause or resume the three simulated players after confirmation. Other services and human players continue. The monitor retains up to 80 events and 60 samples per chart in the temporary world.
 
+[Libraries](http://127.0.0.1:8081/admin/flows) shows the way of data through the eight libraries. The monitor counts messages on NATS by subject and on MQTT by topic, and never reads what is in them. It counts the answers of the gate for the three simulated players only, and a no with 503 can also mean that a program is away.
+
 The local demo shares the player `you` across tabs. Its key stays in the server process. Ctrl-C ends the demo and discards progress. The Dreyri UI lives in `web/`, with its own lockfile. Run `cd web && blood pkg fetch && blood test` to check it.
 
 ```sh

@@ -22,11 +22,23 @@ pub struct Plant {
     sites: Vec<Tile>, events: Vec<Event>, answers: Vec<Outcome>
 }
 @derive(std.Json)
-pub struct Movement { site: str, kind: str, text: str, ago: u64 }
+pub struct Movement { n: u64 = 0, site: str, kind: str, text: str, ago: u64 }
+/// What moved a forecast, in kW.
+@derive(std.Json, Copy)
+pub struct Why { usual: i64, hour: i64, weekday: i64, temperature: i64, cloud: i64, today: i64 }
+@derive(std.Json)
+pub struct Step { name: str, state: str, began: i64, ended: i64 }
+@derive(std.Json)
+pub struct Chronicle { run: str, steps: Vec<Step> }
+@derive(std.Json)
+pub struct Past { run: str }
+/// What is known about a site beyond its tile, in the order of the sites.
+@derive(std.Json)
+pub struct Depth { why: Option<Why> = .None, chronicle: Option<Chronicle> = .None, past: Vec<Past> = [] }
 @derive(std.Json)
 pub struct Lives { life: u64, up: u64, died: str }
 @derive(std.Json)
-pub struct Watch { lives: Lives, readings: u64, crashes: u64, restarts: u64, stuck: Vec<str>, haunted: bool }
+pub struct Watch { lives: Lives, readings: u64, said: u64 = 0, crashes: u64, restarts: u64, stuck: Vec<str>, haunted: bool }
 @derive(std.Json)
 pub struct Act { lives: Lives, open: u64, orders: u64, look: u64 }
 @derive(std.Json)
@@ -34,7 +46,7 @@ pub struct Desk { lives: Lives, mode: str, waiting: u64, limit: u64, served: u64
 @derive(Default, std.Json)
 pub struct Health { watch: Option<Watch>, act: Option<Act>, desk: Option<Desk> }
 @derive(std.Json)
-pub struct Flow { page: Plant, moves: Vec<Movement>, watch: Option<Watch>, act: Option<Act>, desk: Option<Desk> }
+pub struct Flow { page: Plant, moves: Vec<Movement>, depths: Vec<Depth> = [], watch: Option<Watch>, act: Option<Act>, desk: Option<Desk> }
 @derive(std.Json, Copy)
 pub struct Hour { hour: u64, low: i64, mid: i64, high: i64, need: i64, usual: i64 }
 @derive(std.Json)
@@ -84,9 +96,9 @@ priv fn dispatch(port: str, kitchen: bool, msg: Msg) -> Msg
             if r.status == 401 { return Msg.Locked }
             if flow {
                 let f = r.json<Flow>()?
-                return Msg.State { plant: f.page.clone(), moves: f.moves.clone(), health: Health { watch: f.watch.clone(), act: f.act.clone(), desk: f.desk.clone() }, ms: elapsed(start) }
+                return Msg.State { plant: f.page.clone(), moves: f.moves.clone(), depths: f.depths.clone(), health: Health { watch: f.watch.clone(), act: f.act.clone(), desk: f.desk.clone() }, ms: elapsed(start) }
             }
-            Msg.State { plant: r.json<Plant>()?, moves: [], health: Default.default(), ms: elapsed(start) }
+            Msg.State { plant: r.json<Plant>()?, moves: [], depths: [], health: Default.default(), ms: elapsed(start) }
         }
         .Predict { key, site, temp, cloud } => {
             let r = request(port, "day?site=$site&temperature=$temp&cloud=$cloud", key)?

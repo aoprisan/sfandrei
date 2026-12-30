@@ -84,7 +84,7 @@ fn screen(m: Page, mut v: dreyri.View<Msg>) {
 }
 
 const CSS: str = r#"
-:root{color:#20331b;background:#fcf5e7;font:18px Georgia,serif;--line:#b99d65}
+:root{color:#20331b;background:#fcf5e7;font:18px Georgia,serif;--line:#b99d65;--accent:#416733;--bad:#8f3019;--card:#fffcf4;--ink:#20331b}
 body{margin:0}
 a{font:600 .93rem system-ui;color:#305328;margin-left:auto;padding:.6rem}
 header{flex-wrap:wrap}
@@ -95,6 +95,7 @@ header{flex-wrap:wrap}
 .stats div{flex:1 1 120px}.stats strong{display:block;font: bold 1.6rem Georgia}
 .nodes button{flex:1 1 112px;white-space:nowrap}.console button{padding:.6rem .65rem}
 .nodes button[aria-pressed=true]{background:#8c521f}
+a[aria-current=page]{background:#305328;color:#fff8df;border-radius:7px;text-decoration:none}.flow{background:var(--card);border:1px solid #d6bd89;border-radius:10px}.console .flow p{font-size:.88rem}
 .charts article{flex:1 1 260px;min-width:0}
 .charts svg{display:block;width:100%;height:90px;color:#416733}
 .console input{font:inherit;border:1px solid #b99d65;border-radius:7px;padding:.6rem;min-width:0;flex:1 1 180px}

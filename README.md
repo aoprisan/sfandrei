@@ -111,6 +111,8 @@ Open the **Dreyri control room** at [localhost:18603](http://127.0.0.1:18603/) a
 
 Select [Admin](http://127.0.0.1:18603/admin) to inspect Watch, Act and Desk. Message counts cover the recent flow retained by the panel. The charts keep up to 120 readings per tab. API timing includes decoding and is rounded down to whole milliseconds. Site recovery needs confirmation. Only haunted plants show fault injection on this page. The desk still decides which actions are allowed.
 
+Select [Libraries](http://127.0.0.1:18603/admin/flows) to see the way of data through each of the eight libraries, with what goes in, what the library does with it and who gets the result. A shape moves for what was counted since the last look, at most six for each arrow, and the number next to it is exact and counts from when the tab opened. An arrow without a number shows a way that nobody counts, and stands still. With "reduce motion" the arrows light up instead. The kitchen and the game have the same page.
+
 The [operator package](operator/) also serves the kitchen rail. It uses Dreyri 0.10.0 and requires no JavaScript build. Override the Dreyri port with `WEB_PORT` (default `PORT + 3`). To run against a separate panel, use `cd operator && blood pkg fetch && blood build consoleui.main -o /tmp/operator`, then `API_PORT=8080 WEB_PORT=18603 /tmp/operator`. Keep both services local. Run `blood test` in `operator/` for the shared UI tests.
 
 `just night` tells the whole story in about ten seconds, plus the build, and checks every part of it:

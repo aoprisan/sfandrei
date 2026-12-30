@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.15.0, 30 December 2026
+
+**The admin pages show the way of data through each library**, for the plant, the kitchen and the game. The three applications themselves do the same as in 0.14.0.
+
+- **Dashboards with Dreyri** for all three, in `operator/` and `taram/web/`. `just show`, and `just play` in taram, start them.
+- **"Libraries"**, a new page there: one picture for each of the eight libraries, with what goes in, what the library does with it and who gets the result. Every shape that moves was counted since the last look, and an arrow that nobody counts stands still.
+- **`tools/monitor.py`** in taram counts messages by subject and topic, without reading them.
+
+Nothing has to be converted.
+
 ## 0.14.0, 30 December 2026
 
 **In [taram](taram/README.md) players can pay each other.** sfandrei and usturoi do the same as in 0.13.0.

@@ -25,7 +25,7 @@ pub struct Order { id: str = "", x: u64 = 0, y: u64 = 0, n: u64 = 1, good: str =
 
 @derive(Default)
 pub struct Page {
-    admin: bool, access: str, report: Option<Report>, query: str, focus: str,
+    admin: bool, path: str, tally: flows.Tally, access: str, report: Option<Report>, query: str, focus: str,
     pending: str, warning: str, syncing: bool,
     data: Snapshot, note: str, busy: bool, offline: bool,
     x: u64 = 48, y: u64 = 48
@@ -67,10 +67,12 @@ priv fn send(mut fx: dreyri.Effects<Msg>, act: str, order: Order) {
 
 impl dreyri.Live<Msg> for Page {
     fn title(_m: Page) -> str { "Tărâm · Meadow" }
-    fn style(_m: Page) -> str { CSS.clone() }
+    fn style(_m: Page) -> str { "$CSS${flows.CSS}" }
     fn visit(mut m: Page, url: dreyri.Url, mut _fx: dreyri.Effects<Msg>) -> bool {
-        if url.path != "/" && url.path != "/admin" { return false }
-        m.admin = url.path == "/admin"
+        if url.path != "/" && url.path != "/admin" && url.path != "/admin/flows" { return false }
+        m.admin = url.path != "/"
+        m.path = url.path.clone()
+        m.focus = ""
         m.pending = ""
         true
     }
@@ -107,12 +109,14 @@ impl dreyri.Live<Msg> for Page {
                 m.syncing = false
                 m.warning = ""
                 m.report = .Some(report.clone())
+                if m.path == "/admin/flows" { m.tally.look(ways(report)) }
                 if m.pending != crowd_command(report) { m.pending = "" }
             }
             .Denied => {
                 m.syncing = false
                 m.access = ""
                 m.report = .None
+                m.tally = Default.default()
                 m.warning = "Admin key refused."
             }
             .Missing => { m.syncing = false; m.pending = ""; m.warning = "Monitor unavailable · waiting for a fresh report" }

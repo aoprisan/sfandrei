@@ -8,7 +8,8 @@ pub struct Page {
     ready: bool, kitchen: bool, path: str, key: str, reading: bool, sending: bool, stale: bool,
     plant: Option<Plant>, rail: Option<Rail>, moves: Vec<Movement>, day: Option<Day>,
     health: Health, samples: Vec<Sample>, events: Vec<Change>, query: str, focus: str,
-    choice: Option<Choice>, note: str
+    choice: Option<Choice>, note: str,
+    depths: Vec<Depth>, last: u64, counts: Vec<Count>, tally: flows.Tally
 }
 
 @derive(std.Json)
@@ -23,7 +24,7 @@ pub enum Msg {
     Connect
     Mode { kitchen: bool }
     Read { key: str, flow: bool }
-    State { plant: Plant, moves: Vec<Movement>, health: Health, ms: u64 }
+    State { plant: Plant, moves: Vec<Movement>, depths: Vec<Depth> = [], health: Health, ms: u64 }
     Kitchen { rail: Rail, ms: u64 }
     Predict { key: str, site: u64, temp: i64, cloud: i64 }
     Forecast { day: Day }
@@ -63,7 +64,7 @@ fn refresh(mut m: Page, mut fx: dreyri.Effects<Msg>) {
     if m.reading { return }
     if !m.ready { fx.ask(Msg.Connect, Msg.Unavailable) }
     else if m.kitchen || m.key != "" {
-        fx.ask(Msg.Read { key: m.key.clone(), flow: m.path == "/flow" || m.path == "/admin" }, Msg.Unavailable)
+        fx.ask(Msg.Read { key: m.key.clone(), flow: m.path == "/flow" || m.path.starts_with("/admin") }, Msg.Unavailable)
     } else { return }
     m.reading = true
 }
@@ -80,13 +81,13 @@ fn credential(s: str) -> str {
 
 impl dreyri.Live<Msg> for Page {
     fn title(m: Page) -> str { if m.kitchen { "Usturoi · Kitchen rail" } else { "Sfandrei · Control room" } }
-    fn style(_m: Page) -> str { CSS.clone() }
+    fn style(_m: Page) -> str { "$CSS${flows.CSS}" }
     fn accepts(_m: Page, msg: Msg) -> bool {
         msg is .Search || msg is .Focus || msg is .Unlock || msg is .Choose || msg is .Confirm || msg is .Cancel || msg is .Weather
     }
     fn start(mut m: Page, mut fx: dreyri.Effects<Msg>) { refresh(mut m, mut fx) }
     fn visit(mut m: Page, url: dreyri.Url, mut fx: dreyri.Effects<Msg>) -> bool {
-        if url.path != "/" && url.path != "/flow" && url.path != "/whatif" && url.path != "/admin" { return false }
+        if url.path != "/" && url.path != "/flow" && url.path != "/whatif" && url.path != "/admin" && url.path != "/admin/flows" { return false }
         m.path = url.path.clone()
         m.focus = ""
         m.choice = .None
@@ -115,6 +116,10 @@ impl dreyri.Live<Msg> for Page {
                 m.key = ""
                 m.plant = .None
                 m.moves = []
+                m.depths = []
+                m.last = 0
+                m.counts = []
+                m.tally = Default.default()
                 m.samples = []
                 m.events = []
                 m.health = Default.default()
@@ -124,15 +129,25 @@ impl dreyri.Live<Msg> for Page {
                 m.sending = false
                 m.note = "Key refused. Use the latest link from the service."
             }
-            .State { plant, moves, health, ms } => {
+            .State { plant, moves, depths, health, ms } => {
                 m.health = health.clone()
                 plant_sample(mut m, plant, ms)
                 m.plant = .Some(plant.clone())
                 m.moves = moves.clone()
+                m.depths = depths.clone()
+                count_moves(mut m, moves)
+                if m.path == "/admin/flows" { m.tally.look(ways(m)) }
                 m.reading = false
                 m.stale = false
             }
-            .Kitchen { rail, ms } => { kitchen_sample(mut m, rail, ms); m.rail = .Some(rail.clone()); m.reading = false; m.stale = false }
+            .Kitchen { rail, ms } => {
+                kitchen_sample(mut m, rail, ms)
+                count_rail(mut m, rail)
+                m.rail = .Some(rail.clone())
+                if m.path == "/admin/flows" { m.tally.look(ways(m)) }
+                m.reading = false
+                m.stale = false
+            }
             .Choose(c) => { if valid(m, c) { m.choice = .Some(c.clone()); m.note = "" } }
             .Cancel => m.choice = .None
             .Confirm => {
