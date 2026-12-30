@@ -1,0 +1,40 @@
+namespace taram.tests
+
+test "the model answers what LightGBM answered" {
+    provide { std.sys.SystemFs } {
+        let forest = transilvania.load_lightgbm(std.sys.Fs.read("model/win.txt")?)?
+        assert std.text.join(forest.names().to_vec(), " ") == taram.COLUMNS
+        let n: u64 = 0
+        for line in std.sys.Fs.read_text("model/win.cases")?.lines() {
+            if line.starts_with("#") || line == "" { continue }
+            let v: Vec<f64> = []
+            for p in line.split(" ") { v.push(std.num.parse_f64(p)?) }
+            assert v.len() == 9
+            assert std.f64.abs(forest.predict_f64(v[0..8])? - v[8]) < 1e-12
+            n += 1
+        }
+        assert n == 200
+    }
+}
+
+test "chances add up, whatever the model says" {
+    assert taram.shares([0.5, 0.25, 0.25]) == [500, 250, 250]
+    assert taram.shares([0.0, 0.0, 0.0, 0.0]) == [250, 250, 250, 250]
+    assert taram.shares([1.0, 0.0, 0.0, 0.0]) == [997, 1, 1, 1]
+    // No number at all, which a broken model could say.
+    let odd = taram.shares([0.0 / 0.0, 0.2, 0.1])
+    assert odd[0] == 1 && odd[0] + odd[1] + odd[2] == 1000
+    let third = taram.shares([0.1, 0.1, 0.1])
+    assert third[0] + third[1] + third[2] == 1000
+}
+
+test "a race has four different beasts, and speeds that the model knows" {
+    verify.property(seed: 5, trials: 300) { mut t =>
+        let dice: Vec<u8> = [t.draw<u8>() for _i in 0..4]
+        let all = taram.field(dice)
+        for i in 0..4 { for k in 0..i { if all[i].name == all[k].name { return false } } }
+        let b = all[0].clone()
+        let v = b.speed(t.uint_span(0, 5), t.uint_span(0, 2), t.uint_span(0, 65535))
+        v > 2000 && v <= b.pace + 900
+    }
+}

@@ -1,0 +1,27 @@
+/// The father of each program: starts it, kills it when it hangs, and starts it again.
+namespace taram
+
+/// The exit code for a setting that is wrong. Another life would not help.
+const WRONG: u8 = 2
+/// The exit code for a state that a person has to look at.
+const HOPELESS: u8 = 3
+
+/// Runs this program again as the son: `son ROLE ARGS`.
+fn father(role: str, args: Vec<str>, signals: std.sys.SignalWatcher) -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Signals } {
+    let me = std.sys.Process.self_path() catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("father: ${kind.message()}"); return 1 } }
+    let watch = draculea.Watch { forever: true, final_codes: draculea.Codes.of([WRONG, HOPELESS]) }
+    let fate = draculea.reign(draculea.Policy { max_restarts: 5 }, watch, { _life =>
+        let c = std.sys.command(me)
+        c.args = ["son", role.clone()]
+        for a in args { c.args.push(a.clone()) }
+        c
+    }, { => (try std.sys.Signals.try_recv(signals)) is .Ok(.Some(_)) }, { news =>
+        match news {
+            .Crowned { life, pid } => std.sys.Stdio.eprintln("father: $role, life $life, pid $pid"),
+            .Died { life, death, .. } => std.sys.Stdio.eprintln("father: $role, life $life is over: $death"),
+            _ => (),
+        }
+    }) catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("father: ${kind.message()}"); return 1 } }
+    std.sys.Stdio.eprintln("father: $role: $fate")
+    match fate { .Deposed(_) => 0, .Abdicated { code, .. } => code, _ => 1 }
+}

@@ -1,0 +1,103 @@
+/// A wager: everybody's stakes go into one pool, and those who were right share what the others lost. So the house risks nothing,
+/// and pays nothing that is not there. Pure.
+namespace taram
+
+/// Stakes in one wager. Two of the same player on the same pick count as one.
+pub const STAKES: u64 = 500
+/// The outcomes of one wager.
+pub const PICKS: u64 = 16
+/// Bets of one player on one pick. Each is remembered until the end, to say how it went.
+pub const BETS: u64 = 20
+
+@derive(Eq, Show, std.Json)
+pub struct Staked { pub who: str, pub pick: u64, pub stake: u64, pub ids: Vec<str> }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Stage { None, Open, Paid, Void }
+
+@derive(Eq, Show, std.Json)
+pub struct Wager {
+    pub stage: Stage = .None,
+    pub title: str = "",
+    pub picks: Vec<Pick> = [],
+    /// What is on each pick. It stays when the stakes are paid out.
+    pub pools: Vec<u64> = [],
+    pub closes: i64 = 0,
+    pub due: i64 = 0,
+    pub winner: Option<u64> = .None,
+    pub stakes: Vec<Staked> = [],
+}
+
+/// Whether a program may open this. `now` is when it asks.
+pub fn opens(title: str, picks: Vec<Pick>, closes: i64, due: i64, now: i64) -> bool {
+    title.len() > 0 && title.len() <= 80 && picks.len() >= 2 && picks.len() <= PICKS && closes > now && due > closes && due - now <= 7 * 86400 * SECOND
+        && !picks.any({ p => p.name.len() == 0 || p.name.len() > 40 || p.chance > 1000 })
+}
+
+pub fn Wager.hear(mut w: Wager, id: str, rake: u64, l: Letter, now: i64, mut out: Vec<Post>) {
+    match l {
+        .Open { title, picks, closes, due } => {
+            if w.stage != .None { return }
+            w.stage = .Open
+            w.title = title.clone()
+            w.picks = picks.clone()
+            w.pools = [0 for _p in picks]
+            w.closes = closes
+            w.due = due
+            out.push(Post { to: wager_of(id), at: .Some(due), letter: .Due })
+        },
+        .Stake { who, id: command, pick, stake } => {
+            let mine = w.stakes.find_index({ s => s.who == who && s.pick == pick })
+            let already = if mine is .Some(i) { w.stakes[i].stake } else { 0 }
+            let why = if w.stage != .Open || now >= w.closes { "betting is closed" }
+                else if pick >= w.picks.len() { "there is no such pick" }
+                else if mine.is_none() && w.stakes.len() >= STAKES { "it is full" }
+                else if mine is .Some(i) && w.stakes[i].ids.len() >= BETS { "$BETS bets on one pick at most" }
+                else if already + stake > MOST { "at most $MOST on one pick" }
+                else { "" }
+            if why != "" { told(mut out, who, command, .Refused, why, stake, []); return }
+            w.pools[pick] += stake
+            if mine is .Some(i) {
+                w.stakes[i].stake += stake
+                w.stakes[i].ids.push(command.clone())
+            } else { w.stakes.push(Staked { who: who.clone(), pick, stake, ids: [command.clone()] }) }
+            told(mut out, who, command, .Working, "$stake on ${w.picks[pick].name}", 0, [])
+        },
+        // Too early is no result: betting is still open, and somebody could know it.
+        .Result { winner } => if w.stage == .Open && now >= w.closes && winner < w.picks.len() { w.settle(winner, rake, mut out) },
+        .Due => if w.stage == .Open { w.call_off("no result came", mut out) },
+        _ => (),
+    }
+}
+
+/// Gives all stakes back.
+priv fn Wager.call_off(mut w: Wager, why: str, mut out: Vec<Post>) {
+    w.stage = .Void
+    for s in w.stakes { pay(mut out, s, s.stake, "$why: your stake is back") }
+    w.stakes = []
+}
+
+priv fn Wager.settle(mut w: Wager, winner: u64, rake: u64, mut out: Vec<Post>) {
+    w.winner = .Some(winner)
+    let right = w.pools[winner]
+    if right == 0 { w.call_off("nobody had ${w.picks[winner].name}", mut out); return }
+    let lost: u64 = 0
+    for p in w.pools { lost += p }
+    lost -= right
+    let shared = lost - lost * rake / 10_000
+    let paid: u64 = 0
+    for s in w.stakes {
+        // Rounded down, so all of them together never get more than there is.
+        let gain = if s.pick == winner { s.stake * shared / right } else { 0 }
+        if s.pick == winner { pay(mut out, s, s.stake + gain, "${w.picks[winner].name} won: you get ${s.stake + gain}") } else { pay(mut out, s, 0, "${w.picks[winner].name} won") }
+        paid += gain
+    }
+    if lost > paid { post(mut out, TREASURY, .Fee { coins: lost - paid }) }
+    w.stage = .Paid
+    w.stakes = []
+}
+
+/// The coins come with the first of the bets, and the others only hear how it went.
+priv fn pay(mut out: Vec<Post>, s: Staked, coins: u64, note: str) {
+    for i in 0..s.ids.len() { told(mut out, s.who, s.ids[i], .Done, note, if i == 0 { coins } else { 0 }, []) }
+}

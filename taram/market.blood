@@ -1,0 +1,87 @@
+/// The market of one good: who came first with the best price gets it, at the price of the offer that was there already. What an
+/// open offer is worth is in here, so no offer fails later because its owner has nothing any more. Pure.
+namespace taram
+
+/// Offers in one book, and those of one player in it.
+pub const BOOK: u64 = 400
+pub const OFFERS: u64 = 20
+
+@derive(Eq, Show, std.Json)
+pub struct Offer { pub who: str, pub id: str, pub n: u64, pub price: u64 }
+
+/// Both sides with the best price first, and then the oldest.
+@derive(Eq, Show, std.Json)
+pub struct Market { pub bids: Vec<Offer> = [], pub asks: Vec<Offer> = [], pub last: u64 = 0 }
+
+/// What changed hands, for whoever draws prices.
+@derive(Copy, Eq, Show)
+pub struct Trade { pub n: u64, pub price: u64 }
+
+pub fn Market.hear(mut m: Market, good: str, l: Letter, mut out: Vec<Post>, mut trades: Vec<Trade>) {
+    match l {
+        .Offer { who, id, side, n, price } => m.offer(good, who, id, side, n, price, mut out, mut trades),
+        .Withdraw { who, id, order } => {
+            if m.bids.find_index({ o => o.who == who && o.id == order }) is .Some(i) {
+                let back = m.bids[i].n * m.bids[i].price
+                let _gone = try m.bids.remove(i)
+                told(mut out, who, order, .Done, "taken back", back, [])
+                told(mut out, who, id, .Done, "taken back", 0, [])
+            } else if m.asks.find_index({ o => o.who == who && o.id == order }) is .Some(i) {
+                let back = m.asks[i].n
+                let _gone = try m.asks.remove(i)
+                told(mut out, who, order, .Done, "taken back", 0, [Stack { good: good.clone(), n: back }])
+                told(mut out, who, id, .Done, "taken back", 0, [])
+            } else { told(mut out, who, id, .Refused, "there is no such offer any more", 0, []) }
+        },
+        _ => (),
+    }
+}
+
+priv fn Market.offer(mut m: Market, good: str, who: str, id: str, side: Side, n: u64, price: u64, mut out: Vec<Post>, mut trades: Vec<Trade>) {
+    let buys = side == .Buy
+    let mine: u64 = 0
+    for o in m.bids { if o.who == who { mine += 1 } }
+    for o in m.asks { if o.who == who { mine += 1 } }
+    // Nobody trades with themselves: that would draw any price they like.
+    let own = if buys { m.asks.any({ o => o.who == who && o.price <= price }) } else { m.bids.any({ o => o.who == who && o.price >= price }) }
+    let why = if own { "it would meet an offer of yours" } else if mine >= OFFERS { "you have $OFFERS offers here already" } else if m.bids.len() + m.asks.len() >= BOOK { "the book is full" } else { "" }
+    if why != "" {
+        if buys { told(mut out, who, id, .Refused, why, n * price, []) } else { told(mut out, who, id, .Refused, why, 0, [Stack { good: good.clone(), n }]) }
+        return
+    }
+    let left = n
+    while left > 0 {
+        let best = if buys { m.asks.get_view(0) } else { m.bids.get_view(0) }
+        let .Some(o) = best else { break }
+        if buys && o.price > price || !buys && o.price < price { break }
+        let there = o.clone()
+        let k = std.num.min(left, there.n)
+        left -= k
+        m.last = there.price
+        trades.push(Trade { n: k, price: there.price })
+        let goods: Vec<Stack> = [Stack { good: good.clone(), n: k }]
+        let over = there.n == k
+        let state: Fate = if over { .Done } else { .Working }
+        let note = if over { "all of it, the last at ${there.price}" } else { "${there.n - k} left, the last at ${there.price}" }
+        if buys {
+            told(mut out, there.who, there.id, state, note, k * there.price, [])
+            // They paid for the price that they named.
+            post(mut out, wallet_of(who), .Take { coins: k * (price - there.price), goods })
+            if over { let _gone = try m.asks.remove(0) } else { m.asks[0].n -= k }
+        } else {
+            told(mut out, there.who, there.id, state, note, 0, goods)
+            post(mut out, wallet_of(who), .Take { coins: k * there.price, goods: [] })
+            if over { let _gone = try m.bids.remove(0) } else { m.bids[0].n -= k }
+        }
+    }
+    if left == 0 { told(mut out, who, id, .Done, "all of it, the last at ${m.last}", 0, []); return }
+    told(mut out, who, id, .Working, if left == n { "in the book" } else { "$left left, the last at ${m.last}" }, 0, [])
+    let o = Offer { who: who.clone(), id: id.clone(), n: left, price }
+    if buys {
+        let at = m.bids.find_index({ x => x.price < price }) ?? m.bids.len()
+        m.bids.insert(at, move o) ?? ()
+    } else {
+        let at = m.asks.find_index({ x => x.price > price }) ?? m.asks.len()
+        m.asks.insert(at, move o) ?? ()
+    }
+}

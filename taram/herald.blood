@@ -1,0 +1,66 @@
+/// Tells the players over MQTT what changes: always the whole state of a topic, and retained, so whoever comes later sees it at once.
+/// Nothing comes in this way, and nobody here decides anything by it.
+namespace taram
+
+struct Said { outbox: Outbox, pulses: Vec<Pulse> }
+
+/// What the threads of one program share: what is to be told, and who still works.
+shareable service Hall {
+    fn tell(topic: str, payload: str)
+    fn mark(who: str)
+    fn stuck() -> Option<str>
+    fn next() -> Option<(u64, Outgoing)>
+    fn sent(slot: u64, ticket: u64)
+    fn ended(ticket: u64, has_it: bool)
+    fn again()
+}
+
+fn shared_said() -> std.sync.Shared<std.sync.Mutex<Said>> { std.sync.Shared.new_mutex(Said { outbox: Outbox.new(), pulses: [] }) }
+
+layer Hall.Live: Hall {
+    let said: std.sync.Shared<std.sync.Mutex<Said>> = shared_said()
+
+    fn tell(topic: str, payload: str) { std.sync.Shared.with_mutex(said, { mut s => s.outbox.put_new(Outgoing { topic: "$ROOT/$topic", payload: payload.clone() }) }) }
+    fn mark(who: str) { std.sync.Shared.with_mutex(said, { mut s => mark(mut s.pulses, who, std.sync.wait_clock_ns()) }) }
+    fn stuck() -> Option<str> { std.sync.Shared.with_mutex(said, { s => stuck(s.pulses, std.sync.wait_clock_ns()) }) }
+    fn next() -> Option<(u64, Outgoing)> { std.sync.Shared.with_mutex(said, { s => if s.outbox.next() is .Some(i) { .Some((i, s.outbox.message(i))) } else { .None } }) }
+    fn sent(slot: u64, ticket: u64) { std.sync.Shared.with_mutex(said, { mut s => s.outbox.sent(slot, ticket) }) }
+    fn ended(ticket: u64, has_it: bool) { std.sync.Shared.with_mutex(said, { mut s => s.outbox.ended(ticket, has_it) }) }
+    fn again() { std.sync.Shared.with_mutex(said, { mut s => s.outbox.repeat_all() }) }
+}
+
+/// A name and a password for the MQTT server, if it wants them.
+struct Login { user: Option<str>, password: Option<str> }
+fn read_login() -> Login needs { std.sys.Env } { Login { user: std.sys.Env.var("MQTT_USER"), password: std.sys.Env.var("MQTT_PASSWORD") } }
+
+/// We speak MQTT without TLS, so a password goes to a server on this machine and nowhere else.
+fn Login.may_go_to(l: Login, server: str) -> bool { l.password.is_none() || server.starts_with("127.0.0.1:") || server.starts_with("localhost:") }
+
+/// Publishes what [[Hall]] has, until the process ends.
+fn herald(at: skeyti.Place, who: str, login: Login) needs { Hall, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, skeyti.Store } {
+    let password: Option<Vec<u8>> = if login.password is .Some(p) { .Some(std.bytes.of_str(p)) } else { .None }
+    let will = skeyti.Will { topic: "$ROOT/$who", payload: b"offline".to_vec(), qos: 1, retain: true }
+    let session = skeyti.Options { connect: skeyti.Connect { client_id: "taram-$who", keep_alive: 10, will: .Some(will), username: login.user.clone(), password, version: .V5 }, will_on_leaving: true }
+    let backoff = skeyti.Backoff { first: skeyti.SECOND / 5, max: 5 * skeyti.SECOND }
+    let client = skeyti.Client.new(at.clone(), skeyti.ClientOptions { session, backoff }) catch { _ => { std.sys.Stdio.eprintln("$who: no MQTT client"); return } }
+    Hall.tell(who, "online")
+    while !client.is_stopped() {
+        Hall.mark("herald")
+        while Hall.next() is .Some((slot, m)) {
+            let ticket = try { client.publish(skeyti.Message { topic: m.topic.clone(), payload: std.bytes.of_str(m.payload), qos: 1, retain: true })? } catch { _ => break }
+            Hall.sent(slot, ticket.number())
+        }
+        match move client.next(skeyti.SECOND / 50) {
+            .Some(.Connected(_)) => Hall.again(),
+            .Some(.Disconnected(why)) => std.sys.Stdio.eprintln("$who: MQTT: $why"),
+            // Saying it again to a server that does not want it would never end.
+            .Some(.Published { ticket, outcome }) => {
+                if outcome is .Refused(why) { std.sys.Stdio.eprintln("$who: MQTT does not take it: $why") }
+                Hall.ended(ticket.number(), outcome is .Acknowledged || outcome is .Refused(_))
+            },
+            _ => (),
+        }
+    }
+    std.sys.Stdio.eprintln("$who: the MQTT server does not want us")
+    let _left = client.close()
+}

@@ -1,0 +1,95 @@
+/// Who is in which region, and a copy of every region. Pure.
+///
+/// A region that crashed starts again from its copy. A body that crosses a border changes hands here, in one step, and the neighbour takes
+/// it in with its next tick: so nobody is ever in two regions or in none, whichever actor dies when.
+namespace taram
+
+pub struct Atlas {
+    pub regions: Vec<Region>,
+    pub home: std.Map<str, u64>,
+    /// Players who sleep. They come back where they were.
+    pub asleep: std.Map<str, Body>,
+}
+
+/// What is written to disk.
+@derive(Eq, Show, std.Json)
+pub struct Sheet { pub game: str, pub regions: Vec<Region>, pub asleep: Vec<Body> }
+
+pub fn Atlas.new(g: Game) -> Atlas {
+    Atlas { regions: [new_region(g, i) for i in 0..g.land.wide * g.land.high], home: std.Map.new(), asleep: std.Map.new() }
+}
+
+pub fn Atlas.sheet(a: Atlas, g: Game) -> Sheet { Sheet { game: g.name.clone(), regions: a.regions.clone(), asleep: a.asleep.values_view().to_vec() } }
+
+/// Takes over from a sheet what still fits the game: its map may have changed since.
+pub fn Atlas.read(g: Game, s: Sheet) -> Atlas {
+    let a = Atlas.new(g)
+    if s.game != g.name { return a }
+    for r in s.regions {
+        for p in r.plots {
+            for i in 0..a.regions.len() {
+                if a.regions[i].plots.find_index({ q => q.patch == p.patch }) is .Some(k) { a.regions[i].plots[k].left = std.num.min(p.left, g.patches[p.patch].most) }
+            }
+        }
+        for b in r.bodies { a.enter(g, b) }
+    }
+    for b in s.asleep { if a.home.lookup(b.name).is_none() { a.asleep.put(b.name.clone(), b.clone()) } }
+    a
+}
+
+/// Puts a body on the map, unless it is there already.
+pub fn Atlas.enter(mut a: Atlas, g: Game, b: Body) {
+    if a.home.lookup(b.name).is_some() { return }
+    let most_x = milli(g.land.width() - 1)
+    let most_y = milli(g.land.height() - 1)
+    let new = Body { x: std.num.min(b.x, most_x), y: std.num.min(b.y, most_y), to_x: std.num.min(b.to_x, most_x), to_y: std.num.min(b.to_y, most_y), ..b.clone() }
+    let i = g.land.region_of(new.x, new.y)
+    a.home.put(b.name.clone(), i)
+    a.regions[i].bodies.push(new)
+}
+
+/// Where somebody is. A player who sleeps wakes up, and a new one begins at home.
+pub fn Atlas.wake(mut a: Atlas, g: Game, who: str) -> u64 {
+    if a.home.lookup(who) is .Some(i) { return i }
+    let b = if a.asleep.lookup(who) is .Some(old) { Body { idle: 0, ..old.clone() } } else { newcomer(g, who) }
+    let _slept = a.asleep.remove(who)
+    a.enter(g, b)
+    a.home.lookup(who) ?? 0
+}
+
+/// Region `i` hands in its state after a tick, and gets it back without those who left and with those who came.
+pub fn Atlas.exchange(mut a: Atlas, g: Game, i: u64, r: Region) -> Region {
+    let now = Region { plots: r.plots.clone() }
+    for b in r.bodies {
+        // It was taken away meanwhile.
+        if a.home.lookup(b.name) != .Some(i) { continue }
+        if b.kind == "player" && b.idle >= DOZE {
+            let _gone = a.home.remove(b.name)
+            a.asleep.put(b.name.clone(), b.clone())
+            continue
+        }
+        let to = g.land.region_of(b.x, b.y)
+        if to != i && a.regions[to].bodies.len() < CROWD {
+            a.home.put(b.name.clone(), to)
+            a.regions[to].bodies.push(b.clone())
+        } else { now.bodies.push(b.clone()) }
+    }
+    // Whoever is here by the book, and unknown to the region, has just come.
+    for b in a.regions[i].bodies {
+        if a.home.lookup(b.name) == .Some(i) && r.find(b.name).is_none() { now.bodies.push(b.clone()) }
+    }
+    a.regions[i] = now.clone()
+    now
+}
+
+pub fn Atlas.remove(mut a: Atlas, who: str) {
+    let .Some(i) = a.home.lookup(who) else { return }
+    let _gone = a.home.remove(who)
+    if a.regions[i].find(who) is .Some(k) { let _out = try a.regions[i].bodies.remove(k) }
+}
+
+pub fn Atlas.body(a: Atlas, who: str) -> Option<Body> {
+    let .Some(i) = a.home.lookup(who) else { return .None }
+    let .Some(k) = a.regions[i].find(who) else { return .None }
+    .Some(a.regions[i].bodies[k].clone())
+}

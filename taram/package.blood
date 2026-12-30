@@ -1,0 +1,29 @@
+/// A backend for open-world games.
+Package {
+    name: "taram"
+    version: "0.8.0"
+    entry: "taram.main"
+    toolchain: "0.0.27"
+    caps: [.Net, .Clock, .Env, .Process, .Stdio, .Random, .Scheduler, .Fs]
+    deps: [
+        Dep { name: "draculea", source: .Git { url: "https://github.com/aoprisan/draculea.git", tag: "v0.3.2" }, caps: [.Clock, .Process, .Scheduler, .Stdio] }
+        Dep { name: "kvisl", source: .Git { url: "https://github.com/aoprisan/kvisl.git", tag: "v0.2.1" } }
+        Dep { name: "leikari", source: .Git { url: "https://github.com/aoprisan/leikari.git", tag: "v0.2.1" }, caps: [.Clock, .Random, .Scheduler] }
+        Dep { name: "skeyti", source: .Git { url: "https://github.com/aoprisan/skeyti.git", tag: "v0.3.2" }, caps: [.Net, .Clock, .Fs, .Random] }
+        Dep { name: "strigoi", source: .Git { url: "https://github.com/aoprisan/strigoi.git", tag: "v0.7.1", path: "lib" }, caps: [.Fs, .Clock, .Random] }
+        Dep { name: "transilvania", source: .Git { url: "https://github.com/aoprisan/transilvania.git", tag: "v0.3.2" } }
+        Dep { name: "pricolici", source: .Git { url: "https://github.com/aoprisan/pricolici.git", tag: "v0.2.2", path: "core" }, caps: [] }
+        Dep { name: "pricolici_tasks", source: .Git { url: "https://github.com/aoprisan/pricolici.git", tag: "v0.2.2", path: "tasks" }, caps: [.Clock] }
+        Dep { name: "pricolici_http", source: .Git { url: "https://github.com/aoprisan/pricolici.git", tag: "v0.2.2", path: "http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "vircolac", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.12.0", path: "core" }, caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "vircolac.nats", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.12.0", path: "nats" }, caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { source: .Blood, via: ["strigoi", "kv"], caps: [.Fs] }
+        Grant { source: .Blood, via: ["vircolac", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["skeyti", "tls"], caps: [.Fs] }
+        Grant { source: .Blood, via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

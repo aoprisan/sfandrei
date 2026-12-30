@@ -1,0 +1,112 @@
+/// What the programs say to each other over NATS, and what players say to the gate. Pure.
+///
+/// ```text
+/// taram.bank    Ask     the gate for players, and programs of a game
+/// taram.world   Wish    the same
+/// taram.found   Gift    into a stream: what the world owes a player
+/// ```
+///
+/// Whoever reaches the NATS server may say anything here. Only the gate asks who somebody is.
+namespace taram
+
+pub const BANK: str = "taram.bank"
+pub const WORLD: str = "taram.world"
+pub const FOUND: str = "taram.found"
+
+/// What a player wants. Which fields count depends on `act`.
+@derive(Eq, Show, std.Json)
+pub struct Command {
+    /// Chosen by the player. The same one again is the same command, and gets the same answer.
+    pub id: str = "",
+    /// `walk`, `gather`, `buy`, `sell`, `cancel`, `make` or `bet`.
+    pub act: str = "",
+    pub x: u64 = 0,
+    pub y: u64 = 0,
+    pub good: str = "",
+    pub n: u64 = 1,
+    pub price: u64 = 0,
+    /// The id of the offer to take back.
+    pub order: str = "",
+    pub recipe: str = "",
+    pub wager: str = "",
+    pub pick: u64 = 0,
+    pub stake: u64 = 0,
+}
+
+/// To the bank.
+@derive(Eq, Show, std.Json)
+pub enum Ask {
+    Join { who: str, claim: str },
+    Do { who: str, command: Command },
+    Me { who: str },
+    Market { good: str },
+    Wagers,
+    // From here on only for programs, never for players.
+    Open { id: str, title: str, picks: Vec<Pick>, closes: i64, due: i64 },
+    Result { id: str, winner: u64 },
+    /// Coins out of the treasury, and goods out of nothing.
+    Give { gift: Gift },
+    Charge { who: str, id: str, coins: u64, goods: Vec<Stack> },
+    Audit,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Gift { pub who: str, pub id: str, pub coins: u64 = 0, pub goods: Vec<Stack> = [] }
+
+/// To the world.
+@derive(Eq, Show, std.Json)
+pub enum Wish {
+    Do { who: str, command: Command },
+    Where { who: str },
+    See { x: u64, y: u64 },
+    // Only for programs.
+    /// Puts a thing at a place, from wherever it was. `speed` is in thousandths of a tile a second.
+    Put { name: str, kind: str, x: u64, y: u64, speed: u64 },
+    Go { name: str, x: u64, y: u64, speed: u64 },
+    Remove { name: str },
+}
+
+/// The answer to all of these. `status` is one of HTTP.
+@derive(Eq, Show, std.Json)
+pub struct Reply { pub status: u64, pub json: str }
+
+@derive(Eq, Show, std.Json)
+priv struct Why { why: str }
+
+pub fn no(status: u64, why: str) -> Reply { Reply { status, json: std.json.encode(Why { why: why.clone() }) } }
+pub fn yes<T: std.Json>(status: u64, what: T) -> Reply { Reply { status, json: std.json.encode(what) } }
+
+/// An id that a player may choose: 1 to 40 letters, digits, `-` and `_`.
+pub fn is_id(s: str) -> bool {
+    if s.len() == 0 || s.len() > 40 { return false }
+    for c in std.bytes.of_str(s) { if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') { return false } }
+    true
+}
+
+/// Whether the world does this. Everything else is for the bank.
+pub fn Command.is_worldly(c: Command) -> bool { c.act == "walk" || c.act == "gather" }
+
+/// The letter to the player's wallet, or what is wrong. A good or a wager that does not exist never becomes a letter: that would make an
+/// actor for it.
+pub fn Command.letter(c: Command, g: Game, wagers: Vec<str>) -> Result<Letter, Reply> {
+    if !is_id(c.id) { return .Err(no(400, "it needs an id of your own: 1 to 40 letters and digits")) }
+    let id = c.id.clone()
+    if c.act == "buy" || c.act == "sell" || c.act == "cancel" {
+        if !g.has_good(c.good) { return .Err(no(404, "there is no such good")) }
+        return .Ok(match c.act {
+            "buy" => .Order { id, side: .Buy, good: c.good.clone(), n: c.n, price: c.price },
+            "sell" => .Order { id, side: .Sell, good: c.good.clone(), n: c.n, price: c.price },
+            _ => .Cancel { id, good: c.good.clone(), order: c.order.clone() },
+        })
+    }
+    if c.act == "make" { return .Ok(.Make { id, recipe: c.recipe.clone(), times: c.n }) }
+    if c.act == "bet" {
+        if !wagers.any({ w => w == c.wager }) { return .Err(no(404, "there is no such wager")) }
+        return .Ok(.Bet { id, wager: c.wager.clone(), pick: c.pick, stake: c.stake })
+    }
+    .Err(no(400, "act is one of walk, gather, buy, sell, cancel, make and bet"))
+}
+
+pub fn is_gift(g: Game, x: Gift) -> bool {
+    is_name(x.who) && x.id.len() > 0 && x.id.len() <= 80 && x.coins <= MOST && x.goods.len() <= 8 && !x.goods.any({ s => !g.has_good(s.good) || s.n == 0 || s.n > MOST })
+}

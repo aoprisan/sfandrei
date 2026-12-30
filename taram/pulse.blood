@@ -1,0 +1,22 @@
+/// Who still works. Pure. Each program has several loops, and draculea sees only one beat. So the loop that beats asks here first,
+/// and a single one that hangs is enough to be found.
+namespace taram
+
+/// Longer than anything may take that a loop does between two marks.
+const STUCK: u64 = 5 * skeyti.SECOND
+
+pub struct Pulse { pub who: str, pub at: u64 }
+
+/// `who` goes round its loop at `at`.
+pub fn mark(mut all: Vec<Pulse>, who: str, at: u64) {
+    if all.find_index({ p => p.who == who }) is .Some(i) { all[i].at = at } else { all.push(Pulse { who: who.clone(), at }) }
+}
+
+/// `who` has finished, and will not mark any more.
+pub fn rest(mut all: Vec<Pulse>, who: str) { if all.find_index({ p => p.who == who }) is .Some(i) { let _old = try all.remove(i) } }
+
+/// Somebody who has not been heard for too long. A clock that goes back finds nobody.
+pub fn stuck(all: Vec<Pulse>, now: u64) -> Option<str> {
+    for p in all { if now > p.at && now - p.at > STUCK { return .Some(p.who.clone()) } }
+    .None
+}

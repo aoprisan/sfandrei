@@ -1,0 +1,204 @@
+/// The bank without a disk: the same actors, with a list for the mail. After every command all letters are delivered, and then the
+/// audit has to be right.
+namespace taram
+
+struct Paper { game: Game, now: i64, wallets: Map<str, Wallet>, markets: Map<str, Market>, wagers: Map<str, Wager>, treasury: Treasury, mail: Vec<Post>, trades: Vec<Trade> }
+
+fn small_game() -> Game {
+    Game {
+        name: "test", land: Land { wide: 2, high: 2, size: 8 }, home_x: 1, home_y: 1, speed: 4000,
+        goods: ["wood", "plank"], patches: [],
+        recipes: [Recipe { name: "saw", takes: [Stack { good: "wood", n: 2 }], gives: [Stack { good: "plank", n: 3 }], fee: 1, seconds: 3 }],
+        supply: 100_000, welcome: 1000, rake: 500,
+    }
+}
+
+fn paper() -> Paper {
+    let p = Paper { game: small_game(), now: 0, wallets: Map.new(), markets: Map.new(), wagers: Map.new(), treasury: Treasury {}, mail: [], trades: [] }
+    p.tell(TREASURY, .Genesis { supply: 100_000 })
+    p
+}
+
+/// Delivers what is due, like `Bank.settle` does from the disk.
+fn Paper.deliver(mut p: Paper) {
+    while p.mail.find_index({ m => (m.at ?? 0) <= p.now }) is .Some(i) {
+        let m = p.mail.remove(i) ?? { return }
+        let out: Vec<Post> = []
+        let key = if m.to.len() > 2 { m.to[2..m.to.len()].clone() } else { "" }
+        if m.to == TREASURY { p.treasury.hear(m.letter, mut out) }
+        else if m.to.starts_with("p.") { let w = p.wallets.get(key) ?? Wallet {}; w.hear(p.game, key, m.letter, p.now, mut out); p.wallets.insert(key, w) }
+        else if m.to.starts_with("m.") { let k = p.markets.get(key) ?? Market {}; k.hear(key, m.letter, mut out, mut p.trades); p.markets.insert(key, k) }
+        else { let w = p.wagers.get(key) ?? Wager {}; w.hear(key, p.game.rake, m.letter, p.now, mut out); p.wagers.insert(key, w) }
+        for o in out { p.mail.push(o.clone()) }
+    }
+}
+
+fn Paper.tell(mut p: Paper, to: str, letter: Letter) { p.mail.push(Post { to: to.clone(), letter: letter.clone() }); p.deliver() }
+fn Paper.audit(p: Paper) -> Audit {
+    let c = Count {}
+    for w in p.wallets.values() { c.wallet(w) }
+    for (good, m) in p.markets.entries() { c.market(good, m) }
+    for w in p.wagers.values() { c.wager(w) }
+    c.treasury(p.treasury)
+    c.verdict()
+}
+fn Paper.wallet(p: Paper, who: str) -> Wallet { p.wallets.get(who) ?? Wallet {} }
+fn Paper.how(p: Paper, who: str, id: str) -> Fate { if p.wallet(who).receipt(id) is .Some(r) { r.state } else { .Refused } }
+fn Paper.join(mut p: Paper, who: str) { p.tell(wallet_of(who), .Join { claim: "claim-of-$who" }) }
+fn Paper.order(mut p: Paper, who: str, id: str, side: Side, n: u64, price: u64) { p.tell(wallet_of(who), .Order { id: id.clone(), side, good: "wood", n, price }) }
+fn Paper.race(mut p: Paper) { p.tell("w.r", .Open { title: "race", picks: [Pick { name: "a" }, Pick { name: "b" }], closes: 10 * SECOND, due: 20 * SECOND }) }
+fn Paper.bet(mut p: Paper, who: str, id: str, pick: u64, stake: u64) { p.tell(wallet_of(who), .Bet { id: id.clone(), wager: "r", pick, stake }) }
+
+fn check_audit(p: Paper) { let a = p.audit(); assert a.wrong == [] }
+
+test "a name belongs to who came first" {
+    let p = paper()
+    p.join("ana"); p.tell("p.ana", .Join { claim: "somebody else" })
+    assert p.wallet("ana").claim == "claim-of-ana"
+    assert p.wallet("ana").coins == 1000
+    assert p.treasury.coins == 99_000
+    check_audit(p)
+}
+
+test "an order gets the price that was there, and the rest of its own back" {
+    let p = paper()
+    p.join("ana"); p.join("ben")
+    p.tell("p.ana", .Found { good: "wood", n: 10 })
+    p.order("ana", "s1", .Sell, 10, 5)
+    p.order("ben", "b1", .Buy, 4, 8)
+    assert p.wallet("ben").coins == 980
+    assert p.wallet("ana").coins == 1020
+    assert count(p.wallet("ben").goods, "wood") == 4
+    assert p.how("ben", "b1") == .Done
+    assert p.how("ana", "s1") == .Working
+    p.tell("p.ana", .Cancel { id: "c1", good: "wood", order: "s1" })
+    assert count(p.wallet("ana").goods, "wood") == 6
+    assert p.trades == [Trade { n: 4, price: 5 }]
+    check_audit(p)
+}
+
+test "the best price goes first, and then the oldest offer" {
+    let p = paper()
+    for who in ["ana", "ben", "cat", "dan"] { p.join(who); p.tell(wallet_of(who), .Found { good: "wood", n: 5 }) }
+    p.order("ana", "x", .Sell, 5, 7); p.order("ben", "x", .Sell, 5, 6); p.order("cat", "x", .Sell, 5, 6)
+    p.order("dan", "x", .Buy, 7, 7)
+    assert p.how("ben", "x") == .Done
+    assert p.wallet("cat").coins == 1012
+    assert p.wallet("ana").coins == 1000
+    check_audit(p)
+}
+
+test "nobody trades with themselves or takes what they do not have" {
+    let p = paper()
+    p.join("ana"); p.tell("p.ana", .Found { good: "wood", n: 5 })
+    p.order("ana", "s", .Sell, 5, 7); p.order("ana", "b", .Buy, 1, 9)
+    assert p.how("ana", "b") == .Refused
+    p.order("ana", "t", .Sell, 1, 7); p.order("ana", "u", .Buy, 1000, 2)
+    assert p.how("ana", "t") == .Refused && p.how("ana", "u") == .Refused
+    assert p.wallet("ana").coins == 1000
+    check_audit(p)
+}
+
+test "making takes at once and gives later" {
+    let p = paper()
+    p.join("ana"); p.tell("p.ana", .Found { good: "wood", n: 5 })
+    p.tell("p.ana", .Make { id: "m", recipe: "saw", times: 2 })
+    assert count(p.wallet("ana").goods, "wood") == 1 && count(p.wallet("ana").goods, "plank") == 0
+    check_audit(p)
+    p.now = 3 * SECOND; p.deliver()
+    assert count(p.wallet("ana").goods, "plank") == 6 && p.how("ana", "m") == .Done
+    check_audit(p)
+}
+
+test "a program charges all of it or nothing" {
+    let p = paper()
+    p.join("ana"); p.tell("p.ana", .Found { good: "wood", n: 2 })
+    p.tell("p.ana", .Charge { id: "k", coins: 10, goods: [Stack { good: "wood", n: 3 }] })
+    assert p.how("ana", "k") == .Refused && p.wallet("ana").coins == 1000
+    p.tell("p.ana", .Charge { id: "l", coins: 10, goods: [Stack { good: "wood", n: 2 }] })
+    assert p.how("ana", "l") == .Done && p.wallet("ana").coins == 990
+    check_audit(p)
+}
+
+test "winners share what the losers staked" {
+    let p = paper()
+    for who in ["ana", "ben", "cat"] { p.join(who) }
+    p.race(); p.bet("ana", "1", 0, 100); p.bet("ana", "2", 0, 50); p.bet("ben", "1", 0, 50); p.bet("cat", "1", 1, 200)
+    // Nobody can close it early.
+    p.tell("w.r", .Result { winner: 0 })
+    assert p.how("ana", "1") == .Working
+    p.now = 10 * SECOND
+    p.bet("cat", "late", 0, 1)
+    assert p.how("cat", "late") == .Refused
+    p.tell("w.r", .Result { winner: 0 })
+    // 190 of the 200 are shared, 3 to 1.
+    assert p.wallet("ana").coins == 1142
+    assert p.wallet("ben").coins == 1047
+    assert p.wallet("cat").coins == 800
+    p.tell("w.r", .Result { winner: 1 })
+    assert p.wallet("cat").coins == 800
+    check_audit(p)
+}
+
+test "no result, or no winner, gives every stake back" {
+    for silent in [true, false] {
+        let p = paper()
+        p.join("ana"); p.race(); p.bet("ana", "1", 1, 70)
+        assert p.wallet("ana").coins == 930
+        if silent { p.now = 20 * SECOND; p.deliver() } else { p.now = 10 * SECOND; p.tell("w.r", .Result { winner: 0 }) }
+        assert p.wallet("ana").coins == 1000
+        check_audit(p)
+    }
+}
+
+test "a bet on nothing comes back" {
+    let p = paper()
+    p.join("ana"); p.bet("ana", "1", 0, 70); p.race(); p.bet("ana", "2", 9, 70)
+    assert p.how("ana", "1") == .Refused && p.how("ana", "2") == .Refused && p.wallet("ana").coins == 1000
+    check_audit(p)
+}
+
+test "whatever comes in whatever order, nothing is lost or made up" {
+    verify.property(seed: 11, trials: 150) { mut t =>
+        let p = paper()
+        let names: Vec<str> = ["ana", "ben", "cat"]
+        let good = true
+        let k: u64 = 0
+        let steps = t.uint_span(1, 60)
+        while k < steps {
+            k += 1
+            let who = names[t.uint_span(0, 2)].clone()
+            let to = wallet_of(who)
+            // Ids come twice now and then.
+            let id = "i${t.uint_span(0, 40)}"
+            // Mostly small numbers, and sometimes the edges.
+            let edge: [u64; 5] = [0, 1, MOST, MOST + 1, std.u64.MAX]
+            let n = if t.uint_span(0, 9) == 0 { edge[t.uint_span(0, 4)] } else { t.uint_span(1, 30) }
+            let price = if t.uint_span(0, 9) == 0 { edge[t.uint_span(0, 4)] } else { t.uint_span(1, 12) }
+            let side: Side = if t.draw<bool>() { .Buy } else { .Sell }
+            let thing = if t.uint_span(0, 3) == 0 { "plank" } else { "wood" }
+            match t.uint_span(0, 11) {
+                0 => p.join(who),
+                1 | 2 => p.tell(to, .Found { good: thing, n }),
+                3 | 4 | 5 => p.tell(to, .Order { id, side, good: thing, n, price }),
+                6 => p.tell(to, .Cancel { id, good: thing, order: "i${t.uint_span(0, 40)}" }),
+                7 => p.tell(to, .Make { id, recipe: "saw", times: n }),
+                8 => p.tell(to, .Charge { id, coins: price, goods: [Stack { good: thing, n }] }),
+                9 => p.race(),
+                10 => p.bet(who, id, t.uint_span(0, 2), n),
+                _ => { p.now += t.uint_span(0, 8).to_i64() * SECOND; p.tell("w.r", .Result { winner: t.uint_span(0, 2) }) },
+            }
+            if !p.audit().ok { good = false }
+        }
+        good
+    }
+}
+
+test "one player cannot fill a wager's memory with tiny bets" {
+    let p = paper()
+    p.join("ana"); p.race()
+    for i in 0..BETS + 5 { p.bet("ana", "b$i", 0, 1) }
+    assert p.wallet("ana").coins == 1000 - BETS
+    assert p.how("ana", "b$BETS") == .Refused
+    check_audit(p)
+}

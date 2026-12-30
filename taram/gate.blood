@@ -1,0 +1,233 @@
+/// The gate: HTTP for players. It knows nobody and keeps nothing but one secret, from which it makes everybody's key.
+///
+/// ```text
+/// player ─▶ [http] ─▶ limiter ─▶ [workers] ─▶ NATS ─▶ bank or world
+/// ```
+///
+/// It is the only one that asks who somebody is, and a player's request can only become one of the asks that are for players.
+namespace taram
+
+const WORKERS: u64 = 32
+
+/// How many newcomers may come in. Everybody gets a welcome out of the treasury, so somebody could come very often.
+@derive(Copy)
+struct Joins { left: u64, at: u64 }
+const JOINS: u64 = 20
+const JOIN_EVERY: u64 = 500_000_000
+
+/// Whether one more may come at `now`. Pure.
+fn Joins.take(mut j: Joins, now: u64) -> bool {
+    let more = std.u64.saturating_sub(now, j.at) / JOIN_EVERY
+    if j.left + more >= JOINS { j.left = JOINS; j.at = now } else { j.left += more; j.at += more * JOIN_EVERY }
+    if j.left == 0 { return false }
+    j.left -= 1
+    true
+}
+
+@derive(Eq, Show, std.Json)
+struct Newcomer { name: str, claim: str }
+/// The answer to a newcomer. `key` goes into `Authorization: Bearer KEY`.
+@derive(Eq, Show, std.Json)
+struct Welcomed { name: str, key: str }
+
+fn sealed(secret: str, what: str) -> str { std.enc.hex_str(std.crypto.hmac_sha256(std.bytes.of_str(secret), std.bytes.of_str(what))) }
+fn key_for(secret: str, name: str) -> str { "$name.${sealed(secret, "key:$name")}" }
+
+/// Whose key this is, if it is one.
+fn who_has(secret: str, key: str) -> Option<str> {
+    let .Ok(dot) = (try key.find(".")) else { return .None }
+    let name = key[0..dot].clone()
+    if !is_name(name) || !std.crypto.ct_eq(std.bytes.of_str(key), std.bytes.of_str(key_for(secret, name))) { return .None }
+    .Some(name)
+}
+
+const JOIN: u32 = 1
+const ACT: u32 = 2
+const ME: u32 = 3
+const REGION: u32 = 4
+const MARKET: u32 = 5
+const WAGERS: u32 = 6
+
+/// Money goes before walking when it is tight. What was paid for must not wait for sightseers.
+layer Ranks: pricolici_http.Policy {
+    fn priority(meta: http.RequestMeta, req: http.Request) -> pricolici.Priority {
+        if meta.route_id == ACT {
+            let act = req.param(0) ?? ""
+            if act == "walk" { .Low } else if act == "gather" { .Normal } else { .Critical }
+        } else if meta.route_id == ME { .High } else { .Low }
+    }
+    fn retry_after_secs() -> Option<u64> { .Some(1) }
+}
+
+/// Asks a program over NATS, and waits.
+fn ask(c: vircolac.nats.Client, subject: str, what: str, wait: std.time.Duration) -> Reply needs { std.tasks.Tasks } {
+    let m = c.request(subject, std.bytes.of_str(what), wait) catch {
+        vircolac.nats.Error.NoResponders => return no(503, "it is closed at the moment"),
+        // It may have happened all the same.
+        _ => return no(504, "no answer: ask again with the same id"),
+    }
+    std.json.decode_bytes<Reply>(m.payload) catch { std.json.Bad { .. } => no(502, "an answer that makes no sense") }
+}
+
+fn said(r: Reply) -> http.Response {
+    let code = if r.status >= 200 && r.status < 600 { r.status.to_u16() } else { 502 }
+    let a = http.Response.text(code, r.json.clone()).with_content_type("application/json").with_header("cache-control", "no-store")
+    if r.status == 503 || r.status == 504 || r.status == 429 { a.with_header("retry-after", "1") } else { a }
+}
+
+fn enter(c: vircolac.nats.Client, secret: str, joins: std.sync.Mutex<Joins>, raw: [u8]) -> Reply needs { std.tasks.Tasks } {
+    let n = std.json.decode_bytes<Newcomer>(raw) catch { std.json.Bad { .. } => return no(400, "it needs a name and a claim") }
+    if !is_name(n.name) { return no(400, "a name is 1 to 24 small letters, digits and -, and begins with a letter") }
+    if n.claim.len() < 16 || n.claim.len() > 200 { return no(400, "a claim is a secret of your own: 16 to 200 characters that nobody can guess") }
+    if !(joins.with { mut j => j.take(std.sync.wait_clock_ns()) }) { return no(429, "too many newcomers") }
+    // The bank gets to see only what it needs to know it again.
+    let r = ask(c, BANK, std.json.encode(Ask.Join { who: n.name.clone(), claim: sealed(secret, "claim:${n.name}:${n.claim}") }), std.time.seconds(3))
+    if r.status == 200 { yes(200, Welcomed { name: n.name.clone(), key: key_for(secret, n.name) }) } else { r }
+}
+
+fn wait() -> std.time.Duration { std.time.seconds(3) }
+
+layer Doors(c: vircolac.nats.Client, secret: str, joins: std.sync.Mutex<Joins>): http.WorkerHandler needs { std.tasks.Tasks } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let post = meta.route_id == JOIN || meta.route_id == ACT
+        // A page that is open in somebody's browser cannot send this kind of content by itself.
+        if post && req.header("content-type") != .Some("application/json") { return .Reply(said(no(415, "it has to be application/json"))) }
+        if meta.route_id == JOIN { return .Reply(said(enter(c, secret, joins, req.body_bytes()))) }
+        if meta.route_id == REGION {
+            let (x, y) = try { (std.num.parse_u64(req.param(0) ?? "")?, std.num.parse_u64(req.param(1) ?? "")?) } catch { _ => return .Reply(said(no(404, "there is no such region"))) }
+            return .Reply(said(ask(c, WORLD, std.json.encode(Wish.See { x, y }), wait())))
+        }
+        if meta.route_id == MARKET { return .Reply(said(ask(c, BANK, std.json.encode(Ask.Market { good: req.param(0) ?? "" }), wait()))) }
+        if meta.route_id == WAGERS { return .Reply(said(ask(c, BANK, std.json.encode(Ask.Wagers), wait()))) }
+        // From here on it matters who it is.
+        let .Some(who) = who_has(secret, req.bearer() ?? "") else { return .Reply(said(no(401, "that is no key of ours")) ) }
+        if meta.route_id == ME { return .Reply(said(ask(c, BANK, std.json.encode(Ask.Me { who }), wait()))) }
+        let sent = std.json.decode_bytes<Command>(req.body_bytes()) catch { std.json.Bad { .. } => return .Reply(said(no(400, "that is no command"))) }
+        // The path says what it is, because the limiter goes by it.
+        let command = Command { act: req.param(0) ?? "", ..sent.clone() }
+        let r = if command.is_worldly() { ask(c, WORLD, std.json.encode(Wish.Do { who, command }), wait()) } else { ask(c, BANK, std.json.encode(Ask.Do { who, command }), wait()) }
+        .Reply(said(r))
+    }
+}
+
+layer Site: http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let plan = http.BodyPlan.Worker { max_bytes: .Some(4096) }
+        b.add_with_plan(.Post, "/join", JOIN, plan)?
+        b.add_with_plan(.Post, "/act/{act}", ACT, plan)?
+        b.add_with_plan(.Get, "/me", ME, plan)?
+        b.add_with_plan(.Get, "/region/{x}/{y}", REGION, plan)?
+        b.add_with_plan(.Get, "/market/{good}", MARKET, plan)?
+        b.add_with_plan(.Get, "/wagers", WAGERS, plan)?
+    }
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        .Reply(http.unmatched_response(req) ?? http.Response.status(404))
+    }
+}
+
+layer Clockwork: http.Ticker needs { Hall } { fn on_tick(_now_ms: u64) -> http.TickAction { Hall.mark("the door"); .Continue } }
+
+/// The secret that all keys come from. Made once, and only the owner of the file can read it.
+fn secret_at(path: str) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno, std.Malformed } {
+    if std.sys.Fs.exists(path)? {
+        let old = std.sys.Fs.read_text(path)?
+        if old.len() == 64 { return old }
+        // A new one would lock everybody out without a word.
+        fail std.Malformed { at: 0 }
+    }
+    let new = std.enc.hex_str(std.sys.Random.bytes(32)?)
+    // Makes it with 0600.
+    std.sys.Fs.write(path, std.bytes.of_str(new))?
+    new
+}
+
+/// Beats for the father as long as the HTTP loop goes round and there is a line to NATS, or hope for one.
+fn mind(c: vircolac.nats.Client) needs { Hall, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+    while !(c.status() is .Stopped(_)) {
+        if Hall.stuck() is .Some(who) { std.sys.Stdio.eprintln("gate: $who hangs") } else { draculea.beat() }
+        std.sys.Clock.sleep(std.time.millis(200))
+    }
+    std.sys.Stdio.eprintln("gate: no line to NATS any more")
+    std.sys.Process.exit(1)
+}
+
+fn open_doors(c: vircolac.nats.Client, secret: str, port: u16, joins: std.sync.Mutex<Joins>, gate: pricolici_tasks.Gate, pool: http.WorkerPool, signals: std.sys.SignalWatcher) -> u8
+    needs { Hall, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.tasks.Tasks }
+{
+    let end: u8 = 0
+    provide { Ranks, Doors(c, secret, joins), Site, http.SseHub.None, Clockwork, http.PipeLane.None } {
+        provide { pricolici_http.Limited(gate), http.WorkerLane.FromPool(pool) } {
+            scope {
+                let working = fork { pool.run() }
+                let minding = fork { mind(c) }
+                end = try {
+                    let config = http.ServerConfig { port, tick_ms: .Some(500), drain_ms: 300, config: http.Config { max_body: 4096, idle_ms: 15_000, read_progress_ms: 5000 } }
+                    let (server, handle) = http.BoundServer.bind(move config)?
+                    std.sys.Stdio.eprintln("gate: open at http://127.0.0.1:${server.port()}")
+                    let ran: Option<()> = try http.BoundServer.run_on_signals(move server, signals)
+                    http.ServerHandle.release(move handle)
+                    if ran is .Some(_) { 0 } else { 1 }
+                } catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("gate: port $port: ${kind.message()}"); 1 } }
+                // Nothing here has to be put away.
+                std.sys.Process.exit(end)
+                pool.close()
+                std.tasks.Task.join_ok(move working)
+                std.tasks.Task.join_ok(move minding)
+            }
+        }
+    }
+    end
+}
+
+fn gate(url: str, port: u16, path: str, signals: std.sys.SignalWatcher) -> u8
+    needs { Hall, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.sys.Fs, std.sys.Random, std.tasks.Tasks }
+{
+    let secret = secret_at(path) catch { _ => { std.sys.Stdio.eprintln("gate: $path is no secret of ours"); return HOPELESS } }
+    let config = pricolici.Config {
+        // An answer takes a journal or a tick, whatever the load. A fixed limit does for that, and nobody measured a better one here.
+        id: 1, algorithm: .Fixed, initial_limit: WORKERS * 3 / 4, min_limit: 4, max_limit: WORKERS,
+        shares: pricolici.Shares { critical: 300, high: 100, normal: 100, low: 50 },
+    }
+    let limiter = pricolici_tasks.Gate.new(config) catch { _ => { std.sys.Stdio.eprintln("gate: the limits make no sense"); return HOPELESS } }
+    let pool = http.WorkerPool.new(http.WorkerConfig { workers: WORKERS }) catch { _ => { let _left = pricolici_tasks.Gate.close(move limiter); std.sys.Stdio.eprintln("gate: too many workers for this machine"); return HOPELESS } }
+    let joins = std.sync.Mutex.new(Joins { left: JOINS, at: std.sync.wait_clock_ns() })
+    let end: u8 = 1
+    provide { vircolac.Transport.Tcp } {
+        while !asked_to_stop(signals) {
+            draculea.beat()
+            try {
+                let c = vircolac.nats.Client.open(url, vircolac.nats.Options { name: "taram gate", discover: false })?
+                defer vircolac.nats.Client.release(move c)
+                scope {
+                    let io = fork { c.run() }
+                    defer c.close(move io)
+                    end = open_doors(c, secret, port, joins, limiter, pool, signals)
+                }
+                break
+            } catch { e => std.sys.Stdio.eprintln("gate: $e") }
+            std.sys.Clock.sleep(std.time.seconds(1))
+        }
+    }
+    let _count = std.sync.Mutex.into_inner(move joins)
+    http.WorkerPool.release(move pool)
+    let _left = pricolici_tasks.Gate.close(move limiter)
+    end
+}
+
+/// Asks the bank or the world once, for a person at the keyboard and for scripts. 0 if the answer is a good one.
+fn ask_once(url: str, subject: str, what: str) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } {
+    provide { vircolac.Transport.Tcp } {
+        try {
+            let c = vircolac.nats.Client.open(url, vircolac.nats.Options { name: "taram ask", discover: false })?
+            defer vircolac.nats.Client.release(move c)
+            scope {
+                let io = fork { c.run() }
+                defer c.close(move io)
+                let r = ask(c, subject, what, std.time.seconds(5))
+                std.sys.Stdio.eprintln("${r.status}")
+                let _out = try std.sys.Stdio.write_out("${r.json}\n")
+                if r.status < 300 { 0 } else { 1 }
+            }
+        } catch { e => { std.sys.Stdio.eprintln("ask: $e"); 1 } }
+    }
+}
