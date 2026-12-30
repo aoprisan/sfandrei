@@ -1,0 +1,102 @@
+/// Facts, budgets and the merchant's prices, without a disk.
+namespace taram
+
+test "what happened is told, and nothing that did not happen" {
+    let p = paper()
+    p.join("ana"); p.join("ana"); p.join("ben")
+    p.tell("p.ana", .Found { good: "wood", n: 5 })
+    p.tell("p.ana", .Found { good: "gold", n: 5 })
+    p.tell("p.ana", .Found { good: "plank", n: 1, given: true })
+    p.order("ana", "s", .Sell, 5, 7)
+    p.order("ben", "poor", .Buy, 1000, 7)
+    p.order("ben", "b", .Buy, 2, 9)
+    p.tell("p.ana", .Charge { id: "k", coins: 5000, goods: [] })
+    assert p.facts == [
+        Fact.Joined { who: "ana" }, .Joined { who: "ben" }, .Found { who: "ana", good: "wood", n: 5 }, .Given { who: "ana", good: "plank", n: 1 },
+        .Sold { good: "wood", n: 2, price: 7, seller: "ana", buyer: "ben" },
+    ]
+}
+
+test "a wager tells who came in, and who got what" {
+    let p = paper()
+    p.join("ana"); p.join("ben"); p.race()
+    p.bet("ana", "1", 0, 100); p.bet("ben", "1", 1, 100)
+    p.now = 10 * SECOND
+    p.bet("ben", "late", 0, 1)
+    p.tell("w.r", .Result { winner: 0 }); p.tell("w.r", .Result { winner: 1 })
+    let last = p.facts.slice(2, p.facts.len())
+    assert last == [
+        Fact.Opened { wager: "r", title: "race" }, .Staked { who: "ana", wager: "r", pick: 0, stake: 100 }, .Staked { who: "ben", wager: "r", pick: 1, stake: 100 },
+        .Ended { wager: "r", winner: .Some(0) }, .Won { who: "ana", wager: "r", coins: 195 },
+    ]
+}
+
+test "a budget pays all of a reward or nothing, and never more than it got" {
+    let p = paper()
+    p.join("ana")
+    p.tell(TREASURY, .Grant { budget: "quests", coins: 100 })
+    p.tell(TREASURY, .Grant { budget: "greedy", coins: 1_000_000 })
+    p.tell("b.quests", .Reward { who: "ana", coins: 70, id: "q1" })
+    p.tell("b.quests", .Reward { who: "ana", coins: 70, id: "q2" })
+    assert p.wallet("ana").coins == 1070
+    let b = p.budgets.get("quests")?
+    assert b.coins == 30 && b.granted == 100 && b.can("ana", "q1", 70) && !b.can("ana", "q2", 70) && !b.can("ben", "q1", 70) && b.can("ana", "q2", 30)
+    assert !p.budgets.contains("greedy")
+    assert p.facts[p.facts.len() - 1] == .Rewarded { who: "ana", id: "q1", coins: 70, budget: "quests" }
+    check_audit(p)
+}
+
+test "the same letter of facts always gets the same numbers" {
+    let p = Press { told: 7 }
+    let facts: Vec<Fact> = [.Joined { who: "ana" }, .Joined { who: "ben" }]
+    assert [x.n for x in p.number(5_000_000, facts)] == [8, 9]
+    assert p.number(5_000_000, facts) == p.number(5_000_000, facts)
+}
+
+/// Lets somebody trade with a merchant in any way, and then sell or buy back until they have as many goods as before. True if they did not
+/// gain a coin.
+fn no_pump(mut t: std.Tape) -> bool {
+    let low = t.uint_span(1, 20)
+    let full = t.uint_span(1, 300)
+    let s = Shelf { low, high: low + t.uint_span(0, 40), full, lot: t.uint_span(1, full) }
+    let start = t.uint_span(0, full + 20)
+    let (stock, spent, earned, held) = (start, 0u64, 0u64, 0u64)
+    for _i in 0..t.uint_span(1, 40) {
+        let q = s.quote(stock, 1_000_000)
+        if q.bid_n > 0 && q.ask_n > 0 && q.bid >= q.ask { return false }
+        if t.draw<bool>() {
+            let n = std.num.min(t.uint_span(0, s.lot), q.ask_n)
+            stock -= n; held += n; spent += n * q.ask
+        } else {
+            let n = std.num.min(std.num.min(t.uint_span(0, s.lot), q.bid_n), held)
+            stock += n; held -= n; earned += n * q.bid
+        }
+    }
+    while held > 0 {
+        let q = s.quote(stock, 1_000_000)
+        let n = std.num.min(q.bid_n, held)
+        if n == 0 { return true }
+        stock += n; held -= n; earned += n * q.bid
+    }
+    earned <= spent
+}
+
+test "nobody gets rich by trading back and forth with a merchant" { verify.property(seed: 3, trials: 400) { mut t => no_pump(mut t) } }
+
+test "a merchant offers only what it has" {
+    let s = Shelf { low: 2, high: 10, full: 100, lot: 20 }
+    assert s.quote(0, 1000) == Quote { bid: 9, bid_n: 20, ask: 11, ask_n: 0 }
+    assert s.quote(100, 1000) == Quote { bid: 2, bid_n: 0, ask: 5, ask_n: 20 }
+    assert s.quote(50, 7) == Quote { bid: 5, bid_n: 1, ask: 9, ask_n: 20 }
+    assert ware_of(offer_id(.Sell, 3, 77)) == .Some(3) && ware_of("start").is_none() && ware_of("xb_1_2").is_none()
+    assert is_id("x${offer_id(.Buy, 7, 9_999_999_999_999)}")
+}
+
+test "a stall that makes no sense is refused" {
+    let s = Stall { name: "m", budget: 10, capital: 10, wares: [Ware { good: "wood", shelf: Shelf { low: 1, high: 2, full: 5, lot: 5 } }] }
+    assert s.wrong().is_none()
+    let twice = s.clone(); twice.wares.push(s.wares[0].clone())
+    let greedy = s.clone(); greedy.capital = 11
+    let empty = s.clone(); empty.wares[0].shelf.full = 0
+    assert twice.wrong().is_some() && greedy.wrong().is_some() && empty.wrong().is_some()
+}

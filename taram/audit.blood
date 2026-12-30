@@ -14,6 +14,7 @@ pub fn Count.market(mut c: Count, good: str, m: Market) {
     for o in m.asks { add(mut c.goods, good, o.n) }
 }
 pub fn Count.wager(mut c: Count, w: Wager) { for s in w.stakes { c.coins += s.stake } }
+pub fn Count.budget(mut c: Count, b: Budget) { c.coins += b.coins }
 pub fn Count.treasury(mut c: Count, t: Treasury) { c.coins += t.coins; c.supply = t.supply }
 
 @derive(Eq, Show, std.Json)

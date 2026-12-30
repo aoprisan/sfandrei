@@ -1,0 +1,27 @@
+/// Coins that a program may give away. The treasury fills it once, and when it is empty the program has nothing more to give, whatever is
+/// wrong with it. Pure.
+namespace taram
+
+/// `granted` is what the treasury ever put in. `paid` has the last rewards, for a program that asks again.
+@derive(Eq, Show, std.Json)
+pub struct Budget { pub granted: u64 = 0, pub coins: u64 = 0, pub paid: Vec<str> = [] }
+
+pub fn budget_of(name: str) -> str { "b.$name" }
+
+/// Whether it can pay this reward, or has paid it.
+pub fn Budget.can(b: Budget, who: str, id: str, coins: u64) -> bool { coins <= b.coins || b.paid.any({ p => p == "$who:$id" }) }
+
+pub fn Budget.hear(mut b: Budget, name: str, l: Letter, mut out: Vec<Post>) {
+    match l {
+        .Take { coins, .. } => { b.coins += coins; b.granted += coins },
+        // The bank asks `can` first. All of it or nothing: half a reward would look like a whole one.
+        .Reward { who, coins, id } => if coins > 0 && coins <= b.coins {
+            b.coins -= coins
+            if b.paid.len() >= RECEIPTS { let _old = try b.paid.remove(0) }
+            b.paid.push("$who:$id")
+            post(mut out, wallet_of(who), .Take { coins, goods: [] })
+            fact(mut out, .Rewarded { who: who.clone(), id: id.clone(), coins, budget: name.clone() })
+        },
+        _ => (),
+    }
+}

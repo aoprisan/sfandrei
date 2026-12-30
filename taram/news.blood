@@ -1,0 +1,60 @@
+/// What happened in the bank, for a game's own programs: quests, characters that react, statistics. Pure.
+///
+/// A fact goes to the actor `news` in a letter, and strigoi writes that letter together with the change that it tells of. So there is no
+/// fact without a change and no change without its fact, whoever dies when. That actor has no value, and only hands on what it hears.
+namespace taram
+
+/// The subject is this and the kind of the fact, such as `taram.news.sold`.
+pub const NEWS_ROOT: str = "taram.news"
+pub const NEWS: str = "news"
+
+@derive(Eq, Show, std.Json)
+pub enum Fact {
+    Joined { who: str },
+    /// Gathered in the world.
+    Found { who: str, good: str, n: u64 },
+    /// Goods from a program.
+    Given { who: str, good: str, n: u64 },
+    /// Coins from a program. `budget` is empty if the treasury paid.
+    Rewarded { who: str, id: str, coins: u64, budget: str },
+    Charged { who: str, id: str, coins: u64, goods: Vec<Stack> },
+    /// What the player started with the command `id` is ready.
+    Made { who: str, id: str, goods: Vec<Stack> },
+    Sold { good: str, n: u64, price: u64, seller: str, buyer: str },
+    Opened { wager: str, title: str },
+    Staked { who: str, wager: str, pick: u64, stake: u64 },
+    /// Without a winner everybody got the stake back.
+    Ended { wager: str, winner: Option<u64> },
+    /// `coins` is what the player got, with the stake.
+    Won { who: str, wager: str, coins: u64 },
+}
+
+pub fn Fact.kind(f: Fact) -> str {
+    match f {
+        .Joined { .. } => "joined", .Found { .. } => "found", .Given { .. } => "given", .Rewarded { .. } => "rewarded", .Charged { .. } => "charged", .Made { .. } => "made",
+        .Sold { .. } => "sold", .Opened { .. } => "opened", .Staked { .. } => "staked", .Ended { .. } => "ended", .Won { .. } => "won",
+    }
+}
+
+/// A fact as programs get it. `n` counts from 1 without a gap, so whoever sees a number again has seen the fact. `at` is in milliseconds
+/// since 1970.
+@derive(Eq, Show, std.Json)
+pub struct News { pub n: u64, pub at: u64, pub fact: Fact }
+
+/// The state of the actor `news`: how many facts it has handed on.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Press { pub told: u64 = 0 }
+
+/// The facts of a letter with their numbers. The same letter gets the same numbers again, until it is over.
+pub fn Press.number(p: Press, at: i64, facts: Vec<Fact>) -> Vec<News> {
+    [News { n: p.told + i + 1, at: at.to_u64() / 1_000_000, fact: facts[i].clone() } for i in 0..facts.len()]
+}
+
+fn fact(mut out: Vec<Post>, f: Fact) { post(mut out, NEWS, .Report { at: 0, facts: [f.clone()] }) }
+
+/// All facts of one change as one letter, or nothing.
+fn report(out: Vec<Post>, now: i64) -> Option<Letter> {
+    let all: Vec<Fact> = []
+    for p in out { if p.letter is .Report { facts, .. } { for f in facts { all.push(f.clone()) } } }
+    if all.is_empty() { .None } else { .Some(.Report { at: now, facts: all }) }
+}

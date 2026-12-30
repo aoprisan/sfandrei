@@ -1,0 +1,9 @@
+{
+  "name": "merchant",
+  "budget": 20000, "capital": 10000, "hello": 10,
+  "wares": [
+    {"good": "wood", "shelf": {"low": 1, "high": 6, "full": 400, "lot": 20}, "stock": 40},
+    {"good": "plank", "shelf": {"low": 2, "high": 10, "full": 400, "lot": 20}, "stock": 40},
+    {"good": "stone", "shelf": {"low": 2, "high": 9, "full": 400, "lot": 20}, "stock": 40}
+  ]
+}

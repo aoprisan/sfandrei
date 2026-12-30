@@ -1,0 +1,66 @@
+/// What a merchant pays and asks. The more there is on the shelf, the less a thing is worth to it. Pure.
+///
+/// Nobody can earn anything by selling to it and buying back, or the other way round: it buys at the price that it will have when a whole lot
+/// has come in, and sells at the one from before.
+namespace taram
+
+/// `full` is how many it wants at most. It pays nearly `high` for the first ones, and `low` for the last.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Shelf { pub low: u64, pub high: u64, pub full: u64, pub lot: u64 }
+
+@derive(Eq, Show, std.Json)
+pub struct Ware { pub good: str, pub shelf: Shelf, pub stock: u64 = 0 }
+
+/// The merchant's file.
+@derive(Eq, Show, std.Json)
+pub struct Stall {
+    /// The name in the game, and of the budget.
+    pub name: str,
+    /// All the coins that it ever gets from the treasury.
+    pub budget: u64,
+    /// The part of them that it trades with.
+    pub capital: u64,
+    /// For everybody who sells it something, once in a week.
+    pub hello: u64 = 0,
+    pub wares: Vec<Ware>,
+}
+
+/// Both sides of what it offers. An `n` of 0 is no offer.
+@derive(Copy, Eq, Show)
+pub struct Quote { pub bid: u64, pub bid_n: u64, pub ask: u64, pub ask_n: u64 }
+
+/// What one is worth when `stock` are there. Never rises with it.
+pub fn Shelf.worth(s: Shelf, stock: u64) -> u64 { s.high - (s.high - s.low) * std.num.min(stock, s.full) / s.full }
+
+/// What it offers with `stock` on the shelf and `coins` for this good.
+pub fn Shelf.quote(s: Shelf, stock: u64, coins: u64) -> Quote {
+    let bid = s.worth(stock + s.lot)
+    let ask = s.worth(std.u64.saturating_sub(stock, s.lot)) + 1
+    Quote { bid, bid_n: std.num.min(std.num.min(s.lot, std.u64.saturating_sub(s.full, stock)), coins / bid), ask, ask_n: std.num.min(s.lot, stock) }
+}
+
+pub fn Stall.wrong(s: Stall) -> Option<str> {
+    if !is_name(s.name) { return .Some("its name") }
+    if s.budget == 0 || s.budget > MOST_SUPPLY || s.capital == 0 || s.capital > std.num.min(MOST, s.budget) || s.hello > MOST { return .Some("budget, capital or hello") }
+    if s.wares.is_empty() || s.wares.len() > 8 { return .Some("wares: 1 to 8") }
+    for i in 0..s.wares.len() {
+        let w = s.wares[i].clone()
+        let f = w.shelf
+        if !is_name(w.good) || (s.wares.find_index({ x => x.good == w.good })) != .Some(i) || f.low == 0 || f.low > f.high || f.high >= MOST || f.full == 0 || f.full > MOST || f.lot == 0 || f.lot > f.full || w.stock > MOST { return .Some("the ware ${w.good}") }
+    }
+    .None
+}
+
+pub fn read_stall(raw: [u8]) -> Result<Stall, str> {
+    let s = std.json.decode_bytes<Stall>(raw) catch { std.json.Bad { .. } => return .Err("it is not the JSON of a stall") }
+    if s.wrong() is .Some(why) { return .Err(why) }
+    .Ok(s)
+}
+
+/// The id of an offer says which ware it is for, so that a merchant that was started again knows its own.
+fn offer_id(side: Side, ware: u64, stamp: u64) -> str { "${if side == .Buy { "b" } else { "s" }}_${ware}_$stamp" }
+fn ware_of(id: str) -> Option<u64> {
+    let parts = id.split("_")
+    if parts.len() != 3 || parts[0] != "b" && parts[0] != "s" { return .None }
+    .Some(std.num.parse_u64(parts[1]) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None })
+}

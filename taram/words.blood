@@ -4,6 +4,7 @@
 /// taram.bank    Ask     the gate for players, and programs of a game
 /// taram.world   Wish    the same
 /// taram.found   Gift    into a stream: what the world owes a player
+/// taram.news.*  News    a stream from the bank: what happened
 /// ```
 ///
 /// Whoever reaches the NATS server may say anything here. Only the gate asks who somebody is.
@@ -44,14 +45,17 @@ pub enum Ask {
     // From here on only for programs, never for players.
     Open { id: str, title: str, picks: Vec<Pick>, closes: i64, due: i64 },
     Result { id: str, winner: u64 },
-    /// Coins out of the treasury, and goods out of nothing.
+    /// Coins out of a budget or the treasury, and goods out of nothing.
     Give { gift: Gift },
+    /// Sees to it that the treasury has put `total` coins into this budget, all in all. The same again changes nothing.
+    Fund { name: str, total: u64 },
+    Budget { name: str },
     Charge { who: str, id: str, coins: u64, goods: Vec<Stack> },
     Audit,
 }
 
 @derive(Eq, Show, std.Json)
-pub struct Gift { pub who: str, pub id: str, pub coins: u64 = 0, pub goods: Vec<Stack> = [] }
+pub struct Gift { pub who: str, pub id: str, pub coins: u64 = 0, pub goods: Vec<Stack> = [], pub budget: str = "" }
 
 /// To the world.
 @derive(Eq, Show, std.Json)
@@ -108,5 +112,5 @@ pub fn Command.letter(c: Command, g: Game, wagers: Vec<str>) -> Result<Letter, R
 }
 
 pub fn is_gift(g: Game, x: Gift) -> bool {
-    is_name(x.who) && x.id.len() > 0 && x.id.len() <= 80 && x.coins <= MOST && x.goods.len() <= 8 && !x.goods.any({ s => !g.has_good(s.good) || s.n == 0 || s.n > MOST })
+    is_name(x.who) && (x.budget == "" || is_name(x.budget)) && x.id.len() > 0 && x.id.len() <= 80 && x.coins <= MOST && x.goods.len() <= 8 && !x.goods.any({ s => !g.has_good(s.good) || s.n == 0 || s.n > MOST })
 }

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.9.0, 30 December 2026
+
+Three features for **[taram](taram/README.md)**, and the first numbers on how much it can take. sfandrei and usturoi do the same as in 0.8.0.
+
+- **News for a game's own programs.** A stream with every fact from the bank: who joined, found, made, sold, staked or won something. Quests and characters can react without asking all the time. A fact is written in one go with the change that it tells of, so none is lost and none is made up. After a crash one may come again, with the same number.
+- **Budgets.** A program gives away what is in its budget and no coin more, so a bug in it cannot empty the treasury. `Give` without a budget works as before.
+- **A merchant** as a second example of a game's own program. It always buys and sells, follows the news, and nobody can earn anything by trading back and forth with it. `just show` has one.
+- **A full wager no longer comes close to killing the bank.** Each player gets one letter for all bets on a pick instead of one for each. 3000 bets take 0.2 seconds and not more than one.
+- **Measured** with `just load`: 245 to 281 commands a second when the bank is busy, on 4 shared cores. The news costs a good part of that: 0.8.0 did 393 to 472.
+
+A folder of 0.8.0 works as it is. The way back does not: 0.8.0 does not know the new letters.
+
+The entry for 0.8.0 says that the bank never forgets anything. That was wrong already then: it forgets the ids of commands after a week.
+
+**How it was tested.** taram: 37 tests, and ten checks with real servers. In the one with 24 players all five programs are killed, 17 times in all. After it the money adds up, the numbers of the news have no gap, and the news says the same as the wallets.
+
 ## 0.8.0, 30 December 2026
 
 A third application on the same eight libraries: **[taram](taram/README.md)**, a backend for open-world games. sfandrei and usturoi do the same as in 0.7.0, with the same Blood 0.0.27 and the same versions of the libraries, and nothing has to change when you upgrade.

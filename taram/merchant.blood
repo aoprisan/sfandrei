@@ -1,0 +1,126 @@
+/// A game's own program next to the platform: somebody who always buys and sells, so that the first player finds a market. It has a wallet like
+/// everybody else, a budget that ends, and hears from the news what it has sold.
+///
+/// It keeps nothing. What it has is in the wallet, and what it offers is in the receipts.
+namespace taram
+
+const WEEK_MS: u64 = 604_800_000
+
+/// Asks the bank until there is a yes or a no.
+fn bank_says(c: vircolac.nats.Client, a: Ask, signals: std.sys.SignalWatcher) -> Option<Reply> needs { std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Signals } { insist(c, BANK, std.json.encode(a), 30_000, signals) }
+
+fn my_wallet(c: vircolac.nats.Client, who: str, signals: std.sys.SignalWatcher) -> Option<Mine> needs { std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Signals } {
+    let .Some(r) = bank_says(c, .Me { who: who.clone() }, signals) else { return .None }
+    if r.status != 200 { return .None }
+    .Some(std.json.decode_bytes<Mine>(std.bytes.of_str(r.json)) catch { std.json.Bad { .. } => return .None })
+}
+
+fn Mine.offers(w: Mine, prefix: str) -> bool { w.receipts.any({ r => r.state == .Working && r.id.starts_with(prefix) }) }
+
+/// Takes back what it offers of one ware, and offers it anew. False if the bank did not answer; then all of this may be done again.
+fn tend(c: vircolac.nats.Client, s: Stall, i: u64, signals: std.sys.SignalWatcher) -> bool needs { std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Signals } {
+    let good = s.wares[i].good.clone()
+    let .Some(before) = my_wallet(c, s.name, signals) else { return false }
+    for r in before.receipts {
+        if r.state != .Working || ware_of(r.id) != .Some(i) { continue }
+        // A no means that somebody has just taken all of it.
+        if bank_says(c, .Do { who: s.name.clone(), command: Command { id: "x${r.id}", act: "cancel", good: good.clone(), order: r.id.clone() } }, signals).is_none() { return false }
+    }
+    let .Some(w) = my_wallet(c, s.name, signals) else { return false }
+    let q = s.wares[i].shelf.quote(count(w.goods, good), w.coins)
+    let stamp = wall_ms()
+    for side in [Side.Buy, Side.Sell] {
+        let (n, price) = if side == .Buy { (q.bid_n, q.bid) } else { (q.ask_n, q.ask) }
+        if n == 0 { continue }
+        let command = Command { id: offer_id(side, i, stamp), act: if side == .Buy { "buy" } else { "sell" }, good: good.clone(), n, price }
+        if bank_says(c, .Do { who: s.name.clone(), command }, signals).is_none() { return false }
+    }
+    true
+}
+
+/// A wallet, a budget and the first goods. Each of it only once, however often it starts.
+fn settle_in(c: vircolac.nats.Client, s: Stall, signals: std.sys.SignalWatcher) -> Option<str> needs { std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Signals } {
+    // No player can have this claim: the gate only ever sends the digest of one.
+    let .Some(joined) = bank_says(c, .Join { who: s.name.clone(), claim: "program:${s.name}" }, signals) else { return .Some("") }
+    if joined.status != 200 { return .Some("the name ${s.name}: ${joined.json}") }
+    let .Some(funded) = bank_says(c, .Fund { name: s.name.clone(), total: s.budget }, signals) else { return .Some("") }
+    if funded.status != 200 { return .Some("the budget: ${funded.json}") }
+    let .Some(w) = my_wallet(c, s.name, signals) else { return .Some("") }
+    if !w.receipts.is_empty() { return .None }
+    let goods: Vec<Stack> = [Stack { good: x.good.clone(), n: x.stock } for x in s.wares if x.stock > 0]
+    let .Some(given) = bank_says(c, .Give { gift: Gift { who: s.name.clone(), id: "start", coins: s.capital, goods, budget: s.name.clone() } }, signals) else { return .Some("") }
+    if given.status != 200 { return .Some("its first goods: ${given.json}") }
+    .None
+}
+
+/// Follows the sales until the line is gone. The news is confirmed only when all that comes of it is done.
+fn trade(c: vircolac.nats.Client, s: Stall, signals: std.sys.SignalWatcher) -> u8 needs { std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Signals } fails { vircolac.nats.Error } {
+    if settle_in(c, s, signals) is .Some(why) {
+        if why == "" { return if asked_to_stop(signals) { 0 } else { 1 } }
+        std.sys.Stdio.eprintln("merchant: $why")
+        return WRONG
+    }
+    let js = vircolac.nats.JetStream { limit: std.time.seconds(2) }
+    js.create_consumer(c, NEWS_STREAM, vircolac.nats.ConsumerConfig { name: "merchant-${s.name}", start: .New, filters: ["$NEWS_ROOT.sold"], ack_wait: .Some(std.time.seconds(30)) })?
+    let flow = js.flow(c, NEWS_STREAM, "merchant-${s.name}", vircolac.nats.FlowOptions { ahead: 64 })?
+    defer c.end_flow(move flow)
+    for i in 0..s.wares.len() { if !tend(c, s, i, signals) { return 1 } }
+    std.sys.Stdio.eprintln("merchant: open")
+    let stale: Vec<u64> = []
+    let looked = wall_ms()
+    while !(c.status() is .Stopped(_)) {
+        if !pause(0, signals) { return 0 }
+        match (try flow.next_within(c, std.time.millis(200))) {
+            .Ok(.None) => return 1,
+            .Ok(.Some(d)) => {
+                if (try std.json.decode_bytes<News>(d.message.payload)) is .Ok(News { at, fact: .Sold { good, seller, buyer, .. }, .. }) {
+                    if seller == s.name || buyer == s.name { if s.wares.find_index({ w => w.good == good }) is .Some(i) { if !stale.any({ x => x == i }) { stale.push(i) } } }
+                    if buyer == s.name && s.hello > 0 {
+                        // The week is that of the sale, so the same news gives the same id. An empty budget says no, and that is fine.
+                        let gift = Gift { who: seller.clone(), id: "hello-${at / WEEK_MS}", coins: s.hello, budget: s.name.clone() }
+                        if bank_says(c, .Give { gift }, signals).is_none() { return 1 }
+                    }
+                }
+                d.ack_confirmed(c, std.time.seconds(2))?
+                if d.pending > 0 && stale.len() < s.wares.len() { continue }
+            },
+            .Err(.Conn(.Timeout)) => (),
+            .Err(e) => fail e,
+        }
+        // One ware pays for another, so now and then it looks whether there is something to offer again.
+        if stale.is_empty() && wall_ms() > looked + 30_000 {
+            looked = wall_ms()
+            let .Some(w) = my_wallet(c, s.name, signals) else { return 1 }
+            for i in 0..s.wares.len() {
+                let q = s.wares[i].shelf.quote(count(w.goods, s.wares[i].good), w.coins)
+                if q.bid_n > 0 && !w.offers("b_${i}_") || q.ask_n > 0 && !w.offers("s_${i}_") { stale.push(i) }
+            }
+        }
+        for i in stale { if !tend(c, s, i, signals) { return 1 } }
+        stale = []
+    }
+    1
+}
+
+fn merchant(url: str, path: str, signals: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.sys.Fs, std.sys.Random, std.tasks.Tasks }
+{
+    let raw = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("merchant: $path: ${kind.message()}"); return WRONG } }
+    let s = match read_stall(raw) { .Ok(s) => s.clone(), .Err(why) => { std.sys.Stdio.eprintln("merchant: $path: $why"); return WRONG } }
+    provide { vircolac.Transport.Tcp } {
+        while pause(0, signals) {
+            try {
+                let c = vircolac.nats.Client.open(url, vircolac.nats.Options { name: "taram merchant", discover: false })?
+                defer vircolac.nats.Client.release(move c)
+                scope {
+                    let io = fork { c.run() }
+                    defer c.close(move io)
+                    let end: u8 = try { trade(c, s, signals)? } catch { e => { std.sys.Stdio.eprintln("merchant: $e"); 1 } }
+                    if end != 1 { std.sys.Process.exit(end) }
+                }
+            } catch { e => std.sys.Stdio.eprintln("merchant: $e") }
+            if !pause(1000, signals) { break }
+        }
+    }
+    0
+}
