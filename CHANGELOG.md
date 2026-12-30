@@ -1,5 +1,10 @@
 # Changelog
 
+## Not released yet
+
+- **vircolac 0.11.0** instead of 0.6.0, in both applications. A question to JetStream that gets lost is asked again, so the desk's book and the door of usturoi come through short breaks more often. Nothing has to change when you upgrade.
+- The control room's page stops reading the book after 0.7 seconds itself, as before. If a NATS server hangs in the middle of that, vircolac now waits 4 seconds, and a yes would wait behind it.
+
 ## 0.6.0, 30 December 2026
 
 A second application on the same eight libraries: **[usturoi](usturoi/README.md)**, a kitchen that cooks for several delivery apps. sfandrei itself does the same as 0.5.0, needs the same Blood 0.0.26 and the same versions of the libraries, and nothing has to change when you upgrade.

@@ -35,8 +35,13 @@ priv fn write_down(client: vircolac.nats.Client, site: str, past: Past) needs { 
 priv fn look_up(client: vircolac.nats.Client, site: str) -> Vec<Past> needs { std.tasks.Tasks } fails { vircolac.nats.Error } {
     let js = shelf()
     let book = js.bucket(client, BOOK)?
+    // By itself, vircolac waits six times as long if the server hangs in the middle of this. A person's yes would wait, too.
+    let lines = with_timeout(std.time.nanos(BOOK_PATIENCE)) { book.history(client, site)? } catch {
+        std.tasks.Timeout { .. } => fail .Conn(.Timeout)
+        e => fail e
+    }
     let all: Vec<Past> = []
-    for e in book.history(client, site)? {
+    for e in lines {
         if read_past(e.value, (e.time / MS).to_i64()) is .Some(p) { all.push(p.clone()) }
     }
     all.reverse()
