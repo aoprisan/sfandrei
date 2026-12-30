@@ -1,20 +1,20 @@
 Package {
     name: "sfandrei"
     version: "0.6.0"
-    toolchain: "0.0.26"
+    toolchain: "0.0.27"
     entry: "sfandrei.main"
     caps: [.Net, .Clock, .Env, .Process, .Stdio, .Random, .Scheduler, .Fs]
     deps: [
-        Dep { name: "skeyti", source: .Git { url: "https://github.com/aoprisan/skeyti.git", tag: "v0.3.1" }, caps: [.Net, .Clock, .Fs, .Random] }
-        Dep { name: "kvisl", source: .Git { url: "https://github.com/aoprisan/kvisl.git", tag: "v0.2.0" } }
+        Dep { name: "skeyti", source: .Git { url: "https://github.com/aoprisan/skeyti.git", tag: "v0.3.2" }, caps: [.Net, .Clock, .Fs, .Random] }
+        Dep { name: "kvisl", source: .Git { url: "https://github.com/aoprisan/kvisl.git", tag: "v0.2.1" } }
         Dep { name: "leikari", source: .Git { url: "https://github.com/aoprisan/leikari.git", tag: "v0.2.0" }, caps: [.Clock, .Random, .Scheduler] }
         Dep { name: "draculea", source: .Git { url: "https://github.com/aoprisan/draculea.git", tag: "v0.3.1" }, caps: [.Clock, .Process, .Scheduler, .Stdio] }
         Dep { name: "strigoi", source: .Git { url: "https://github.com/aoprisan/strigoi.git", tag: "v0.7.0", path: "lib" }, caps: [.Fs, .Clock, .Random] }
-        Dep { name: "transilvania", source: .Git { url: "https://github.com/aoprisan/transilvania.git", tag: "v0.3.1" } }
+        Dep { name: "transilvania", source: .Git { url: "https://github.com/aoprisan/transilvania.git", tag: "v0.3.2" } }
         Dep { name: "pricolici", source: .Git { url: "https://github.com/aoprisan/pricolici.git", tag: "v0.2.1", path: "core" } }
-        Dep { name: "vircolac", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.11.0", path: "core" }, caps: [.Clock, .Net, .Random, .Scheduler] }
-        Dep { name: "vircolac.nats", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.11.0", path: "nats" }, caps: [.Clock, .Net, .Random, .Scheduler] }
-        Dep { name: "vircolac.tls", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.11.0", path: "tls" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
+        Dep { name: "vircolac", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.12.0", path: "core" }, caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "vircolac.nats", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.12.0", path: "nats" }, caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "vircolac.tls", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.12.0", path: "tls" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         // For the certificates that the desk and the room trust. skeyti and vircolac.tls bring it along anyway.
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
@@ -22,9 +22,9 @@ Package {
     // What three of them hand on: the disk to strigoi's store, the clock to vircolac's schedule, and the network to the TLS
     // of http, which we do not use.
     grants: [
-        Grant { via: ["strigoi", "kv"], caps: [.Fs] }
-        Grant { via: ["vircolac", "schedule"], caps: [.Clock] }
-        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { source: .Blood, via: ["strigoi", "kv"], caps: [.Fs] }
+        Grant { source: .Blood, via: ["vircolac", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["http", "tls.io"], caps: [.Fs, .Net] }
     ]
     test_deps: [Dep { name: "verify", source: .Blood }]
 }

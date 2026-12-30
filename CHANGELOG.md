@@ -2,7 +2,8 @@
 
 ## Not released yet
 
-- **vircolac 0.11.0** instead of 0.6.0, in both applications. A question to JetStream that gets lost is asked again, so the desk's book and the door of usturoi come through short breaks more often. Nothing has to change when you upgrade.
+- **Blood 0.0.27** instead of 0.0.26. Run `just setup` when you upgrade. The journals stay as they are.
+- **vircolac 0.12.0** instead of 0.6.0, in both applications. A question to JetStream that gets lost is asked again, so the desk's book and the door of usturoi come through short breaks more often. Nothing has to change when you upgrade.
 - The control room's page stops reading the book after 0.7 seconds itself, as before. If a NATS server hangs in the middle of that, vircolac now waits 4 seconds, and a yes would wait behind it.
 
 ## 0.6.0, 30 December 2026
