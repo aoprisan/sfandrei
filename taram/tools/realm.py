@@ -18,10 +18,19 @@ STALL = HERE / "games" / "stall.json"
 QUESTS = HERE / "games" / "quests.json"
 
 
+GIVEN, ONE_AT_A_TIME = set(), threading.Lock()
+
+
 def port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A free port that nobody here got before. It is free again until its server starts, so the system may name it twice."""
+    with ONE_AT_A_TIME:
+        while True:
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                at = s.getsockname()[1]
+            if at not in GIVEN:
+                GIVEN.add(at)
+                return at
 
 
 class Realm:
