@@ -180,7 +180,7 @@ test "whatever comes in whatever order, nothing is lost or made up" {
             let price = if t.uint_span(0, 9) == 0 { edge[t.uint_span(0, 4)] } else { t.uint_span(1, 12) }
             let side: Side = if t.draw<bool>() { .Buy } else { .Sell }
             let thing = if t.uint_span(0, 3) == 0 { "plank" } else { "wood" }
-            match t.uint_span(0, 13) {
+            match t.uint_span(0, 15) {
                 0 => p.join(who),
                 1 | 2 => p.tell(to, .Found { good: thing, n }),
                 3 | 4 | 5 => p.tell(to, .Order { id, side, good: thing, n, price }),
@@ -190,6 +190,12 @@ test "whatever comes in whatever order, nothing is lost or made up" {
                 9 => p.race(),
                 12 => p.tell(TREASURY, .Grant { budget: "q", coins: n }),
                 13 => p.tell("b.q", .Reward { who, coins: price, id }),
+                14 | 15 => {
+                    let before = p.wallet(who).coins
+                    p.tell(to, .Pay { id, to: names[t.uint_span(0, 2)].clone(), coins: n })
+                    let after = p.wallet(who)
+                    if after.coins < before && after.coins < (after.welcome ?? 1000) { good = false }
+                },
                 10 => p.bet(who, id, t.uint_span(0, 2), n),
                 _ => { p.now += t.uint_span(0, 8).to_i64() * SECOND; p.tell("w.r", .Result { winner: t.uint_span(0, 2) }) },
             }
@@ -247,5 +253,67 @@ test "who has all their offers out can still trade, and gets the rest back" {
     p.order("ana", "b", .Buy, 10, 6)
     assert p.how("ana", "b") == .Done && count(p.wallet("ana").goods, "wood") == 3
     assert p.wallet("ana").coins == 1000 - OFFERS - 15
+    check_audit(p)
+}
+
+fn Paper.pay(mut p: Paper, who: str, id: str, to: str, coins: u64) { p.tell(wallet_of(who), .Pay { id: id.clone(), to: to.clone(), coins }) }
+
+test "a player pays another with what they have earned, and not with the welcome" {
+    let p = paper()
+    p.join("ana"); p.join("ben")
+    p.pay("ana", "1", "ben", 1)
+    assert p.how("ana", "1") == .Refused && p.wallet("ana").spare(p.game) == 0
+    p.tell(TREASURY, .Reward { who: "ana", coins: 30, id: "q" })
+    p.pay("ana", "2", "ben", 31); p.pay("ana", "3", "ben", 30)
+    assert p.how("ana", "2") == .Refused && p.how("ana", "3") == .Done
+    assert p.wallet("ana").coins == 1000 && p.wallet("ben").coins == 1030 && p.wallet("ben").got == [Got { from: "ana", coins: 30 }]
+    // What somebody was given they may pass on.
+    p.pay("ben", "1", "ana", 30)
+    assert p.how("ben", "1") == .Done && p.wallet("ben").receipts.len() == 1
+    p.pay("ana", "4", "ana", 5); p.pay("ana", "5", "ben", 0); p.pay("ana", "6", "ben", std.u64.MAX)
+    for id in ["4", "5", "6"] { assert p.how("ana", id) == .Refused }
+    assert p.facts.filter({ f => f is .Paid { .. } }) == [Fact.Paid { who: "ana", id: "3", to: "ben", coins: 30 }, .Paid { who: "ben", id: "1", to: "ana", coins: 30 }]
+    check_audit(p)
+}
+
+test "no detour makes the welcome free" {
+    let p = paper()
+    p.join("fake"); p.join("boss")
+    // An order that is taken back, one that is refused, and a stake that comes back.
+    p.order("fake", "o", .Buy, 100, 10)
+    p.pay("fake", "p1", "boss", 1)
+    p.tell("p.fake", .Cancel { id: "c", good: "wood", order: "o" })
+    p.pay("fake", "p2", "boss", 1)
+    p.race(); p.bet("fake", "b", 0, 1000); p.now = 20 * SECOND; p.deliver()
+    p.pay("fake", "p3", "boss", 1)
+    assert p.wallet("fake").coins == 1000
+    // What it earns while the welcome is away stays until that is back.
+    p.order("fake", "o2", .Buy, 100, 10)
+    p.tell(TREASURY, .Reward { who: "fake", coins: 50, id: "q" })
+    p.pay("fake", "p4", "boss", 1)
+    for id in ["p1", "p2", "p3", "p4"] { assert p.how("fake", id) == .Refused }
+    assert p.wallet("boss").coins == 1000
+    check_audit(p)
+}
+
+test "a wallet from before keeps as much as the game gives now, and one that got less keeps less" {
+    let g = small_game()
+    assert Wallet { coins: 1200, ..Wallet {} }.spare(g) == 200 && Wallet { coins: 900, ..Wallet {} }.spare(g) == 0
+    let p = paper()
+    p.treasury.coins = 300; p.treasury.supply = 300
+    p.join("late"); p.join("later")
+    assert p.wallet("late").welcome == .Some(300) && p.wallet("later").welcome == .Some(0)
+    p.pay("late", "1", "later", 1)
+    assert p.how("late", "1") == .Refused
+}
+
+test "many payments push out no receipts" {
+    let p = paper()
+    p.join("ana"); p.join("ben")
+    p.order("ben", "mine", .Buy, 1, 1)
+    p.tell(TREASURY, .Reward { who: "ana", coins: 100, id: "q" })
+    for i in 0..100u64 { p.pay("ana", "x$i", "ben", 1) }
+    let ben = p.wallet("ben")
+    assert ben.got.len() == REMEMBERED && ben.receipts.len() == 1 && ben.coins == 1099
     check_audit(p)
 }

@@ -17,6 +17,8 @@ pub enum Fact {
     Given { who: str, good: str, n: u64 },
     /// Coins from a program. `budget` is empty if the treasury paid.
     Rewarded { who: str, id: str, coins: u64, budget: str },
+    /// From one player to another.
+    Paid { who: str, id: str, to: str, coins: u64 },
     Charged { who: str, id: str, coins: u64, goods: Vec<Stack> },
     /// What the player started with the command `id` is ready.
     Made { who: str, id: str, goods: Vec<Stack> },
@@ -31,7 +33,7 @@ pub enum Fact {
 
 pub fn Fact.kind(f: Fact) -> str {
     match f {
-        .Joined { .. } => "joined", .Found { .. } => "found", .Given { .. } => "given", .Rewarded { .. } => "rewarded", .Charged { .. } => "charged", .Made { .. } => "made",
+        .Joined { .. } => "joined", .Found { .. } => "found", .Given { .. } => "given", .Rewarded { .. } => "rewarded", .Paid { .. } => "paid", .Charged { .. } => "charged", .Made { .. } => "made",
         .Sold { .. } => "sold", .Opened { .. } => "opened", .Staked { .. } => "staked", .Ended { .. } => "ended", .Won { .. } => "won",
     }
 }

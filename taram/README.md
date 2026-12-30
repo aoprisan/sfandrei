@@ -31,7 +31,8 @@ curl -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"i
 | `POST /act/buy`, `/act/sell` | `good`, `n`, `price`: stays in the book until it is met or taken back |
 | `POST /act/cancel` | `good`, `order`: the id of the offer |
 | `POST /act/bet` | `wager`, `pick` (from 0), `stake` |
-| `GET /me` | coins, goods, and how the last 64 commands went |
+| `POST /act/pay` | `to`, `coins`: to another player, out of what you have beyond your welcome |
+| `GET /me` | coins, goods, how the last 64 commands went, how much you `can_pay` to others, and the last 16 payments that you `got` |
 | `GET /quests` | every quest, how far you are, and what it brings |
 | `GET /prices/GOOD/SPAN` | what a good has cost, in bars of a `minute`, an `hour` or a `day`, without a key |
 | `GET /region/X/Y` (with its places), `/market/GOOD`, `/wagers` | what everybody may see, without a key |
@@ -63,7 +64,7 @@ taram ask $NATS bank '{"Give": {"gift": {"who": "ana", "id": "quest-1", "coins":
 
 Without a budget the coins still come out of the treasury, as before.
 
-**The news** tells programs what happened in the bank: who joined, found, made, sold, staked or won something, and what programs gave and took. It is the JetStream stream `TARAM_NEWS`, with a subject for each kind, such as `taram.news.sold`. Read it with a durable consumer of your own:
+**The news** tells programs what happened in the bank: who joined, found, made, sold, paid, staked or won something, and what programs gave and took. It is the JetStream stream `TARAM_NEWS`, with a subject for each kind, such as `taram.news.sold`. Read it with a durable consumer of your own:
 
 ```json
 {"n":118,"at":1798630000000,"fact":{"Sold":{"good":"plank","n":4,"price":10,"seller":"ana","buyer":"bob"}}}
@@ -139,6 +140,7 @@ players ─HTTP─▶ gate ─NATS─▶ world ──JetStream──▶ bank
 
 - **The money adds up.** 24 players do whatever they like while all seven programs are killed, 25 times in all. After every death, and at the end, all coins in wallets, markets, wagers and the treasury are as many as there were at the start, and of each good there is as much as was made less what was used up.
 - **A command that is sent again does nothing again.** At the end of that run the last ones are all sent a second time, and no wallet changes.
+- **A welcome cannot be given away.** A hundred false names try to pay one coin of it to somebody, also after an order that they took back, and nobody gets anything. Payments happen once, whoever died when.
 - **The news tells the same story as the wallets.** After that run its numbers have no gap, and each player has as much stone as the news says. Everybody who sold something to the merchant was greeted once, whoever died when.
 - **Quests count what the news says, and pay once.** In the same run each player's progress and rewards are compared with a count of the news by the script. Rewards also come once when the bank is dead at that moment, and when all news is read a second time.
 - **The price history is what the news says.** In the same run, and in one where its files or the stream are lost, a script counts every bar again from the news. If the news suddenly counts from the start, because the bank is a new one, the history stops and says so.
@@ -154,7 +156,7 @@ players ─HTTP─▶ gate ─NATS─▶ world ──JetStream──▶ bank
 
 `blood test` has the same rules without the processes: random commands with a count after every step, and random crossings of borders with crashes in between.
 
-Money rules that a player may want to know: an offer is paid when it is made, and never fails later. A buyer pays the price of the offer that was there first, and gets the rest back. Nobody can trade with themselves. When a side of a book is full with 200 offers, the worst gives way to a better one, and its owner gets everything back. All stakes of a wager are one pool: who was right gets the stake back and shares what the others lost, less the part of the treasury (5% in the meadow). So the house cannot lose, and a winner never gets less than the stake.
+Money rules that a player may want to know: you can give away only what you have beyond the coins that you got for coming, and those you can only spend. A payment is final. An offer is paid when it is made, and never fails later. A buyer pays the price of the offer that was there first, and gets the rest back. Nobody can trade with themselves. When a side of a book is full with 200 offers, the worst gives way to a better one, and its owner gets everything back. All stakes of a wager are one pool: who was right gets the stake back and shares what the others lost, less the part of the treasury (5% in the meadow). So the house cannot lose, and a winner never gets less than the stake.
 
 ## What is missing
 
@@ -162,7 +164,7 @@ Money rules that a player may want to know: an offer is paid when it is made, an
 - **Whoever reaches the NATS server is master of the realm.** Keep it on 127.0.0.1 or give it accounts. `tools/mosquitto.acl` lets players listen to MQTT and nothing else; without it they could publish lies there.
 - **No TLS.** The gate listens on 127.0.0.1 only. Something in front of it has to do that, and to limit single addresses.
 - **A key cannot be changed or taken away**, except all of them at once with a new secret. A new secret also makes all claims void, so everybody would lose their name.
-- **Somebody can come as many players.** All newcomers together are held to 2 a second, and what they get for a welcome comes out of a treasury that ends. A game that minds sets `welcome` to 0.
+- **Somebody can come as many players.** All newcomers together are held to 2 a second, and what they get for a welcome comes out of a treasury that ends. They cannot pay it to one of them, but they can buy worthless things from that one at a high price, if nobody else offers the same for less, or lose bets to them. And what quests and merchants give them is theirs, so it can be paid on. A game that minds sets `welcome` to 0 and keeps such rewards small.
 - **The bank's folder grows**, by 3 to 7 KB for each command that is written down. Ids are forgotten after a week, old wagers and players never, and nobody measured what the folder comes to in the end.
 - **Many false players can still be a nuisance.** They can fill a wager, which takes 500 bets, and crowd the place where newcomers begin, which takes 500 bodies. It costs them stakes, and gives them nothing.
 - **Where everybody stands is worth less than money**: it is written every 2 seconds, and what a patch had left can be up to that old after a crash.

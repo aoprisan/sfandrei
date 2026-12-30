@@ -31,6 +31,17 @@ A program that is told of a sale after the bank has written it down can miss it:
 - **It costs throughput**, see the README. Cheaper ways were a stream that may lose something, or numbers for each actor instead of one row for all. The first would have made every quest program ask the bank again, and the second would have made it hard to see that something is missing.
 - The stream's own check for doubles covers two minutes. That is why the number is in the message.
 
+## Payments, and the welcome
+
+Whoever comes gets coins, and nobody can tell whether a name is a person. With payments, a script could have come under a thousand names and sent all of it to one. So the welcome is for spending.
+
+The first idea was to mark those coins and to spend them first. But then an order over all of them, taken back, returns coins without a mark, and so does the stake of a wager without a winner. Every way back would have to know the mark. Instead **a payment has to leave as many coins in the wallet as the welcome had**, wherever those went meanwhile. So nobody can ever pay more than what they got besides the welcome, and orders and wagers need to know nothing. The price is that somebody who has spent their welcome honestly has to earn as much again before they can give anything away.
+
+- A wallet from before 0.14.0 does not know what it got. For those it is what the game gives now.
+- It closes the direct way and not every way: goods at a silly price move coins, too. Closing that would take a limit on prices, and that is no market any more.
+- Who was paid gets no receipt but an entry in a short list of its own. A wallet has 64 receipts, and somebody could have pushed them out with 64 payments of one coin.
+- The bank looks whether there is somebody with that name before it writes a letter. Names never go away, so no payment has to come back.
+
 ## Budgets
 
 `Fund` names the total and not what to add. Ids are forgotten after a week, and a program that funds itself at every start would else get more each week. For the same reason the merchant takes its first goods only if its wallet has never done anything, and the id of its present has the week of the sale in it.

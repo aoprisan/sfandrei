@@ -22,7 +22,7 @@ pub const FOUND: str = "taram.found"
 pub struct Command {
     /// Chosen by the player. The same one again is the same command, and gets the same answer.
     pub id: str = "",
-    /// `walk`, `gather`, `buy`, `sell`, `cancel`, `make` or `bet`.
+    /// `walk`, `gather`, `buy`, `sell`, `cancel`, `make`, `bet` or `pay`.
     pub act: str = "",
     pub x: u64 = 0,
     pub y: u64 = 0,
@@ -35,6 +35,9 @@ pub struct Command {
     pub wager: str = "",
     pub pick: u64 = 0,
     pub stake: u64 = 0,
+    /// For `pay`: to whom, and how much.
+    pub to: str = "",
+    pub coins: u64 = 0,
 }
 
 /// To the bank.
@@ -130,7 +133,11 @@ pub fn Command.letter(c: Command, g: Game, wagers: Vec<str>) -> Result<Letter, R
         if !wagers.any({ w => w == c.wager }) { return .Err(no(404, "there is no such wager")) }
         return .Ok(.Bet { id, wager: c.wager.clone(), pick: c.pick, stake: c.stake })
     }
-    .Err(no(400, "act is one of walk, gather, buy, sell, cancel, make and bet"))
+    if c.act == "pay" {
+        if !is_name(c.to) { return .Err(no(404, "nobody has this name")) }
+        return .Ok(.Pay { id, to: c.to.clone(), coins: c.coins })
+    }
+    .Err(no(400, "act is one of walk, gather, buy, sell, cancel, make, bet and pay"))
 }
 
 pub fn is_gift(g: Game, x: Gift) -> bool {

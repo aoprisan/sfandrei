@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.14.0, 30 December 2026
+
+**In [taram](taram/README.md) players can pay each other.** sfandrei and usturoi do the same as in 0.13.0.
+
+- **`POST /act/pay`** with `to` and `coins`. Like every command it has an id and happens once.
+- **The welcome can be spent and not given away**: a payment has to leave as many coins as somebody got for coming. So false names cannot send theirs to one player.
+- **`/me`** says how much somebody `can_pay`, and the last 16 payments that they `got`. In the news a payment is `taram.news.paid`.
+
+**What it does not close.** Coins still move with goods at a silly price or with bets, as before.
+
+Nothing has to be converted. For wallets from before, the welcome is what the game file gives now. On the way back 0.13.0 reads the folder of this version, and forgets who paid whom last.
+
+**How it was tested.** taram: 65 tests, and fifteen checks with real servers. In the new one 100 false names try to give their welcome away, and the crowd of the big check pays each other while everything is killed. A folder of 0.13.0 was opened with this version, then with 0.13.0, and with this one again.
+
 ## 0.13.0, 30 December 2026
 
 **[taram](taram/README.md) remembers what goods have cost.** sfandrei and usturoi do the same as in 0.12.1.

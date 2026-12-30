@@ -280,12 +280,13 @@ def idle(r, p, dice, stop, pause=0):
     """A player who does anything, for as long as it lasts."""
     while not stop.wait(pause):
         good = dice.choice(["wood", "plank", "stone"])
-        match dice.randrange(8):
+        match dice.randrange(9):
             case 0: p.act("walk", x=dice.randrange(128), y=dice.randrange(96))
             case 1 | 2: p.act("gather", x=52, y=46, n=dice.randrange(1, 6))
             case 3 | 4: p.act("buy", good=good, n=dice.randrange(1, 20), price=dice.randrange(1, 12))
             case 5: p.act("sell", good=good, n=dice.randrange(1, 20), price=dice.randrange(1, 12))
             case 6: p.act("make", recipe="saw", n=dice.randrange(1, 4))
+            case 8: p.act("pay", to=f"p{dice.randrange(24)}", coins=dice.randrange(1, 60))
             case 7:
                 open_ones = [w for w in p.sure("/wagers", None, None)[1] if w["stage"] == "Open"]
                 if open_ones: p.act("bet", wager=open_ones[-1]["id"], pick=dice.randrange(4), stake=dice.randrange(1, 30))
@@ -331,7 +332,7 @@ def killed():
         assert different == 0 and r.audit() == money
         n = sum(len(p.done) for p in crowd)
         kinds = {a for p in crowd for a, _, c, _ in p.done if c < 300}
-        assert kinds >= {"walk", "gather", "buy", "sell", "make", "bet"}, kinds
+        assert kinds >= {"walk", "gather", "buy", "sell", "make", "bet", "pay"}, kinds
         story += quest_book(r, crowd) + price_book(r)
         return f"{len(dead)} deaths ({', '.join(f'{dead.count(x)} {x}' for x in sorted(set(dead)))}), {n} commands of {len(crowd)} players, {again} of them sent again: not a coin and not a plank too many or too few. {story}"
 
@@ -359,6 +360,9 @@ def ledger(r, crowd):
         stone = sum(f["n"] for k in ("Found", "Given") for f in by(k) if f["who"] == p.name and f["good"] == "stone")
         stone += sum(f["n"] * ((f["buyer"] == p.name) - (f["seller"] == p.name)) for f in by("Sold") if f["good"] == "stone")
         assert p.goods().get("stone", 0) == stone, (p.name, p.goods(), stone)
+    # Each payment that was answered with a yes happened once, and no other.
+    paid = sorted((f["who"], f["id"], f["to"], f["coins"]) for f in by("Paid"))
+    assert paid and paid == sorted((p.name, b["id"], b["to"], b["coins"]) for p in crowd for a, b, c, _ in p.done if a == "pay" and c == 200), paid
     # Whoever sold something to the merchant got its present, and got it once.
     sellers = {f["seller"] for f in by("Sold") if f["buyer"] == "merchant"}
     hellos = [f["who"] for f in by("Rewarded") if f["budget"] == "merchant" and f["id"].startswith("hello")]
@@ -372,7 +376,7 @@ def ledger(r, crowd):
     assert budget["granted"] == 20000 and budget["coins"] == 20000 - 10000 - 10 * len(hellos), (budget, len(hellos))
     trades = sum("merchant" in (f["buyer"], f["seller"]) for f in by("Sold"))
     assert trades, "nobody trades with the merchant"
-    return f"{len(facts)} facts in the news without a gap or a double, and they add up to what is in the wallets; the merchant made {trades} trades and greeted {len(hellos)} once"
+    return f"{len(facts)} facts in the news without a gap or a double, and they add up to what is in the wallets; {len(paid)} payments among players happened once each; the merchant made {trades} trades and greeted {len(hellos)} once"
 
 
 def quest_book(r, crowd):
@@ -797,6 +801,47 @@ def prices():
         return "the bars of three spans are those that this script counts from the news, through deaths, a lost bookmark and a lost stream, and the news of another bank is refused"
 
 
+def payments():
+    """Players pay each other, and a hundred false names cannot collect their welcome."""
+    with Realm("payments", "bank", "gate") as r:
+        ana, bob, boss = Player(r, "ana"), Player(r, "bob"), Player(r, "boss")
+        why = lambda said: said[1].get("why") or said[1]["note"]
+        said = ana.act("pay", to="bob", coins=1)
+        assert said[0] == 409 and "you can give away 0 coins" in why(said) and ana.me()["can_pay"] == 0, said
+        r.rich("ana", 50)
+        assert ana.me()["can_pay"] == 50
+        # A name that nobody has takes nothing, and leaves the id free.
+        pay = {"id": "rent", "to": "cid", "coins": 30}
+        assert r.http("/act/pay", pay, ana.key)[0] == 404 and r.http("/act/pay", {**pay, "to": "../x"}, ana.key)[0] == 404
+        cid = Player(r, "cid")
+        for _ in range(3): assert ana.sure("/act/pay", pay, ana.key)[0] == 200
+        r.kill_son("bank")
+        # The same id after a death, and with another amount: it is the same command.
+        assert ana.sure("/act/pay", pay, ana.key)[0] == ana.sure("/act/pay", {**pay, "coins": 5}, ana.key)[0] == 200
+        assert (ana.me()["coins"], cid.me()["coins"], cid.me()["got"], cid.me()["can_pay"]) == (220, 230, [{"from": "ana", "coins": 30}], 30)
+        assert r.http("/act/pay", pay)[0] == 401
+        assert [ana.act("pay", to=t, coins=c)[0] for t, c in (("ana", 1), ("bob", 0), ("bob", 21), ("bob", 2**63))] == [409] * 4
+        assert cid.act("pay", to="bob", coins=30)[0] == 200 and bob.me()["got"] == [{"from": "cid", "coins": 30}]
+        # Many come under false names, straight to the bank, and try to give their welcome to one.
+        line = Line(r.nats, "in.*")
+        def each(what):
+            n = sum(line.ask("taram.bank", what(f"f{i}")) > 0 for i in range(100))
+            out = []
+            while len(out) < n:
+                got = line.heard(5)
+                assert got, len(out)
+                out += [x["status"] for _, x in got]
+            return set(out)
+        do = lambda id, **c: lambda who: {"Do": {"who": who, "command": {"id": id, **c}}}
+        assert each(lambda who: {"Join": {"who": who, "claim": "x"}}) == {200}
+        assert each(do("a", act="pay", to="boss", coins=1)) == {409}
+        assert each(do("b", act="buy", good="tonic", n=1, price=200)) == {202} and each(do("c", act="pay", to="boss", coins=1)) == {409}
+        assert each(do("d", act="cancel", good="tonic", order="b")) == {200} and each(do("e", act="pay", to="boss", coins=1)) == {409}
+        assert boss.me()["coins"] == 200 and r.ask("bank", {"Me": {"who": "f7"}})[1]["coins"] == 200
+        r.audit()
+        return "players paid each other once however often they asked, also through a death of the bank, and 100 false names could not give away a coin of their welcome"
+
+
 class Watch(threading.Thread):
     """Listens to who comes and goes, as a shop would, and keeps only who is where."""
     def __init__(self, realm):
@@ -876,7 +921,7 @@ def sights():
         return f"the world told {len(w.all)} times who came and went, through 3 deaths and the loss of its stream, and in the end a listener knew exactly who is where; a dragon took its reach along, and {len(came)} visitors were rewarded once"
 
 
-ALL = (a_day, places, sights, budgets, quests, prices, outsiders, strangers, killed, hangs, late_gifts, borders, races, void)
+ALL = (a_day, places, sights, budgets, quests, prices, payments, outsiders, strangers, killed, hangs, late_gifts, borders, races, void)
 
 if __name__ == "__main__":
     subprocess.run(["blood", "build", "taram.main", "-o", PROGRAM], cwd=HERE, check=True, stdout=subprocess.DEVNULL)
