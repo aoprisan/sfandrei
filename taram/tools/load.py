@@ -53,6 +53,9 @@ def main(seconds, players):
     print(f"{os.cpu_count()} cores; one fsync takes {(time.perf_counter() - start) * 5:.2f} ms; {players} players")
     with realm.Realm("load", "bank") as r:
         line, dice = realm.Line(r.nats, "in.*"), random.Random(7)
+        # Before the players get what there is.
+        line.ask("taram.bank", {"Fund": {"name": "quests", "total": 100000}})
+        line.heard(5)
         names = [f"p{n}" for n in range(players)]
         all_of(line, ({"Join": {"who": w, "claim": "x"}} for w in names))
         _, said = all_of(line, ({"Give": {"gift": {"who": w, "id": "start", "coins": 5000 if players <= 1000 else 0, "goods": [{"good": g, "n": 500} for g in GOODS]}}} for w in names))
@@ -77,6 +80,16 @@ def main(seconds, players):
             time.sleep(max(0, 14.2 - (time.time_ns() - begin) / 10**9))
             took, _ = all_of(line, [{"Result": {"id": f"full-{bets}", "winner": 0}}])
             print(f" paying out a wager with {said.count(202)} bets takes {took[0]:.2f} s, and nobody else is served meanwhile")
+        # All that was made and sold is still in the stream, so the quests have to catch up.
+        def left():
+            line.ask("$JS.API.CONSUMER.INFO.TARAM_NEWS.quests-quests", {})
+            x = next((x for _, x in line.heard(5)), {})
+            return x["num_pending"] + x["num_ack_pending"] if "num_pending" in x else None
+        r.start("quests")
+        r.until(lambda: "quests: open" in r.log("quests") and left(), "the quests")
+        begin, first = time.perf_counter(), left()
+        while (last := left()) and time.perf_counter() - begin < seconds: time.sleep(0.02)
+        print(f" the quests read {(first - last) / (time.perf_counter() - begin):.0f} facts a second, with {last} of them left")
         assert r.log("bank").count(": open") == 1, "the bank died"
         r.audit()
 

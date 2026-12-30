@@ -7,6 +7,7 @@ usage: taram bank MQTT NATS GAME FOLDER   keeps everything of value, in FOLDER
        taram gate NATS PORT FILE          lets players in, and keeps the secret of all keys in FILE
        taram derby NATS MODEL SECONDS     runs races on the meadow, with SECONDS to bet on each
        taram merchant NATS FILE           buys and sells as FILE says
+       taram quests NATS GAME FILE FOLDER gives rewards as FILE says, and keeps in FOLDER how far everybody is
        taram ask NATS bank|world JSON     asks once, for a person or a script
 
 MQTT is like 127.0.0.1:1883, with MQTT_USER and MQTT_PASSWORD. NATS is like nats://127.0.0.1:4222, or - for what is in NATS_URL.
@@ -39,6 +40,10 @@ fn start(role: str, a: Vec<str>, signals: std.sys.SignalWatcher) -> u8
             return derby(nats_at(a[0]), a[1], open_s, signals)
         }
         if role == "merchant" && a.len() == 2 { return merchant(nats_at(a[0]), a[1], signals) }
+        if role == "quests" && a.len() == 4 {
+            let .Some(game) = game_at(a[1]) else { return WRONG }
+            return quests(nats_at(a[0]), game, a[2], a[3], signals)
+        }
         std.sys.Stdio.eprintln(USAGE)
         WRONG
     }

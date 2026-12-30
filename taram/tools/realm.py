@@ -15,6 +15,7 @@ PASSWORD = "only for this test"
 PROGRAM = WORK / "taram"
 GAME = HERE / "games" / "meadow.json"
 STALL = HERE / "games" / "stall.json"
+QUESTS = HERE / "games" / "quests.json"
 
 
 def port():
@@ -41,6 +42,7 @@ class Realm:
             "gate": [PROGRAM, "gate", n, self.door, self.dir / "secret"],
             "derby": [PROGRAM, "derby", n, HERE / "model" / "win.txt", betting],
             "merchant": [PROGRAM, "merchant", n, STALL],
+            "quests": [PROGRAM, "quests", n, game, QUESTS, self.dir / "diaries"],
         }
         self.roles, self.ears = roles or ("bank", "world", "gate"), None
         self.later = roles_later
@@ -285,7 +287,7 @@ def idle(r, p, dice, stop, pause=0):
 
 def killed():
     """A crowd plays while all programs die again and again. Then everything is counted."""
-    with Realm("killed", "bank", "world", "gate", "derby", roles_later=("merchant",)) as r:
+    with Realm("killed", "bank", "world", "gate", "derby", roles_later=("merchant", "quests")) as r:
         dice = random.Random(int(os.environ.get("SEED", "7")))
         crowd = [Player(r, f"p{n}") for n in range(24)]
         for p in crowd: r.rich(p.name, 1000, wood=100, plank=50, stone=50)
@@ -293,7 +295,7 @@ def killed():
         with concurrent.futures.ThreadPoolExecutor(len(crowd)) as pool:
             jobs = [pool.submit(idle, r, p, random.Random(dice.random()), stop) for p in crowd]
             # A father gives up after 5 deaths in a short time, which is what he is for.
-            dead = ["bank"] * 5 + ["world"] * 4 + ["gate"] * 3 + ["derby"] * 2 + ["merchant"] * 3
+            dead = ["bank"] * 5 + ["world"] * 4 + ["gate"] * 3 + ["derby"] * 2 + ["merchant"] * 3 + ["quests"] * 4
             dice.shuffle(dead)
             try:
                 for who in dead:
@@ -322,6 +324,7 @@ def killed():
         n = sum(len(p.done) for p in crowd)
         kinds = {a for p in crowd for a, _, c, _ in p.done if c < 300}
         assert kinds >= {"walk", "gather", "buy", "sell", "make", "bet"}, kinds
+        story += quest_book(r, crowd)
         return f"{len(dead)} deaths ({', '.join(f'{dead.count(x)} {x}' for x in sorted(set(dead)))}), {n} commands of {len(crowd)} players, {again} of them sent again: not a coin and not a plank too many or too few. {story}"
 
 
@@ -359,6 +362,32 @@ def ledger(r, crowd):
     trades = sum("merchant" in (f["buyer"], f["seller"]) for f in by("Sold"))
     assert trades, "nobody trades with the merchant"
     return f"{len(facts)} facts in the news without a gap or a double, and they add up to what is in the wallets; the merchant made {trades} trades and greeted {len(hellos)} once"
+
+
+def quest_book(r, crowd):
+    """What the quests have counted and paid has to be what the news says."""
+    facts, book = r.ears.facts(), [q for q in json.loads(QUESTS.read_text())["quests"] if "every" not in q]
+    want, paid = {}, set()
+    def did(who, deed, good, n):
+        mine = want.setdefault(who, {q["name"]: 0 for q in book})
+        for q in [q for q in book if "after" not in q or mine[q["after"]] == next(x["n"] for x in book if x["name"] == q["after"])]:
+            if q["deed"] == deed and q.get("good", good) == good: mine[q["name"]] = min(q["n"], mine[q["name"]] + n)
+    for k, f in facts:
+        if k == "Found": did(f["who"], "Find", f["good"], f["n"])
+        if k == "Made":
+            for s in f["goods"]: did(f["who"], "Make", s["good"], s["n"])
+        if k == "Sold": did(f["seller"], "Sell", f["good"], f["n"]), did(f["buyer"], "Buy", f["good"], f["n"])
+        if k == "Rewarded" and f["budget"] == "quests":
+            assert (f["who"], f["id"]) not in paid, f
+            paid.add((f["who"], f["id"]))
+    for p in crowd:
+        tasks = {t["name"]: t for t in p.sure("/quests", None, p.key)[1]}
+        for q in book:
+            t, have = tasks[q["name"]], want.get(p.name, {}).get(q["name"], 0)
+            assert t["have"] == have and not t["owed"] and (t["state"] == "Done") == (have == q["n"]) == ((p.name, f"quest-{q['name']}-0") in paid), (p.name, t, have)
+    done = sum(not id.startswith("quest-daily") for _, id in paid)
+    assert done, "nobody did a quest"
+    return f", and {done} quests were done and paid once each"
 
 
 def sorted_goods(w): return sorted((s["good"], s["n"]) for s in w["goods"] if s["n"])
@@ -617,7 +646,67 @@ def places():
     return "planks only at a sawmill, trade only at the market, a no says where the next one is and leaves the id free, and a game without places needs no world to trade"
 
 
-ALL = (a_day, places, budgets, outsiders, strangers, killed, hangs, late_gifts, borders, races, void)
+def quests():
+    """Quests out of a file, for players who know nothing of a budget."""
+    with Realm("quests", "bank", "world", "gate", roles_later=("quests",)) as r:
+        ana, bob = Player(r, "ana"), Player(r, "bob")
+        task = lambda p, name: next(t for t in p.sure("/quests", None, p.key)[1] if t["name"] == name)
+        assert r.http("/quests")[0] == 401 and task(ana, "carpenter")["state"] == "Later"
+        ana.act("walk", x=52, y=46)
+        r.until(lambda: ana.act("gather", x=52, y=46, n=5)[0] == 200, "wood")
+        r.until(lambda: task(ana, "first-wood")["have"] == 5, "half of a quest")
+        assert task(bob, "first-wood")["have"] == 0
+        # What a program gives is no deed.
+        r.rich("bob", wood=50)
+        # The end of a quest while the bank is dead is paid by the next bank, and the quests may die meanwhile.
+        r.until(lambda: ana.act("gather", x=52, y=46, n=5)[0] == 200, "more wood")
+        r.kill_son("bank"), r.kill_son("quests")
+        r.until(lambda: ana.me()["coins"] == 220, "the reward")
+        assert ana.act("make", recipe="saw", n=2)[0] in (200, 202)
+        r.until(lambda: task(ana, "carpenter")["state"] == "Done" and ana.me()["coins"] == 220 - 2 + 30, "the second reward")
+        assert ana.act("sell", good="plank", n=6, price=1)[0] == 202 and bob.act("buy", good="plank", n=6, price=1)[0] == 200
+        r.until(lambda: task(ana, "trader")["have"] == 6, "a sale")
+        # Without the quests everybody plays on, and what they do counts later.
+        r.kill("quests")
+        r.until(lambda: r.http("/quests", key=bob.key)[0] == 503, "the end of the quests", 10)
+        assert bob.act("sell", good="wood", n=20, price=1)[0] == 202 and ana.act("buy", good="wood", n=20, price=1)[0] == 200
+        r.start("quests")
+        r.until(lambda: bob.goods().get("tonic") == 1 and not task(bob, "trader")["owed"], "a reward for what was done meanwhile")
+        # All facts once more, for a consumer that has lost its place.
+        r.kill("quests")
+        line = Line(r.nats, "in.*")
+        line.ask("$JS.API.CONSUMER.DELETE.TARAM_NEWS.quests-quests", {})
+        r.until(lambda: any(x.get("success") for _, x in line.heard(1)), "the end of the consumer")
+        coins = [p.me()["coins"] for p in (ana, bob)]
+        time.sleep(0.5)
+        r.start("quests")
+        r.until(lambda: r.log("quests").count("quests: open") >= 4, "the quests")
+        assert bob.act("sell", good="wood", n=1, price=1)[0] == 202 and ana.act("buy", good="wood", n=1, price=1)[0] == 200
+        time.sleep(1.5)
+        assert [p.me()["coins"] for p in (ana, bob)] == [coins[0] - 1, coins[1] + 1] and task(ana, "trader")["have"] == 6
+        r.audit()
+        assert r.ask("bank", {"Budget": {"name": "quests"}})[1]["coins"] == 100000 - 20 - 30 - 25
+    poor = WORK / "poor.json"
+    book = json.loads(QUESTS.read_text())
+    poor.write_text(json.dumps({**book, "budget": 30}))
+    richer = WORK / "richer.json"
+    richer.write_text(json.dumps({**book, "budget": 100}))
+    with Realm("poor", "bank", "gate") as r:
+        r.how["quests"][4] = poor
+        r.start("quests")
+        ana, bob = Player(r, "ana"), Player(r, "bob")
+        r.rich("ana", wood=40), r.rich("bob", wood=40)
+        for a, b in ((ana, bob), (bob, ana)): a.act("sell", good="wood", n=20, price=1), b.act("buy", good="wood", n=20, price=1)
+        r.until(lambda: sorted(p.me()["coins"] for p in (ana, bob)) == [200, 225] and "has to wait" in r.log("quests"), "one reward of two")
+        r.alive["quests"].terminate(), r.alive["quests"].wait(10)
+        r.how["quests"][4] = richer
+        r.start("quests")
+        r.until(lambda: [p.me()["coins"] for p in (ana, bob)] == [225, 225], "the other reward")
+        r.audit()
+    return "one quest led to the next, rewards came once through the death of bank and quests and through a second reading of all news, and one that the budget could not pay came when there was more in it"
+
+
+ALL = (a_day, places, budgets, quests, outsiders, strangers, killed, hangs, late_gifts, borders, races, void)
 
 if __name__ == "__main__":
     subprocess.run(["blood", "build", "taram.main", "-o", PROGRAM], cwd=HERE, check=True, stdout=subprocess.DEVNULL)

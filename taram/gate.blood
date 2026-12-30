@@ -74,6 +74,7 @@ const ME: u32 = 3
 const REGION: u32 = 4
 const MARKET: u32 = 5
 const WAGERS: u32 = 6
+const QUESTS_OF: u32 = 7
 
 /// Money goes before walking when it is tight. What was paid for must not wait for sightseers.
 layer Ranks: pricolici_http.Policy {
@@ -146,6 +147,7 @@ layer Doors(c: vircolac.nats.Client, secret: str, ledger: std.sync.Mutex<Ledger>
         let paid = meta.route_id == ACT && act != "walk"
         if !(ledger.with { mut l => l.may(who, paid, std.sync.wait_clock_ns()) }) { return .Reply(said(no(429, "not so fast"))) }
         if meta.route_id == ME { return .Reply(said(ask(c, BANK, std.json.encode(Ask.Me { who }), wait()))) }
+        if meta.route_id == QUESTS_OF { return .Reply(said(ask(c, QUESTS_AT, std.json.encode(Curious { who }), wait()))) }
         let sent = std.json.decode_bytes<Command>(req.body_bytes()) catch { std.json.Bad { .. } => return .Reply(said(no(400, "that is no command"))) }
         // The path says what it is, because the limiter goes by it.
         let command = Command { act, ..sent.clone() }
@@ -160,6 +162,7 @@ layer Site: http.Exchange {
         b.add_with_plan(.Post, "/join", JOIN, plan)?
         b.add_with_plan(.Post, "/act/{act}", ACT, plan)?
         b.add_with_plan(.Get, "/me", ME, plan)?
+        b.add_with_plan(.Get, "/quests", QUESTS_OF, plan)?
         b.add_with_plan(.Get, "/region/{x}/{y}", REGION, plan)?
         b.add_with_plan(.Get, "/market/{good}", MARKET, plan)?
         b.add_with_plan(.Get, "/wagers", WAGERS, plan)?

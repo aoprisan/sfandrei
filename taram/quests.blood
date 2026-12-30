@@ -1,0 +1,191 @@
+/// The quests: follows the news, keeps a diary for each player, and gives rewards. The second program that a game can have without writing one.
+///
+/// ```text
+/// taram.news ─▶ [follow] ──┐
+///                          ├─▶ inbox ─▶ [diaries] ─▶ replies, rewards ─▶ bank
+/// NATS requests ─▶ [ask] ──┘
+/// ```
+///
+/// A diary is an actor on disk. A fact is confirmed when it is in the diaries, and the next one comes only then: so they stay in order when
+/// somebody dies. A reward is written down in the same step that ends the quest, and crossed out when the bank has said yes.
+namespace taram
+
+pub const QUESTS_AT: str = "taram.quests"
+
+/// The question of the gate: how far is `who`?
+@derive(Eq, Show, std.Json)
+pub struct Curious { pub who: str }
+
+enum Errand { Asked(vircolac.nats.Message), Told(vircolac.nats.Delivery) }
+
+/// Rewards that are asked for between two facts, so that many of them hold up nobody.
+const HANDED: u64 = 4
+
+pub linear struct Diaries {
+    priv crypt: strigoi.Crypt,
+    pub q: Quests,
+    /// Who has a reward coming. The first one is next.
+    pub creditors: Vec<str>,
+}
+
+pub fn Diaries.open(dir: str, move q: Quests) -> Diaries needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    let d = Diaries { crypt: strigoi.Crypt.open(dir)?, q: move q, creditors: [] }
+    errdefer { Diaries.drop(move d) }
+    for t in d.crypt.tombs()? {
+        let who = t.name[2..t.name.len()].clone()
+        if t.waiting > 0 { d.wake(who)? }
+        if !d.of(who)?.owed.is_empty() && !d.creditors.any({ c => c == who }) { d.creditors.push(who.clone()) }
+    }
+    d
+}
+
+priv fn Diaries.drop(move d: Diaries) needs { std.sys.Fs } {
+    let Diaries { crypt, .. } = move d
+    strigoi.Crypt.seal(move crypt) ?? ()
+}
+
+pub fn Diaries.close(move d: Diaries) needs { std.sys.Fs } fails { strigoi.Halt } {
+    let Diaries { crypt, .. } = move d
+    strigoi.Crypt.seal(move crypt)?
+}
+
+pub fn Diaries.of(mut d: Diaries, who: str) -> Diary needs { std.sys.Fs } fails { strigoi.Halt } { d.crypt.look<Diary>("q.$who")? ?? Diary {} }
+
+priv fn Diaries.wake(mut d: Diaries, who: str) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    let q = d.q.clone()
+    let owed = false
+    let more = true
+    while more { more = d.crypt.wake("q.$who", Diary {}) { _n, s: Diary, e: Entry => let x = s.clone(); x.hear(q, who, e); owed = !x.owed.is_empty(); x }? }
+    if owed && !d.creditors.any({ c => c == who }) { d.creditors.push(who.clone()) }
+}
+
+/// Writes one fact into the diaries that it is about.
+pub fn Diaries.note(mut d: Diaries, x: News) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    for (who, all) in d.q.deeds(x.fact) {
+        // Without a quest for it there is nothing to write down.
+        if !d.q.quests.any({ y => all.any({ a => a.deed == y.deed && (y.good == "" || a.good == y.good) }) }) { continue }
+        let _new = d.crypt.send("q.$who", "n:${x.n}", Entry.Heard { n: x.n, at: x.at, all: all.clone() })?
+        d.wake(who)?
+    }
+}
+
+/// Crosses out a reward that the bank has given.
+pub fn Diaries.paid(mut d: Diaries, who: str, id: str) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    let _new = d.crypt.send("q.$who", "p:$id", Entry.Paid { id: id.clone() })?
+    d.wake(who)?
+}
+
+/// Asks the bank for some of the rewards. False if it is better to wait a while.
+priv fn Diaries.hand_out(mut d: Diaries, c: vircolac.nats.Client) -> bool needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { strigoi.Halt } {
+    for _i in 0..HANDED {
+        if d.creditors.is_empty() { return true }
+        let who = d.creditors[0].clone()
+        let _first = try d.creditors.remove(0)
+        for g in d.of(who)?.owed {
+            draculea.beat()
+            let r = ask(c, BANK, std.json.encode(Ask.Give { gift: g.clone() }), std.time.millis(SHORT))
+            if r.status == 200 { d.paid(who, g.id)?; continue }
+            // To the end of the queue: a smaller reward for somebody else may still be in the budget.
+            if !d.creditors.any({ x => x == who }) { d.creditors.push(who.clone()) }
+            std.sys.Stdio.eprintln("quests: ${g.id} for $who has to wait: ${r.json}")
+            return false
+        }
+    }
+    true
+}
+
+fn asked_quests(c: vircolac.nats.Client, inbox: std.sync.Channel<Errand>) needs { std.sys.Stdio, std.sys.Process } {
+    let sub = c.subscribe(QUESTS_AT, vircolac.nats.SubscribeOptions { capacity: 512 }) catch { e => { std.sys.Stdio.eprintln("quests: $e"); std.sys.Process.exit(1); return } }
+    while sub.next() is .Some(m) { let _gone = inbox.send(.Asked(m)) }
+    c.unsubscribe(move sub)
+}
+
+/// Brings one fact after the other. When something is wrong with the stream the program ends, and its next life makes a new consumer.
+fn follow(c: vircolac.nats.Client, name: str, inbox: std.sync.Channel<Errand>) needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Process } {
+    let js = vircolac.nats.JetStream { limit: std.time.seconds(2) }
+    let flow = js.flow(c, NEWS_STREAM, name, vircolac.nats.FlowOptions { ahead: 1 }) catch { e => { std.sys.Stdio.eprintln("quests: the news: $e"); std.sys.Process.exit(1); return } }
+    defer c.end_flow(move flow)
+    while true {
+        match (try flow.next_within(c, std.time.seconds(1))) {
+            .Ok(.None) => return,
+            .Err(.Conn(.Timeout)) => (),
+            .Err(e) => { std.sys.Stdio.eprintln("quests: the news: $e"); std.sys.Process.exit(1); return },
+            .Ok(.Some(d)) => { let _gone = inbox.send(.Told(d)) },
+        }
+    }
+}
+
+fn keep_diaries(mut d: Diaries, c: vircolac.nats.Client, inbox: std.sync.Channel<Errand>, signals: std.sys.SignalWatcher) -> u8
+    needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals } fails { strigoi.Halt }
+{
+    let again: u64 = 0
+    let tidied = std.sync.wait_clock_ns()
+    while !(c.status() is .Stopped(_)) {
+        if asked_to_stop(signals) { return 0 }
+        draculea.beat()
+        let now = std.sync.wait_clock_ns()
+        if std.u64.saturating_sub(now, tidied) > TIDY { let _n = d.crypt.forget_ids(std.time.seconds(7 * 86400))?; tidied = now }
+        match move inbox.recv_timeout(if !d.creditors.is_empty() && now >= again { 0 } else { LOOK }) {
+            .Ok(.Asked(m)) => {
+                let r = match (try std.json.decode_bytes<Curious>(m.payload)) {
+                    .Ok(x) if is_name(x.who) => yes(200, d.of(x.who)?.tasks(d.q, wall_ms())),
+                    _ => no(400, "the quests do not understand"),
+                }
+                let _told = try c.respond(m, std.bytes.of_str(std.json.encode(r)))
+            },
+            .Ok(.Told(m)) => {
+                match (try std.json.decode_bytes<News>(m.message.payload)) {
+                    .Ok(x) => { d.note(x)?; let _told = try m.ack(c) },
+                    .Err(_) => { std.sys.Stdio.eprintln("quests: news that makes no sense"); let _told = try m.reject(c, "no news") },
+                }
+            },
+            .Err(_) => (),
+        }
+        if std.sync.wait_clock_ns() >= again && !d.hand_out(c)? { again = std.sync.wait_clock_ns() + 5 * skeyti.SECOND }
+    }
+    1
+}
+
+fn quests(url: str, game: Game, path: str, dir: str, signals: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.sys.Fs, std.sys.Random, std.tasks.Tasks }
+{
+    let raw = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("quests: $path: ${kind.message()}"); return WRONG } }
+    let q = match read_quests(raw, game) { .Ok(q) => q.clone(), .Err(why) => { std.sys.Stdio.eprintln("quests: $path: $why"); return WRONG } }
+    let name = q.name.clone()
+    let budget = q.budget
+    let d = Diaries.open(dir, move q) catch { h => { std.sys.Stdio.eprintln("quests: $h"); return if h is .Store(_) { 1 } else { HOPELESS } } }
+    defer Diaries.close(move d) ?? ()
+    let inbox: std.sync.Channel<Errand> = std.sync.Channel.new(64)
+    provide { vircolac.Transport.Tcp } {
+        while pause(0, signals) {
+            try {
+                let c = vircolac.nats.Client.open(url, vircolac.nats.Options { name: "taram quests", discover: false })?
+                defer vircolac.nats.Client.release(move c)
+                scope {
+                    let io = fork { c.run() }
+                    defer c.close(move io)
+                    let funded = bank_says(c, .Fund { name: name.clone(), total: budget }, signals)
+                    let ok = if funded is .Some(r) { if r.status != 200 { std.sys.Stdio.eprintln("quests: the budget: ${r.json}"); std.sys.Process.exit(WRONG) }; r.status == 200 } else { false }
+                    if ok {
+                        let js = vircolac.nats.JetStream { limit: std.time.seconds(2) }
+                        // From the beginning: the diaries know what they have seen. And one at a time, or a fact that comes again after a crash
+                        // would come after newer ones, and look as if it had been seen.
+                        let filters: Vec<str> = ["$NEWS_ROOT.found", "$NEWS_ROOT.made", "$NEWS_ROOT.sold"]
+                        js.create_consumer(c, NEWS_STREAM, vircolac.nats.ConsumerConfig { name: "quests-$name", filters, ack_wait: .Some(std.time.seconds(5)), max_ack_pending: .Some(1) })?
+                        let asking = fork { asked_quests(c, inbox) }
+                        let following = fork { follow(c, "quests-$name", inbox) }
+                        std.sys.Stdio.eprintln("quests: open")
+                        let end: u8 = try { keep_diaries(mut d, c, inbox, signals)? } catch { h => { std.sys.Stdio.eprintln("quests: $h"); if h is .Store(_) { 1 } else { HOPELESS } } }
+                        // Everything is on disk with every letter.
+                        std.sys.Process.exit(end)
+                        std.tasks.Task.join_ok(move asking)
+                        std.tasks.Task.join_ok(move following)
+                    }
+                }
+            } catch { e => std.sys.Stdio.eprintln("quests: $e") }
+            if !pause(1000, signals) { break }
+        }
+    }
+    std.sync.Channel.release(move inbox)
+    0
+}
