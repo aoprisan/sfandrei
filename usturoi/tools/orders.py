@@ -14,10 +14,19 @@ MOSQUITTO = shutil.which("mosquitto") or "/usr/sbin/mosquitto"
 PROGRAM = WORK / "usturoi"
 
 
+GIVEN, ONE_AT_A_TIME = set(), threading.Lock()
+
+
 def port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A free port that nobody here got before. It is free again until its server starts, so the system may name it twice."""
+    with ONE_AT_A_TIME:
+        while True:
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                at = s.getsockname()[1]
+            if at not in GIVEN:
+                GIVEN.add(at)
+                return at
 
 
 sys.path.insert(0, str(HERE / "tools"))
@@ -77,7 +86,9 @@ class Kitchen:
                 if good(): return
             except (OSError, urllib.error.URLError): pass
             time.sleep(0.05)
-        raise AssertionError(f"waited in vain for {what}:\n{self.log('kitchen')[-1500:]}")
+        ended = "".join(f"{n} has ended: {self.log(n)[-300:]}\n" for n, p in self.alive.items() if p.poll() is not None)
+        log = self.log("kitchen")[-1500:] if "kitchen" in self.alive else ""
+        raise AssertionError(f"waited in vain for {what}:\n{ended}{log}")
 
     def rail(self): return json.load(urllib.request.urlopen(f"http://127.0.0.1:{self.page}/api/rail", timeout=2))
 

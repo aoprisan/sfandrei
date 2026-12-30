@@ -7,8 +7,13 @@ pub struct Audit { coins: u64, supply: u64, goods: Vec<Item>, ok: bool, ms: u64 
 @derive(std.Json)
 pub struct Report {
     at: i64, uptime: u64, services: Vec<Service>, audit: Option<Audit>, paused: bool,
+    flow: Vec<Item> = [], regions: u64 = 0, race: Option<Race> = .None,
     events: Vec<str>, samples: Vec<u64>, prices: Vec<u64> = [], timings: Vec<u64> = []
 }
+
+/// `picks` have their chance in thousandths.
+@derive(std.Json)
+pub struct Race { title: str, stage: str, picks: Vec<Item>, winner: str }
 
 fn crowd_command(r: Report) -> str { if r.paused { "resume" } else { "pause" } }
 
@@ -47,6 +52,7 @@ priv fn row(mut v: dreyri.View<Msg>, name: str, value: str) {
 fn dashboard(m: Page, mut v: dreyri.View<Msg>) {
     v.el("header", []) { mut v =>
         v.leaf("h1", [], "Tărâm")
+        for (path, title) in [("/admin", "Overview"), ("/admin/flows", "Libraries")] { v.link([("aria-current", if m.path == path { "page" } else { "false" })], path, title) }
         v.link([], "/", "Return to Meadow")
     }
     v.el("div", [("class", "console")]) { mut v =>
@@ -59,7 +65,7 @@ fn dashboard(m: Page, mut v: dreyri.View<Msg>) {
                 v.leaf("button", [], "Open dashboard")
             }
         }
-        if m.report is .Some(r) { stats(m, r, mut v) }
+        if m.report is .Some(r) { if m.path == "/admin/flows" { show_ways(m, r, mut v) } else { stats(m, r, mut v) } }
     }
 }
 

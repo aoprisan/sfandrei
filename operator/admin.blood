@@ -21,7 +21,7 @@ priv fn changed(mut m: Page, at: i64, text: str) {
     m.events.push(Change { at, text: text.clone() })
 }
 
-priv fn previous(r: Option<Rail>, job: str) -> str {
+fn previous(r: Option<Rail>, job: str) -> str {
     if r is .Some(old) {
         for t in old.tickets { for b in t.bars { if b.job == job { return b.stage.clone() } } }
     }

@@ -19,6 +19,8 @@ Open the [Dreyri rail](http://127.0.0.1:8091/) to watch the stations, door and t
 
 The [Admin view](http://127.0.0.1:8091/admin) shows door occupancy, kitchen life, burner use and recent ticket changes. Select a station to inspect its load. The served count includes only tickets still on the rail. Charts and events start when you open the tab and retain up to 120 observations. Changes between samples can be missed. Lost dishes require the kitchen key and confirmation.
 
+[Libraries](http://127.0.0.1:8091/admin/flows) shows the way of an order through the eight libraries. What the door says is a count of the last ten seconds, so it is a number there and nothing moves for it.
+
 `WEB_PORT` selects the Dreyri port and `PORT` selects the kitchen API port. The shared [operator package](../operator/) has its own lockfile and tests. For an existing kitchen, build it as described in the [root README](../README.md) and run `SERVICE=usturoi API_PORT=8090 WEB_PORT=8091 /tmp/operator`.
 
 An app puts an order into a NATS stream. The kitchen asks the model how long each dish takes, writes a plan in which all of them end together, and starts each at its time. The page shows one ticket for each order: hatched is the plan, solid is what happened.

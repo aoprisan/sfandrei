@@ -1,0 +1,124 @@
+/// The way of data through each of the eight libraries in this realm. Pure, and only from what the monitor has counted.
+namespace meadow
+
+priv fn stop(name: str, note: str = "") -> flows.Stop { flows.Stop { name: name.clone(), note: note.clone() } }
+priv fn library(name: str, note: str, bad: bool = false) -> flows.Stop { flows.Stop { name: name.clone(), note: note.clone(), lib: true, bad } }
+priv fn known(label: str) -> flows.Lane { flows.Lane { label: label.clone() } }
+
+/// A kind that nobody has counted yet has gone by 0 times.
+priv fn went(r: Report, label: str, kinds: [str]) -> flows.Lane {
+    let n = 0u64
+    for item in r.flow { for k in kinds { if item.good == k { n = n.saturating_add(item.n) } } }
+    flows.Lane { label: label.clone(), total: .Some(n) }
+}
+priv fn refused(r: Report, label: str, kind: str) -> flows.Lane {
+    let l = went(r, label, [kind.clone()])
+    l.back = true
+    l.bad = true
+    l
+}
+
+fn ways(r: Report) -> Vec<flows.Flow> {
+    let all: Vec<flows.Flow> = []
+    let every: Vec<str> = []
+    for item in r.flow { if item.good.starts_with("news.") { every.push(item.good.clone()) } }
+    let traders = [stop("Bank", "wallets, markets, wagers"), stop("World", "the map")]
+
+    all.push(flows.Flow {
+        lib: "pricolici", does: "Limiter at the gate: lets in as many as can be served, and says no to the rest at once"
+        stops: [[stop("Simulated players", "ask again after a no")], [library("Gate", "a limit for all, and a pace for each")], traders.to_vec()]
+        lanes: [[went(r, "Answered", ["http.answered"]), refused(r, "Full or closed (503)", "http.busy"), refused(r, "Too fast (429, not the limiter)", "http.often")], [known("Questions of those let in")]]
+    })
+
+    all.push(flows.Flow {
+        lib: "vircolac", does: "NATS: questions between the programs, and streams that remember finds and news"
+        stops: [[stop("Gate"), stop("Derby, merchant"), stop("World")], [library("vircolac", "NATS and JetStream")], [stop("Bank"), stop("World"), stop("Quests, prices", "follow the news")]]
+        lanes: [[went(r, "Questions", ["nats.bank", "nats.world", "nats.quests", "nats.prices"]), went(r, "Finds", ["nats.found"])], [went(r, "News", every)]]
+    })
+
+    all.push(flows.Flow {
+        lib: "strigoi", does: "Undead actors: each wallet, market and wager is on disk, and value moves only in letters between them"
+        stops: [[stop("Bank", "one question after the other"), stop("Finds", "from the world")], [library("Vault", if r.audit is .Some(a) { if a.ok { "${a.coins} coins, all accounted for" } else { "the audit failed" } } else { "no audit" }, if r.audit is .Some(a) { !a.ok } else { true })], [stop("News", "each fact once, with a number")]]
+        lanes: [
+            [went(r, "Questions", ["nats.bank"]), went(r, "Finds", ["nats.found"])]
+            [went(r, "Trades", ["news.sold"]), went(r, "Goods found or given", ["news.found", "news.given"]), went(r, "Crafted", ["news.made"]), went(r, "Paid and rewarded", ["news.paid", "news.rewarded", "news.charged"]), went(r, "Bets and wins", ["news.opened", "news.staked", "news.ended", "news.won"])]
+        ]
+    })
+
+    all.push(flows.Flow {
+        lib: "leikari", does: "Actors: every region of the map has one, and only that one moves what is in it"
+        stops: [[stop("Walk, gather, look")], [library("Regions", "${r.regions} have changed so far")], [stop("The land as all see it"), stop("Finds", "to the bank")]]
+        lanes: [[went(r, "Questions", ["nats.world"])], [went(r, "New scenes", ["mqtt.land"]), went(r, "Finds", ["nats.found"])]]
+    })
+
+    all.push(flows.Flow {
+        lib: "kvisl", does: "Streams: the trades of ten seconds become one bar for each good"
+        stops: [[stop("Trades", "from the bank")], [library("Windows", "10 seconds, one for each good")], [stop("Bars", "open, high, low, close, volume")]]
+        lanes: [[went(r, "Trades", ["news.sold"])], [went(r, "Bars", ["mqtt.bar"])]]
+    })
+
+    if r.race is .Some(race) {
+        all.push(flows.Flow {
+            lib: "transilvania", does: "Decision trees: the odds of the derby. ${race.title}: ${std.text.lower(race.stage)}"
+            stops: [[stop("Pace, stamina, weight"), stop("Mud"), stop("The rest of the field")], [library("Forest", "trained with LightGBM")], [flows.Stop { name: "${p.good} · ${p.n / 10}.${p.n % 10}%", note: if p.good == race.winner { "won" } else { "" } } for p in race.picks]]
+            lanes: [[known("One row for each beast")], [went(r, "Races opened", ["news.opened"])]]
+        })
+    } else {
+        all.push(flows.Flow { lib: "transilvania", does: "Decision trees: the odds of the derby", stops: [[stop("Pace, stamina, weight, mud")], [library("Forest", "trained with LightGBM")], [stop("No race yet")]], lanes: [[known("One row for each beast")], [went(r, "Races opened", ["news.opened"])]] })
+    }
+
+    all.push(flows.Flow {
+        lib: "skeyti", does: "MQTT: tells everybody what has changed. Nothing comes in this way"
+        stops: [traders.to_vec(), [library("skeyti", "always the whole state of a topic")], [stop("Whoever listens")]]
+        lanes: [[went(r, "Changes", ["mqtt.land", "mqtt.market", "mqtt.bar", "mqtt.wager"])], [went(r, "Land", ["mqtt.land"]), went(r, "Markets", ["mqtt.market"]), went(r, "Bars", ["mqtt.bar"]), went(r, "Wagers", ["mqtt.wager"])]]
+    })
+
+    let sons: Vec<flows.Stop> = []
+    let lives = 0u64
+    for s in r.services {
+        lives += s.life
+        sons.push(flows.Stop { name: s.name.clone(), note: if !s.alive { "its father has stopped" } else if s.life == 0 { "no life yet" } else { "life ${s.life}" }, bad: !s.alive })
+    }
+    all.push(flows.Flow {
+        lib: "draculea", does: "Processes: each program has a father that starts it again when it dies or falls silent"
+        stops: [[library("Fathers", "one for each program")], sons]
+        lanes: [[flows.Lane { label: "Lives started", total: .Some(lives) }, flows.Lane { label: "Signs of life", back: true }]]
+    })
+    all
+}
+
+fn show_ways(m: Page, r: Report, mut v: dreyri.View<Msg>) {
+    let all = ways(r)
+    v.leaf("p", [], "Each shape is something that was counted since the last look, and the numbers count from when this tab opened. What nobody counts stands still.")
+    v.el("div", [("class", "nodes")]) { mut v => for f in all { v.button([("aria-pressed", if f.lib == m.focus { "true" } else { "false" })], f.lib, Msg.Inspect { name: f.lib.clone() }) } }
+    for f in all { if m.focus == "" || m.focus == f.lib { flows.draw(mut v, f, m.tally) } }
+}
+
+test "each library has one way, with and without counts" {
+    let r = Report { at: 0, uptime: 1, services: [Service { name: "bank", alive: true, life: 2 }], audit: .None, paused: false, events: [], samples: [] }
+    for full in [false, true] {
+        if full {
+            r.flow = [Item { good: "news.sold", n: 3 }, Item { good: "http.busy", n: 1 }]
+            r.race = .Some(Race { title: "a race", stage: "Open", winner: "", picks: [Item { good: "iele", n: 355 }] })
+        }
+        let all = ways(r)
+        assert all.len() == 8
+        for lib in ["strigoi", "leikari", "draculea", "vircolac", "skeyti", "kvisl", "transilvania", "pricolici"] { assert all.find_index({ f => f.lib == lib }).is_some() }
+        for f in all { assert f.lanes.len() + 1 == f.stops.len() }
+    }
+}
+
+test "the libraries stay hidden without the key, and count what is new" {
+    let m: Page = Default.default()
+    m.admin = true
+    m.path = "/admin/flows"
+    let v: dreyri.View<Msg> = dreyri.View.new()
+    dashboard(m, mut v)
+    assert !v.finish().contains("strigoi")
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    let r = Report { at: 0, uptime: 1, services: [], audit: .None, paused: false, events: [], samples: [], flow: [Item { good: "news.sold", n: 3 }] }
+    dreyri.Live.update(mut m, Msg.Observed { report: r.clone() }, dreyri.Input {}, mut fx)
+    r.flow = [Item { good: "news.sold", n: 5 }]
+    dreyri.Live.update(mut m, Msg.Observed { report: r.clone() }, dreyri.Input {}, mut fx)
+    for f in ways(r) { if f.lib == "kvisl" { assert m.tally.of(f, f.lanes[0][0]) == (2, 2) } }
+}

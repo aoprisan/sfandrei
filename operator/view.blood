@@ -21,7 +21,7 @@ fn screen(m: Page, mut v: dreyri.View<Msg>) {
                     v.link([("aria-current", if m.path == path { "page" } else { "false" })], path, title)
                 }
             } else { v.link([("aria-current", if m.path == "/" { "page" } else { "false" })], "/", "Tickets") }
-            v.link([("aria-current", if m.path == "/admin" { "page" } else { "false" })], "/admin", "Admin")
+            for (path, title) in [("/admin", "Admin"), ("/admin/flows", "Libraries")] { v.link([("aria-current", if m.path == path { "page" } else { "false" })], path, title) }
         }
     }
     if m.stale { v.leaf("p", [("role", "alert")], "Service unavailable. Last known values only.") }
@@ -44,6 +44,7 @@ fn screen(m: Page, mut v: dreyri.View<Msg>) {
     }
     if m.sending { v.leaf("p", [], "Sending answer…") }
     if m.path == "/admin" { admin(mut v, m); return }
+    if m.path == "/admin/flows" { show_ways(mut v, m); return }
     if m.rail is .Some(r) { kitchen(mut v, r, m.key != "" && !m.stale) }
     if m.plant is .Some(p) { plant(mut v, p, m) }
 }
@@ -72,7 +73,7 @@ section,article,.login,.strip{border:1px solid var(--line);background:var(--card
 article{margin:0}
 .strip{gap:1.25rem}
 .strip div{flex:1 1 125px}
-.nodes button{flex:1 1 130px}.strip strong{font-size:1.55rem}.strip b,.strip span,small{display:block}
+.nodes{margin-bottom:.8rem}.nodes button{flex:1 1 130px}.strip strong{font-size:1.55rem}.strip b,.strip span,small{display:block}
 .line{padding:.52rem 0;border-top:1px solid var(--line);font-size:.93rem}
 strong{font-size:2rem;letter-spacing:-.04em}
 svg{display:block;width:100%;height:65px;color:var(--accent);margin:.5rem 0}

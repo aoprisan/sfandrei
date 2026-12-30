@@ -1,0 +1,124 @@
+/// Draws the way of data through a library: who sends, what the library does with it, and who gets the result.
+/// Every shape that moves is something that was counted since the last look (ADR 0009). What nobody counts stands still.
+///
+/// This file is in `operator/` and in `taram/web/`, and both have to be the same: `just admin` copies it and CI compares them.
+namespace flows
+
+/// A place on the way. `lib` marks the library itself.
+pub struct Stop { pub name: str, pub note: str = "", pub lib: bool = false, pub bad: bool = false }
+
+/// What goes from one column to the next, or back. `total` is a count that only grows, until whoever counts starts over.
+/// `value` is for what is known but not counted.
+pub struct Lane { pub label: str, pub total: Option<u64> = .None, pub value: str = "", pub back: bool = false, pub bad: bool = false }
+
+/// `lanes[i]` lies between `stops[i]` and `stops[i + 1]`.
+pub struct Flow { pub lib: str, pub does: str, pub stops: Vec<Vec<Stop>>, pub lanes: Vec<Vec<Lane>> }
+
+@derive(Eq, Show)
+struct Mark { id: str, last: u64, seen: u64, fresh: u64 }
+
+/// What went by since a tab was opened, and what is new since the last look.
+@derive(Default)
+pub struct Tally { priv marks: Vec<Mark>, priv odd: bool }
+
+/// More shapes than this at once are only a blur. The number next to them is exact.
+const MOST: u64 = 6
+
+priv fn id_of(f: Flow, l: Lane) -> str { "${f.lib}/${l.label}" }
+
+/// Takes the counts of a new look. The first one says nothing about when things happened, so nothing moves.
+pub fn Tally.look(mut t: Tally, all: Vec<Flow>) {
+    t.odd = !t.odd
+    for i in 0..t.marks.len() { t.marks[i].fresh = 0 }
+    for f in all { for some in f.lanes { for l in some {
+        let .Some(n) = l.total else { continue }
+        let id = id_of(f, l)
+        if t.marks.find_index({ m => m.id == id }) is .Some(i) {
+            // Less than before: whoever counts has started over, and all of it is new.
+            let fresh = if n < t.marks[i].last { n } else { n - t.marks[i].last }
+            t.marks[i].last = n
+            t.marks[i].fresh = fresh
+            t.marks[i].seen = t.marks[i].seen.saturating_add(fresh)
+        } else { t.marks.push(Mark { id, last: n, seen: 0, fresh: 0 }) }
+    } } }
+}
+
+/// `(seen, fresh)` of a lane.
+pub fn Tally.of(t: Tally, f: Flow, l: Lane) -> (u64, u64) {
+    let id = id_of(f, l)
+    for m in t.marks { if m.id == id { return (m.seen, m.fresh) } }
+    (0, 0)
+}
+
+priv fn lane<Msg>(mut v: dreyri.View<Msg>, f: Flow, l: Lane, t: Tally) {
+    let (seen, fresh) = t.of(f, l)
+    // Another name of the same movement starts it again.
+    let runs = if fresh == 0 { "" } else if t.odd { " run odd" } else { " run" }
+    v.el("li", [("class", "lane${if l.back { " back" } else { "" }}${if l.bad && (seen > 0 || !l.value.is_empty()) { " no" } else { "" }}$runs")]) { mut v =>
+        v.leaf("small", [], l.label)
+        v.el("span", [("class", "track"), ("aria-hidden", "true")]) { mut v => for _i in 0..std.num.min(fresh, MOST) { v.leaf("i", [], "") } }
+        v.leaf("b", [], if l.total.is_some() { "$seen" } else { l.value.clone() })
+    }
+}
+
+pub fn draw<Msg>(mut v: dreyri.View<Msg>, f: Flow, t: Tally) {
+    v.el("article", [("class", "flow")]) { mut v =>
+        v.el("div", [("class", "says")]) { mut v =>
+            v.leaf("h3", [], f.lib)
+            v.leaf("p", [], f.does)
+        }
+        v.el("div", [("class", "way")]) { mut v =>
+            for i in 0..f.stops.len() {
+                v.el("ul", [("class", "stops")]) { mut v =>
+                    for s in f.stops[i] {
+                        v.el("li", [("class", "stop${if s.lib { " lib" } else { "" }}${if s.bad { " no" } else { "" }}")]) { mut v =>
+                            v.leaf("b", [], s.name)
+                            if s.note != "" { v.leaf("small", [], s.note) }
+                        }
+                    }
+                }
+                if i < f.lanes.len() {
+                    v.el("ul", [("class", "lanes")]) { mut v => for l in f.lanes[i] { lane(mut v, f, l, t) } }
+                }
+            }
+        }
+    }
+}
+
+/// Goes after the style of the app, and takes its `--accent`, `--bad`, `--card`, `--ink` and `--line`.
+pub const CSS: str = r#"
+.flow{container-type:inline-size;margin:0 0 1rem;padding:1rem 1.1rem}
+.flow h3{margin:0;font-size:1.05rem}.flow .says{display:flex;gap:.2rem .8rem;align-items:baseline;flex-wrap:wrap;margin-bottom:.8rem}.flow .says p{margin:0;flex:1 1 16rem}
+.flow ul{list-style:none;margin:0;padding:0}
+.way{display:flex;align-items:center}
+.stops{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:.4rem;flex:1.3 1 0;min-width:0}
+.stop{border:1px solid var(--line);border-radius:8px;padding:.42rem .65rem;overflow-wrap:anywhere;font-size:.9rem}
+.stop b,.stop small{display:block;color:inherit}.stop small{opacity:.8}
+.stop.lib{border:2px solid var(--accent)}
+.stop.no{border-color:var(--bad);color:var(--bad)}
+.lanes{flex:1 1 0;min-width:0;display:grid;gap:.5rem;padding:0 .7rem!important}
+.lane{display:grid;grid-template-columns:1fr auto;align-items:baseline;column-gap:.4rem;font-size:.85rem;color:var(--ink)}
+.lane.no{color:var(--bad)}.lane small{color:inherit;overflow-wrap:anywhere}
+.track{grid-column:1/-1;grid-row:2;position:relative;height:2px;margin:.4rem 0 .35rem;background:var(--line)}
+.track:after{content:'';position:absolute;right:-1px;top:-4px;border:5px solid transparent;border-left-color:var(--line);border-right:0}
+.back .track:after{right:auto;left:-1px;border:5px solid transparent;border-right-color:var(--line);border-left:0}
+.track i{position:absolute;z-index:1;width:10px;height:10px;margin:-4px 0 0 -5px;border-radius:50%;background:var(--accent);opacity:0;animation:go .6s linear var(--late,0s)}
+.odd .track i{animation-name:go-odd}.back .track i{animation-direction:reverse}.no .track i{background:var(--bad);border-radius:0}
+.track i:nth-child(2){--late:.07s}.track i:nth-child(3){--late:.14s}.track i:nth-child(4){--late:.21s}.track i:nth-child(5){--late:.28s}.track i:nth-child(6){--late:.35s}
+@keyframes go{0%{left:0;opacity:1}99%{left:100%;opacity:1}to{opacity:0}}
+@keyframes go-odd{0%{left:0;opacity:1}99%{left:100%;opacity:1}to{opacity:0}}
+@keyframes down{0%{top:0;opacity:1}99%{top:100%;opacity:1}to{opacity:0}}
+@keyframes down-odd{0%{top:0;opacity:1}99%{top:100%;opacity:1}to{opacity:0}}
+@container (max-width:700px){
+.way{flex-direction:column;align-items:stretch}.stops,.lanes{flex:none}
+.stops{grid-template-columns:repeat(auto-fit,minmax(min(100%,7.5rem),1fr))}
+.lanes{padding:.35rem .5rem!important;grid-template-columns:repeat(auto-fit,minmax(7.5rem,1fr))}
+.lane{grid-template-columns:14px 1fr;column-gap:.5rem;align-items:center}
+.lane small,.lane b{grid-column:2}
+.track{grid-column:1;grid-row:1/3;height:auto;width:2px;min-height:34px;align-self:stretch;justify-self:center;margin:.1rem 0}
+.track:after{right:auto;left:-4px;top:auto;bottom:-1px;border:5px solid transparent;border-top-color:var(--line);border-bottom:0}
+.back .track:after{left:-4px;bottom:auto;top:-1px;border:5px solid transparent;border-bottom-color:var(--line);border-top:0}
+.track i{left:1px;margin:-5px 0 0 -5px;animation-name:down}.odd .track i{animation-name:down-odd}
+}
+@media(prefers-reduced-motion:reduce){.track i{display:none}.run .track{background:var(--accent);box-shadow:0 0 0 1px var(--accent)}.run.no .track{background:var(--bad);box-shadow:0 0 0 1px var(--bad)}}
+"#

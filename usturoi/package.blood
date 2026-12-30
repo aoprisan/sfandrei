@@ -1,7 +1,7 @@
 /// A pretend kitchen that times every dish of an order.
 Package {
     name: "usturoi"
-    version: "0.14.0"
+    version: "0.15.0"
     entry: "usturoi.main"
     toolchain: "0.0.28"
     caps: [.Net, .Clock, .Env, .Process, .Stdio, .Random, .Scheduler, .Fs]

@@ -30,6 +30,7 @@ Run package checks from the affected directory.
 
 - In `usturoi/`, run `just ci` and `just orders`. Add `just trials` for trial or model changes.
 - In `taram/`, run `just ci` and `just realm`.
+- For the admin pages in `operator/` and `taram/web/`, run `just admin` from the root.
 
 ## Commits and Pull Requests
 

@@ -1,0 +1,110 @@
+namespace consoleui
+
+priv fn a_plant() -> Plant {
+    let quiet = Activation { run: "", stage: "", ask: "", kw: 0, since: 0, by: "" }
+    let near = Forecast { low: 300, mid: 380, high: 420, limit: 400, hour: 17, silent: [] }
+    let far = Forecast { low: 100, mid: 110, high: 120, limit: 400, hour: 17, silent: ["cloud"] }
+    let north = Tile { name: "north", age: 0, load: .Some(100000), forecast: .Some(far), temperature: .None, cloud: .None, points: [], now: quiet.clone() }
+    let south = Tile { name: "south", age: 20000, load: .None, forecast: .Some(near), temperature: .Some(4000), cloud: .Some(400), points: [], now: quiet }
+    Plant { watch: "online", act: "online", desk: "offline", mqtt: true, room: "", you: "", sites: [north, south], events: [], answers: [] }
+}
+
+priv fn a_rail(stage: str) -> Rail {
+    let b = Bar { dish: "steak", station: "grill", job: "owl/1", stage: stage.clone(), start: 10, began: if stage == "waits" { 0 } else { 10 }, takes: 60000, ended: 0 }
+    let t = Ticket { id: "owl", app: "owl", ready: 100, bars: [b], served: 0, off: 0 }
+    Rail { now: 1, speed: 60, life: 1, orders: true, door: .None, names: ["grill"], burners: [4], stations: [Heat { alive: true, celsius: 180.0, cooking: 0 }], tickets: [t] }
+}
+
+priv fn seen(m: Page, lib: str, label: str) -> (u64, u64) {
+    for f in ways(m) { if f.lib == lib { for some in f.lanes { for l in some { if l.label == label { return m.tally.of(f, l) } } } } }
+    (99999, 99999)
+}
+
+priv fn has_all_libraries(all: Vec<flows.Flow>) -> bool {
+    for lib in ["strigoi", "leikari", "draculea", "vircolac", "skeyti", "kvisl", "transilvania", "pricolici"] {
+        let n = 0u64
+        for f in all { if f.lib == lib { n += 1; if f.lanes.len() + 1 != f.stops.len() { return false } } }
+        if n != 1 { return false }
+    }
+    all.len() == 8
+}
+
+priv fn way_of(all: Vec<flows.Flow>, lib: str) -> flows.Flow { all[all.find_index({ f => f.lib == lib }) ?? 99].clone() }
+
+test "each library has one way in the plant and in the kitchen, however little is known" {
+    let m: Page = Default.default()
+    assert ways(m).len() == 0
+    assert has_all_libraries(plant_ways(m, a_plant()))
+    let bare = a_plant()
+    bare.sites = []
+    assert has_all_libraries(plant_ways(m, bare))
+    assert has_all_libraries(kitchen_ways(m, a_rail("waits")))
+    let r = a_rail("waits")
+    r.door = .Some(Sign { places: 16, inside: 1, wait: 3, apps: [] })
+    r.tickets = []
+    assert has_all_libraries(kitchen_ways(m, r))
+}
+
+test "a message is counted once, and nothing moves on the first look" {
+    let m: Page = Default.default()
+    m.ready = true
+    m.path = "/admin/flows"
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    let need = Movement { n: 7, site: "north", kind: "need", text: "", ago: 0 }
+    dreyri.Live.update(mut m, Msg.State { plant: a_plant(), moves: [need.clone()], health: Default.default(), ms: 1 }, dreyri.Input {}, mut fx)
+    assert seen(m, "strigoi", "Needs") == (0, 0)
+    let next = Movement { n: 8, ..need.clone() }
+    dreyri.Live.update(mut m, Msg.State { plant: a_plant(), moves: [need.clone(), next.clone()], health: Default.default(), ms: 1 }, dreyri.Input {}, mut fx)
+    assert seen(m, "strigoi", "Needs") == (1, 1)
+    let v: dreyri.View<Msg> = dreyri.View.new()
+    screen(m, mut v)
+    assert v.finish().contains(" run")
+    dreyri.Live.update(mut m, Msg.State { plant: a_plant(), moves: [need.clone(), next], health: Default.default(), ms: 1 }, dreyri.Input {}, mut fx)
+    assert seen(m, "strigoi", "Needs") == (1, 0)
+    // The panel has started over and counts from 1 again.
+    need.n = 1
+    dreyri.Live.update(mut m, Msg.State { plant: a_plant(), moves: [need], health: Default.default(), ms: 1 }, dreyri.Input {}, mut fx)
+    assert seen(m, "strigoi", "Needs") == (2, 1)
+}
+
+test "the forecast shown is that of the site closest to its limit" {
+    let m: Page = Default.default()
+    let f = way_of(plant_ways(m, a_plant()), "transilvania")
+    assert f.does.contains("south") && f.stops[2][2].bad
+}
+
+test "a step that nobody can vouch for is marked, and one at work is not" {
+    let m: Page = Default.default()
+    let p = a_plant()
+    m.depths = [Depth { chronicle: .Some(Chronicle { run: "r", steps: [Step { name: "discharge", state: "started", began: 5, ended: 0 }] }) }]
+    for doubt in [false, true] {
+        if doubt { p.sites[0].now.stage = "in doubt" }
+        let f = way_of(plant_ways(m, p), "strigoi")
+        assert f.stops[2][0].name == "discharge" && f.stops[2][0].bad == doubt
+    }
+}
+
+test "a dish on its way counts at every library that it passes" {
+    let m: Page = Default.default()
+    m.ready = true
+    m.kitchen = true
+    m.path = "/admin/flows"
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    let empty = a_rail("waits")
+    empty.tickets = []
+    dreyri.Live.update(mut m, Msg.Kitchen { rail: empty, ms: 1 }, dreyri.Input {}, mut fx)
+    dreyri.Live.update(mut m, Msg.Kitchen { rail: a_rail("waits"), ms: 1 }, dreyri.Input {}, mut fx)
+    assert seen(m, "vircolac", "Orders taken") == (1, 1) && seen(m, "transilvania", "Dishes planned") == (1, 1) && seen(m, "leikari", "Burners given") == (0, 0)
+    // It started and ended between two looks.
+    dreyri.Live.update(mut m, Msg.Kitchen { rail: a_rail("done"), ms: 1 }, dreyri.Input {}, mut fx)
+    assert seen(m, "vircolac", "Orders taken") == (1, 0) && seen(m, "leikari", "Burners given") == (1, 1) && seen(m, "skeyti", "Dishes done") == (1, 1)
+}
+
+priv fn one(n: u64) -> flows.Flow { flows.Flow { lib: "x", does: "", stops: [[], []], lanes: [[flows.Lane { label: "y", total: .Some(n) }]] } }
+
+test "a counter that starts over is not taken for a huge number" {
+    let t: flows.Tally = Default.default()
+    for n in [100u64, 103, 2] { t.look([one(n)]) }
+    let f = one(2)
+    assert t.of(f, f.lanes[0][0]) == (5, 2)
+}

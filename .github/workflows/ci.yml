@@ -54,6 +54,12 @@ jobs:
           blood lint
           tools/orders.py
           tools/trials.py
+      - name: The admin pages
+        run: |
+          cmp operator/flows.blood taram/web/flows.blood
+          for page in operator taram/web; do
+            (cd "$page" && blood pkg fetch && blood check --all-errors && blood test && blood lint)
+          done
       - name: The realm of taram
         working-directory: taram
         run: |
