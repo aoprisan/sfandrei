@@ -8,8 +8,10 @@
 namespace usturoi
 
 enum ChefMsg {
-    /// May this dish start?
-    Want { job: str, to: std.sync.Sink<bool> },
+    /// May this dish start, or when? See `Burners.want`.
+    Want { claim: Claim, start: bool, to: std.sync.Sink<Offer> },
+    /// A dish that cooks should be done at `end`.
+    Cooks { job: str, end: u64 },
     /// What the station says. `since` is when it was switched on.
     Heard { since: i64, jobs: Vec<Job> },
 }
@@ -17,9 +19,10 @@ enum ChefMsg {
 /// Longer than an actor ever needs, and shorter than `STUCK`.
 const REPLY_IN: i64 = 500
 
-/// Who to ask for a burner. False is also the answer if nobody answers: then the dish asks again.
+/// Who to ask for a burner. `None` if nobody answers: then the dish asks again. Times are those of `wait_clock_ns`.
 shareable service Chefs {
-    fn may(station: u64, job: str) -> bool
+    fn want(station: u64, claim: Claim, start: bool) -> Option<Offer>
+    fn tell(station: u64, job: str, end: u64)
     fn hear(station: u64, since: i64, jobs: Vec<Job>)
 }
 
@@ -28,38 +31,41 @@ struct Boxes { all: Vec<std.sync.Channel<ChefMsg>> }
 
 fn Boxes.new() -> Boxes {
     let all = Vec.new_linear<std.sync.Channel<ChefMsg>>()
-    // Room for one dish of each order, and a few reports.
+    // Room for a dish of each order, and as much for what is only told.
     for _s in STATIONS { all.push_linear(std.sync.Channel.new(2 * PLACES)) }
     Boxes { all: move all }
 }
 
 fn chefs_group() -> leikari.Group { leikari.Group.new(.OneForOne, leikari.Policy {}, STATIONS.len()) }
 
-fn Boxes.may(b: Boxes, station: u64, job: str) -> bool {
-    match move leikari.ask(b.all.view_linear()[station], std.time.millis(REPLY_IN), { move to => ChefMsg.Want { job: job.clone(), to: move to } }) {
-        .Ok(yes) => yes,
-        .Err(.Undelivered { msg }) | .Err(.Full { msg }) => { drop_msg(move msg); false },
-        .Err(.NoReply) | .Err(.Timeout) => false,
+fn Boxes.want(b: Boxes, station: u64, claim: Claim, start: bool) -> Option<Offer> {
+    match move leikari.ask(b.all.view_linear()[station], std.time.millis(REPLY_IN), { move to => ChefMsg.Want { claim: claim.clone(), start, to: move to } }) {
+        .Ok(o) => .Some(o),
+        .Err(.Undelivered { msg }) | .Err(.Full { msg }) => { drop_msg(move msg); .None },
+        .Err(.NoReply) | .Err(.Timeout) => .None,
     }
 }
 
-fn Boxes.hear(b: Boxes, station: u64, since: i64, jobs: Vec<Job>) {
-    // The next report says everything again.
-    match move b.all.view_linear()[station].try_send(ChefMsg.Heard { since, jobs: jobs.clone() }) {
+fn Boxes.hear(b: Boxes, station: u64, since: i64, jobs: Vec<Job>) { b.send(station, ChefMsg.Heard { since, jobs: jobs.clone() }) }
+
+/// For what is said again soon anyway.
+fn Boxes.send(b: Boxes, station: u64, move m: ChefMsg) {
+    match move b.all.view_linear()[station].try_send(move m) {
         .Ok(_) => (),
         .Err(.Full { item }) | .Err(.Closed { item }) => drop_msg(move item),
     }
 }
 
-fn drop_msg(move m: ChefMsg) { match move m { .Want { to, .. } => std.sync.Sink.release(move to), .Heard { .. } => () } }
+fn drop_msg(move m: ChefMsg) { match move m { .Want { to, .. } => std.sync.Sink.release(move to), .Heard { .. } | .Cooks { .. } => () } }
 
 struct Chef { burners: Burners, since: i64 = 0 }
 
 /// The chef of station number `i`, until its mailbox is closed.
-fn work(g: leikari.Group, b: Boxes, i: u64) -> leikari.Exit needs { std.sys.Clock } {
-    g.run(i, b.all.view_linear()[i], { => Chef { burners: Burners.new(BURNERS[i], std.sync.wait_clock_ns()) } }, { (mut c: Chef, move m: ChefMsg) -> leikari.Step =>
+fn work(g: leikari.Group, b: Boxes, i: u64, settle: u64 = SETTLE) -> leikari.Exit needs { std.sys.Clock } {
+    g.run(i, b.all.view_linear()[i], { => Chef { burners: Burners.new(BURNERS[i], std.sync.wait_clock_ns(), settle) } }, { (mut c: Chef, move m: ChefMsg) -> leikari.Step =>
         match move m {
-            .Want { job, to } => leikari.answer(move to, c.burners.want(job, std.sync.wait_clock_ns())),
+            .Want { claim, start, to } => leikari.answer(move to, c.burners.want(claim, start, std.sync.wait_clock_ns())),
+            .Cooks { job, end } => c.burners.tell(job, end),
             .Heard { since, jobs } => {
                 if c.since != 0 && c.since != since {
                     // It was off, and nothing that we know about it holds any more. leikari gives us a new head.
@@ -75,7 +81,8 @@ fn work(g: leikari.Group, b: Boxes, i: u64) -> leikari.Exit needs { std.sys.Cloc
 }
 
 layer Chefs.Of(b: Boxes): Chefs {
-    fn may(station: u64, job: str) -> bool { b.may(station, job) }
+    fn want(station: u64, claim: Claim, start: bool) -> Option<Offer> { b.want(station, claim, start) }
+    fn tell(station: u64, job: str, end: u64) { b.send(station, ChefMsg.Cooks { job: job.clone(), end }) }
     fn hear(station: u64, since: i64, jobs: Vec<Job>) { b.hear(station, since, jobs) }
 }
 

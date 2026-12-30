@@ -122,7 +122,15 @@ fn cook(who: str, c: vircolac.nats.Client, d: vircolac.nats.Delivery, s: Setting
         }
         times.push((sec * 1000.0).to_i64() * MS / s.speed)
     }
-    let first = plan(order, times, now, 1000 * MS)
+    // The dishes get into the line with this, and their order asks again in a moment.
+    let waits: Vec<i64> = []
+    let mono = std.sync.wait_clock_ns()
+    for i in 0..order.dishes.len() {
+        let station = if dish_of(order.dishes[i]) is .Some(y) { y.station } else { 0 }
+        let o = Chefs.want(station, Claim { job: job_name(order, i), came: now, by: mono, takes: times[i].to_u64() }, false) ?? Offer { now: true, at: mono }
+        waits.push(if o.now { 0 } else { std.u64.saturating_sub(o.at, mono).to_i64() })
+    }
+    let first = plan(order, times, waits, now, 1000 * MS)
     provide { Beat(c, d, who) } {
         provide { strigoi.Beating(std.time.seconds(2)) } {
             while true {

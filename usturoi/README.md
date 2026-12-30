@@ -26,6 +26,7 @@ curl -i -H 'Content-Type: application/json' -d '{"id":"owl-1","app":"owl","dishe
 What holds, and is checked by `tools/orders.py`:
 
 - Every dish of an order starts so that it ends together with the slowest one, and the order is served when the last one is done.
+- **The plan knows that a station is full.** Each dish hears from its chef when there should be a burner for it, and the others start later for its sake. `Ready in` counts that wait.
 - When a dish is late, those that did not start yet move with it. While one is lost, they are held back.
 - **No dish is started twice.** The kitchen is killed again and again in the middle of the orders, and goes on with them at once when it is back.
 - **draculea starts the kitchen again when it crashes or hangs.** A hang is found after 5 seconds, or after about 10 if it is a single order or the page that hangs while the rest works.
@@ -42,8 +43,8 @@ What is missing:
 - An order that makes the kitchen hang in every life ends it for all: after 6 lives within a minute the father gives up.
 - A dish that is done cannot wait for one that is cooked again, so it gets cold.
 - An order can only be called off while one of its dishes is lost or in doubt. Its other dishes go on at their stations, and somebody has to throw them away.
-- The kitchen does not plan for burners. An order learns that the grill is full when its steak should start, and its other dishes move with the steak. Of two dishes that need full stations, one may still be done long before the other.
-- `Ready in` on a ticket does not count the time that a dish will wait for a burner.
+- When burners are scarce, an order that needs two of them can still get one much sooner than the other. Then a dish stands: for up to an hour of the kitchen in the worst case below.
+- A chef foresees only the orders that are in the house. Those that come later may go first, if their app has fewer dishes at the station. So a plan can be off, by 8 minutes on average in a rush.
 - The door does not know who is calling: any program on this machine can say that it is `owl`. A website cannot. For real apps it needs a key for each.
 - All who are turned away hear the same time to come back: how long until the next place, if orders go on leaving as in the last 10 seconds. With many of them, most will come back too early.
 - `usturoi order` goes around the door, so more than 16 orders can be in the house.
@@ -80,6 +81,19 @@ The actors came last. A lock would do for giving away burners, too. What leikari
 
 Point 2 was built in another way: the kitchen neither sleeps nor waits for an omen. An order goes on in turns, and a recorded step looks for the next one: a dish to start, one that is done, or an answer. An answer comes from the page of the same process, so it needs no omen.
 
+## Does planning for full stations help?
+
+`tools/cold.py` sends the same rush to two programs: 36 orders of 2 to 4 dishes, as fast as the door lets them in. Six rushes for each, which were not looked at while the rules were written. Minutes of the kitchen, on a shared machine with 4 cores:
+
+| | before | with planning |
+|---|---:|---:|
+| A dish stands until its order is complete, mean | 2.9 | 1.7 |
+| the worst one | 69 | 63 |
+| The order is ready that far from the first plan, mean | 17 | 8 |
+| An order takes, mean | 34 | 34 |
+
+Orders do not get faster, because the burners are the limit. Two rules were changed on the way, on three other rushes. The line goes by the age of the order, because a dish that gives way to a slower one lost its place. And an order whose time has come starts its slowest dish on the first burner it can get, because it could otherwise wait very long for two at once.
+
 ## Files
 
 - `menu.blood`, `order.blood`, `board.blood`: the menu, the plan of an order, and what the kitchen knows. Pure, tested in `order_tests.blood`.
@@ -90,7 +104,7 @@ Point 2 was built in another way: the kitchen neither sleeps nor waits for an om
 - `cook.blood`: one order as a strigoi run. Starting a dish is the only `.Once` step.
 - `kitchen.blood`: orders from the stream, the Sparkplug host, the page. `stations.blood`: the pretend stations.
 - `ui/`: the page, served on 127.0.0.1 only. Anybody on the machine may look. Answers want the key in the link that the kitchen prints; it is kept in `page.key` in the journal's folder, readable by its owner only.
-- `tools/orders.py`: orders from the app to the page, with crashes. `tools/rush.py`: three apps at supper time, one far too loud. `tools/show.sh`: the kitchen, to look at.
+- `tools/orders.py`: orders from the app to the page, with crashes. `tools/cold.py`: how long dishes stand, for one program or several. `tools/rush.py`: three apps at supper time, one far too loud. `tools/show.sh`: the kitchen, to look at.
 - `trials/`: a program for each trial. `tools/trials.py` runs them, kills and freezes them, and checks the stove.
 - `model/`: `train.py` makes the models and LightGBM's own answers. Do not edit those by hand.
 

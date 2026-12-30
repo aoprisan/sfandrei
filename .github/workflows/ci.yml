@@ -51,5 +51,6 @@ jobs:
           blood pkg fetch
           blood check --all-errors
           blood test
+          blood lint
           tools/orders.py
           tools/trials.py
