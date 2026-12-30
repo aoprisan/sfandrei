@@ -1,9 +1,9 @@
 /// A pretend kitchen that times every dish of an order.
 Package {
     name: "usturoi"
-    version: "0.11.0"
+    version: "0.12.0"
     entry: "usturoi.main"
-    toolchain: "0.0.27"
+    toolchain: "0.0.28"
     caps: [.Net, .Clock, .Env, .Process, .Stdio, .Random, .Scheduler, .Fs]
     deps: [
         Dep { name: "draculea", source: .Git { url: "https://github.com/aoprisan/draculea.git", tag: "v0.3.2" }, caps: [.Clock, .Process, .Scheduler, .Stdio] }
