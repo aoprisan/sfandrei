@@ -59,9 +59,6 @@ pub fn Outbox.ended(mut o: Outbox, ticket: u64, has_it: bool) {
 /// is due again. What is still on its way has yet to be sent, over this same connection.
 pub fn Outbox.repeat_all(mut o: Outbox) { for s in mut o.slots { if s.flying.is_none() { s.due = true } } }
 
-/// Whether the server has the newest message of every topic.
-pub fn Outbox.is_settled(o: Outbox) -> bool { (o.slots.find_index { s => s.due || s.flying.is_some() }).is_none() }
-
 /// Like `put`, but does nothing if this is what we said last.
 pub fn Outbox.put_new(mut o: Outbox, move message: Outgoing) {
     if (o.slots.find_index { s => s.message == message }).is_none() { o.put(move message) }

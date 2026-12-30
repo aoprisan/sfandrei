@@ -31,30 +31,33 @@ pub fn Atlas.read(g: Game, s: Sheet) -> Atlas {
                 if a.regions[i].plots.find_index({ q => q.patch == p.patch }) is .Some(k) { a.regions[i].plots[k].left = std.num.min(p.left, g.patches[p.patch].most) }
             }
         }
-        for b in r.bodies { a.enter(g, b) }
+        for b in r.bodies { if !a.enter(g, b) && b.kind == "player" { a.asleep.put(b.name.clone(), b.clone()) } }
     }
     for b in s.asleep { if a.home.lookup(b.name).is_none() { a.asleep.put(b.name.clone(), b.clone()) } }
     a
 }
 
-/// Puts a body on the map, unless it is there already.
-pub fn Atlas.enter(mut a: Atlas, g: Game, b: Body) {
-    if a.home.lookup(b.name).is_some() { return }
+/// Puts a body on the map. False if it is there already, or the region is full.
+pub fn Atlas.enter(mut a: Atlas, g: Game, b: Body) -> bool {
+    if a.home.lookup(b.name).is_some() { return false }
     let most_x = milli(g.land.width() - 1)
     let most_y = milli(g.land.height() - 1)
     let new = Body { x: std.num.min(b.x, most_x), y: std.num.min(b.y, most_y), to_x: std.num.min(b.to_x, most_x), to_y: std.num.min(b.to_y, most_y), ..b.clone() }
     let i = g.land.region_of(new.x, new.y)
+    if a.regions[i].bodies.len() >= CROWD { return false }
     a.home.put(b.name.clone(), i)
     a.regions[i].bodies.push(new)
+    true
 }
 
-/// Where somebody is. A player who sleeps wakes up, and a new one begins at home.
-pub fn Atlas.wake(mut a: Atlas, g: Game, who: str) -> u64 {
-    if a.home.lookup(who) is .Some(i) { return i }
+/// Where somebody is. A player who sleeps wakes up, and a new one begins at home. Nothing if it is too
+/// crowded there.
+pub fn Atlas.wake(mut a: Atlas, g: Game, who: str) -> Option<u64> {
+    if a.home.lookup(who) is .Some(i) { return .Some(i) }
     let b = if a.asleep.lookup(who) is .Some(old) { Body { idle: 0, ..old.clone() } } else { newcomer(g, who) }
+    if !a.enter(g, b) { return .None }
     let _slept = a.asleep.remove(who)
-    a.enter(g, b)
-    a.home.lookup(who) ?? 0
+    a.home.lookup(who)
 }
 
 /// Region `i` hands in its state after a tick, and gets it back without those who left and with those who came.

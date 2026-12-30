@@ -60,7 +60,7 @@ priv fn stacks_fit(g: Game, all: Vec<Stack>) -> bool { !all.any({ s => !g.has_go
 
 /// The first thing that is wrong with a game, in words for whoever wrote it.
 pub fn Game.wrong(g: Game) -> Option<str> {
-    let l = g.land.clone()
+    let l = g.land
     if !is_name(g.name) { return .Some("the game's name") }
     if l.wide == 0 || l.high == 0 || l.wide > 16 || l.high > 16 || l.size < 4 || l.size > 256 { return .Some("land: 1 to 16 regions each way, of 4 to 256 tiles") }
     if g.home_x >= l.width() || g.home_y >= l.height() { return .Some("home is not on the map") }

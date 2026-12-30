@@ -81,7 +81,7 @@ priv fn Vault.wake(mut v: Vault, name: str) -> bool needs { std.sys.Fs, std.sys.
     let out: Vec<Post> = []
     let g = v.game.clone()
     let woke = if name == TREASURY {
-        v.crypt.wake(name, Treasury {}) { n, s: Treasury, l: Letter => let t = s.clone(); t.hear(l, mut out); send_all(mut n, out); t }?
+        v.crypt.wake(name, Treasury {}) { n, s: Treasury, l: Letter => let t = s; t.hear(l, mut out); send_all(mut n, out); t }?
     } else if name.starts_with("p.") {
         v.crypt.wake(name, Wallet {}) { n, s: Wallet, l: Letter => let w = s.clone(); w.hear(g, key, l, now, mut out); send_all(mut n, out); w }?
     } else if name.starts_with("m.") {
@@ -113,6 +113,9 @@ pub fn Vault.open_wager(mut v: Vault, id: str, title: str, picks: Vec<Pick>, clo
     v.say(wager_of(id), "open", .Open { title: title.clone(), picks: picks.clone(), closes, due })?
     if !v.wagers.any({ w => w == id }) { v.wagers.push(id.clone()) }
 }
+
+/// Forgets the ids of what is older than a week. Whoever sends such a command again gives a new one.
+pub fn Vault.tidy(mut v: Vault) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } { let _n = v.crypt.forget_ids(std.time.seconds(7 * 86400))? }
 
 /// Counts everything. Reads the whole bank, so not to be done all the time.
 pub fn Vault.audit(mut v: Vault) -> Audit needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {

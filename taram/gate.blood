@@ -9,19 +9,46 @@ namespace taram
 
 const WORKERS: u64 = 32
 
-/// How many newcomers may come in. Everybody gets a welcome out of the treasury, so somebody could come very often.
+/// A bucket of tries that fills up again: `most` at first, and one more after every `every` ns. Pure.
 @derive(Copy)
-struct Joins { left: u64, at: u64 }
+struct Tries { left: u64, at: u64 }
+fn Tries.take(mut t: Tries, now: u64, most: u64, every: u64) -> bool {
+    let more = std.u64.saturating_sub(now, t.at) / every
+    if t.left + more >= most { t.left = most; t.at = now } else { t.left += more; t.at += more * every }
+    if t.left == 0 { return false }
+    t.left -= 1
+    true
+}
+
+/// How many newcomers may come in. Everybody gets a welcome out of the treasury, so somebody could come very often.
 const JOINS: u64 = 20
 const JOIN_EVERY: u64 = 500_000_000
 
-/// Whether one more may come at `now`. Pure.
-fn Joins.take(mut j: Joins, now: u64) -> bool {
-    let more = std.u64.saturating_sub(now, j.at) / JOIN_EVERY
-    if j.left + more >= JOINS { j.left = JOINS; j.at = now } else { j.left += more; j.at += more * JOIN_EVERY }
-    if j.left == 0 { return false }
-    j.left -= 1
-    true
+/// Commands of one player that write to the bank's disk, and those that do not. Otherwise a single one could fill it.
+const PAID: u64 = 20
+const PAID_EVERY: u64 = 250_000_000
+const FREE: u64 = 40
+const FREE_EVERY: u64 = 50_000_000
+/// Players that we count for at the same time. Beyond that those who have all their tries are forgotten.
+const COUNTED: u64 = 10_000
+
+struct Ledger { joins: Tries, paid: std.Map<str, Tries>, free: std.Map<str, Tries> }
+fn Ledger.new(now: u64) -> Ledger { Ledger { joins: Tries { left: JOINS, at: now }, paid: std.Map.new(), free: std.Map.new() } }
+
+fn count_one(mut all: std.Map<str, Tries>, who: str, now: u64, most: u64, every: u64) -> bool {
+    if all.len() >= COUNTED {
+        // Who has not come for so long has all of them again, so nothing is lost.
+        for k in all.keys_view().to_vec() { if all.lookup(k) is .Some(t) { if std.u64.saturating_sub(now, t.at) >= most * every { let _old = all.remove(k) } } }
+    }
+    let t = all.lookup(who) ?? Tries { left: most, at: now }
+    let ok = t.take(now, most, every)
+    all.put(who.clone(), t)
+    ok
+}
+
+/// Whether `who` may do one more thing at `now`. Pure.
+fn Ledger.may(mut l: Ledger, who: str, paid: bool, now: u64) -> bool {
+    if paid { count_one(mut l.paid, who, now, PAID, PAID_EVERY) } else { count_one(mut l.free, who, now, FREE, FREE_EVERY) }
 }
 
 @derive(Eq, Show, std.Json)
@@ -60,11 +87,11 @@ layer Ranks: pricolici_http.Policy {
 }
 
 /// Asks a program over NATS, and waits.
-fn ask(c: vircolac.nats.Client, subject: str, what: str, wait: std.time.Duration) -> Reply needs { std.tasks.Tasks } {
+fn ask(c: vircolac.nats.Client, subject: str, what: str, wait: std.time.Duration) -> Reply needs { std.tasks.Tasks, std.sys.Stdio } {
     let m = c.request(subject, std.bytes.of_str(what), wait) catch {
         vircolac.nats.Error.NoResponders => return no(503, "it is closed at the moment"),
         // It may have happened all the same.
-        _ => return no(504, "no answer: ask again with the same id"),
+        e => { std.sys.Stdio.eprintln("$subject: $e"); return no(504, "no answer: ask again with the same id") },
     }
     std.json.decode_bytes<Reply>(m.payload) catch { std.json.Bad { .. } => no(502, "an answer that makes no sense") }
 }
@@ -75,11 +102,14 @@ fn said(r: Reply) -> http.Response {
     if r.status == 503 || r.status == 504 || r.status == 429 { a.with_header("retry-after", "1") } else { a }
 }
 
-fn enter(c: vircolac.nats.Client, secret: str, joins: std.sync.Mutex<Joins>, raw: [u8]) -> Reply needs { std.tasks.Tasks } {
+fn enter(c: vircolac.nats.Client, secret: str, ledger: std.sync.Mutex<Ledger>, raw: [u8]) -> Reply needs { std.tasks.Tasks, std.sys.Stdio } {
     let n = std.json.decode_bytes<Newcomer>(raw) catch { std.json.Bad { .. } => return no(400, "it needs a name and a claim") }
     if !is_name(n.name) { return no(400, "a name is 1 to 24 small letters, digits and -, and begins with a letter") }
     if n.claim.len() < 16 || n.claim.len() > 200 { return no(400, "a claim is a secret of your own: 16 to 200 characters that nobody can guess") }
-    if !(joins.with { mut j => j.take(std.sync.wait_clock_ns()) }) { return no(429, "too many newcomers") }
+    // Only newcomers count, so that nobody can keep those out who want their key again.
+    let known = ask(c, BANK, std.json.encode(Ask.Me { who: n.name.clone() }), wait())
+    if known.status != 200 && known.status != 404 { return known }
+    if known.status == 404 && !(ledger.with { mut l => l.joins.take(std.sync.wait_clock_ns(), JOINS, JOIN_EVERY) }) { return no(429, "too many newcomers") }
     // The bank gets to see only what it needs to know it again.
     let r = ask(c, BANK, std.json.encode(Ask.Join { who: n.name.clone(), claim: sealed(secret, "claim:${n.name}:${n.claim}") }), std.time.seconds(3))
     if r.status == 200 { yes(200, Welcomed { name: n.name.clone(), key: key_for(secret, n.name) }) } else { r }
@@ -87,24 +117,27 @@ fn enter(c: vircolac.nats.Client, secret: str, joins: std.sync.Mutex<Joins>, raw
 
 fn wait() -> std.time.Duration { std.time.seconds(3) }
 
-layer Doors(c: vircolac.nats.Client, secret: str, joins: std.sync.Mutex<Joins>): http.WorkerHandler needs { std.tasks.Tasks } {
+layer Doors(c: vircolac.nats.Client, secret: str, ledger: std.sync.Mutex<Ledger>): http.WorkerHandler needs { std.tasks.Tasks, std.sys.Stdio } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let post = meta.route_id == JOIN || meta.route_id == ACT
         // A page that is open in somebody's browser cannot send this kind of content by itself.
         if post && req.header("content-type") != .Some("application/json") { return .Reply(said(no(415, "it has to be application/json"))) }
-        if meta.route_id == JOIN { return .Reply(said(enter(c, secret, joins, req.body_bytes()))) }
+        if meta.route_id == JOIN { return .Reply(said(enter(c, secret, ledger, req.body_bytes()))) }
         if meta.route_id == REGION {
-            let (x, y) = try { (std.num.parse_u64(req.param(0) ?? "")?, std.num.parse_u64(req.param(1) ?? "")?) } catch { _ => return .Reply(said(no(404, "there is no such region"))) }
+            let (x, y) = try { (std.num.parse_u64(req.param(0) ?? "")?, std.num.parse_u64(req.param(1) ?? "")?) } catch { std.Malformed { .. } => return .Reply(said(no(404, "there is no such region"))), std.Overflow { .. } => return .Reply(said(no(404, "there is no such region"))) }
             return .Reply(said(ask(c, WORLD, std.json.encode(Wish.See { x, y }), wait())))
         }
         if meta.route_id == MARKET { return .Reply(said(ask(c, BANK, std.json.encode(Ask.Market { good: req.param(0) ?? "" }), wait()))) }
         if meta.route_id == WAGERS { return .Reply(said(ask(c, BANK, std.json.encode(Ask.Wagers), wait()))) }
         // From here on it matters who it is.
         let .Some(who) = who_has(secret, req.bearer() ?? "") else { return .Reply(said(no(401, "that is no key of ours")) ) }
+        let act = if meta.route_id == ACT { req.param(0) ?? "" } else { "" }
+        let paid = meta.route_id == ACT && act != "walk"
+        if !(ledger.with { mut l => l.may(who, paid, std.sync.wait_clock_ns()) }) { return .Reply(said(no(429, "not so fast"))) }
         if meta.route_id == ME { return .Reply(said(ask(c, BANK, std.json.encode(Ask.Me { who }), wait()))) }
         let sent = std.json.decode_bytes<Command>(req.body_bytes()) catch { std.json.Bad { .. } => return .Reply(said(no(400, "that is no command"))) }
         // The path says what it is, because the limiter goes by it.
-        let command = Command { act: req.param(0) ?? "", ..sent.clone() }
+        let command = Command { act, ..sent.clone() }
         let r = if command.is_worldly() { ask(c, WORLD, std.json.encode(Wish.Do { who, command }), wait()) } else { ask(c, BANK, std.json.encode(Ask.Do { who, command }), wait()) }
         .Reply(said(r))
     }
@@ -151,11 +184,11 @@ fn mind(c: vircolac.nats.Client) needs { Hall, std.sys.Clock, std.sys.Stdio, std
     std.sys.Process.exit(1)
 }
 
-fn open_doors(c: vircolac.nats.Client, secret: str, port: u16, joins: std.sync.Mutex<Joins>, gate: pricolici_tasks.Gate, pool: http.WorkerPool, signals: std.sys.SignalWatcher) -> u8
+fn open_doors(c: vircolac.nats.Client, secret: str, port: u16, ledger: std.sync.Mutex<Ledger>, gate: pricolici_tasks.Gate, pool: http.WorkerPool, signals: std.sys.SignalWatcher) -> u8
     needs { Hall, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.tasks.Tasks }
 {
     let end: u8 = 0
-    provide { Ranks, Doors(c, secret, joins), Site, http.SseHub.None, Clockwork, http.PipeLane.None } {
+    provide { Ranks, Doors(c, secret, ledger), Site, http.SseHub.None, Clockwork, http.PipeLane.None } {
         provide { pricolici_http.Limited(gate), http.WorkerLane.FromPool(pool) } {
             scope {
                 let working = fork { pool.run() }
@@ -190,7 +223,7 @@ fn gate(url: str, port: u16, path: str, signals: std.sys.SignalWatcher) -> u8
     }
     let limiter = pricolici_tasks.Gate.new(config) catch { _ => { std.sys.Stdio.eprintln("gate: the limits make no sense"); return HOPELESS } }
     let pool = http.WorkerPool.new(http.WorkerConfig { workers: WORKERS }) catch { _ => { let _left = pricolici_tasks.Gate.close(move limiter); std.sys.Stdio.eprintln("gate: too many workers for this machine"); return HOPELESS } }
-    let joins = std.sync.Mutex.new(Joins { left: JOINS, at: std.sync.wait_clock_ns() })
+    let ledger = std.sync.Mutex.new(Ledger.new(std.sync.wait_clock_ns()))
     let end: u8 = 1
     provide { vircolac.Transport.Tcp } {
         while !asked_to_stop(signals) {
@@ -201,14 +234,14 @@ fn gate(url: str, port: u16, path: str, signals: std.sys.SignalWatcher) -> u8
                 scope {
                     let io = fork { c.run() }
                     defer c.close(move io)
-                    end = open_doors(c, secret, port, joins, limiter, pool, signals)
+                    end = open_doors(c, secret, port, ledger, limiter, pool, signals)
                 }
                 break
             } catch { e => std.sys.Stdio.eprintln("gate: $e") }
             std.sys.Clock.sleep(std.time.seconds(1))
         }
     }
-    let _count = std.sync.Mutex.into_inner(move joins)
+    let _count = std.sync.Mutex.into_inner(move ledger)
     http.WorkerPool.release(move pool)
     let _left = pricolici_tasks.Gate.close(move limiter)
     end

@@ -10,8 +10,8 @@ namespace taram
 enum Call {
     Do { who: str, command: Command, to: std.sync.Sink<Heard> },
     /// Puts or sends a thing. It stays where it is without `at`.
-    Move { name: str, at: Option<(u64, u64)>, goal: (u64, u64), speed: u64 },
-    Remove { name: str },
+    Move { name: str, at: Option<(u64, u64)>, goal: (u64, u64), speed: u64, to: std.sync.Sink<Heard> },
+    Remove { name: str, to: std.sync.Sink<Heard> },
     Tick,
 }
 
@@ -30,23 +30,16 @@ fn Boxes.new(n: u64) -> Boxes {
     Boxes { all: move all }
 }
 
-fn drop_call(move c: Call) { match move c { .Do { to, .. } => std.sync.Sink.release(move to), .Move { .. } | .Remove { .. } | .Tick => () } }
+fn drop_call(move c: Call) { match move c { .Do { to, .. } | .Move { to, .. } | .Remove { to, .. } => std.sync.Sink.release(move to), .Tick => () } }
 
 fn Boxes.release(move b: Boxes) {
     let Boxes { all } = move b
     for box in move all { for c in move std.sync.Channel.into_vec(move box) { drop_call(move c) } }
 }
 
-/// False if the region has too much to do.
-fn Boxes.tell(b: Boxes, i: u64, move c: Call) -> bool {
-    match move b.all.view_linear()[i].try_send(move c) {
-        .Ok(_) => true,
-        .Err(.Full { item }) | .Err(.Closed { item }) => { drop_call(move item); false },
-    }
-}
-
-fn Boxes.ask(b: Boxes, i: u64, who: str, command: Command) -> Option<Heard> {
-    match move leikari.ask(b.all.view_linear()[i], std.time.millis(500), { move to => Call.Do { who: who.clone(), command: command.clone(), to: move to } }) {
+/// Asks region `i`, with what `make` makes of the way back.
+fn Boxes.ask(b: Boxes, i: u64, make: (move std.sync.Sink<Heard>) -> Call from {}) -> Option<Heard> {
+    match move leikari.ask(b.all.view_linear()[i], std.time.millis(500), make) {
         .Ok(s) => .Some(s),
         .Err(.Undelivered { msg }) | .Err(.Full { msg }) => { drop_call(move msg); .None },
         .Err(.NoReply) | .Err(.Timeout) => .None,
@@ -71,16 +64,18 @@ fn keep(group: leikari.Group, b: Boxes, atlas: std.sync.Mutex<Atlas>, g: Game, i
     }, { (mut k: Keeper, _timers: leikari.OwnTimers<u64, u64>, move c: Call) -> leikari.Step =>
         match move c {
             .Do { who, command, to } => leikari.answer(move to, k.land.act(g, who, command)),
-            .Move { name, at, goal, speed } => if k.land.find(name) is .Some(j) {
+            .Move { name, at, goal, speed, to } => if k.land.find(name) is .Some(j) {
                 if at is .Some((x, y)) { k.land.bodies[j].x = milli(x); k.land.bodies[j].y = milli(y) }
                 k.land.bodies[j].to_x = milli(goal.0)
                 k.land.bodies[j].to_y = milli(goal.1)
                 k.land.bodies[j].speed = speed
-            },
-            .Remove { name } => {
+                leikari.answer(move to, Heard.Reply(yes(202, name)))
+            } else { leikari.answer(move to, Heard.Elsewhere) },
+            .Remove { name, to } => if k.land.find(name) is .Some(j) {
                 atlas.with { mut a => a.remove(name) }
-                if k.land.find(name) is .Some(j) { let _out = try k.land.bodies.remove(j) }
-            },
+                let _out = try k.land.bodies.remove(j)
+                leikari.answer(move to, Heard.Reply(yes(202, name)))
+            } else { leikari.answer(move to, Heard.Elsewhere) },
             .Tick => {
                 let now = std.sync.wait_clock_ns()
                 k.land.tick(g, std.u64.saturating_sub(now, k.at) / 1_000_000)
@@ -105,8 +100,8 @@ fn hold(why: str) -> Reply { no(504, why) }
 fn serve_player(b: Boxes, atlas: std.sync.Mutex<Atlas>, g: Game, c: vircolac.nats.Client, who: str, command: Command) -> Reply needs { std.tasks.Tasks, std.sys.Clock } {
     if !is_name(who) { return no(400, "that is no name") }
     for _try in 0..5 {
-        let i = atlas.with { mut a => a.wake(g, who) }
-        match b.ask(i, who, command) {
+        let .Some(i) = (atlas.with { mut a => a.wake(g, who) }) else { return no(503, "it is too crowded at home at the moment") }
+        match (b.ask(i, { move to => Call.Do { who: who.clone(), command: command.clone(), to: move to } })) {
             .None => return hold("the world is busy: ask again with the same id"),
             .Some(.Reply(r)) => return r.clone(),
             .Some(.Picked(x)) => {
@@ -136,26 +131,36 @@ fn serve(b: Boxes, atlas: std.sync.Mutex<Atlas>, g: Game, c: vircolac.nats.Clien
         .Put { name, kind, x, y, speed } => {
             if !is_name(name) || !is_name(kind) || kind == "player" || x >= g.land.width() || y >= g.land.height() || speed > 20_000 { return no(400, "that is no thing for this map") }
             let key = "thing:$name"
-            let there = atlas.with { mut a =>
-                let i = a.home.lookup(key)
-                if i.is_none() { a.enter(g, Body { name: key.clone(), kind: kind.clone(), x: milli(x), y: milli(y), to_x: milli(x), to_y: milli(y), speed }) }
-                i
+            let new: Option<bool> = atlas.with { mut a =>
+                if a.home.lookup(key).is_some() { Option<bool>.None } else { Option<bool>.Some(a.enter(g, Body { name: key.clone(), kind: kind.clone(), x: milli(x), y: milli(y), to_x: milli(x), to_y: milli(y), speed })) }
             }
-            if there is .Some(i) { if !b.tell(i, Call.Move { name: key, at: .Some((x, y)), goal: (x, y), speed }) { return hold("the world is busy") } }
-            yes(202, name)
+            if new is .Some(true) { return yes(202, name) }
+            if new is .Some(false) { return no(503, "it is too crowded there") }
+            tell_thing(b, atlas, key, { move to => Call.Move { name: key.clone(), at: .Some((x, y)), goal: (x, y), speed, to: move to } })
         },
         .Go { name, x, y, speed } => {
             if x >= g.land.width() || y >= g.land.height() || speed > 20_000 { return no(400, "that is not on the map") }
             let key = "thing:$name"
-            let .Some(i) = (atlas.with { a => a.home.lookup(key) }) else { return no(404, "there is no such thing") }
-            if b.tell(i, Call.Move { name: key, at: .None, goal: (x, y), speed }) { yes(202, name) } else { hold("the world is busy") }
+            tell_thing(b, atlas, key, { move to => Call.Move { name: key.clone(), at: .None, goal: (x, y), speed, to: move to } })
         },
         .Remove { name } => {
             let key = "thing:$name"
-            let .Some(i) = (atlas.with { a => a.home.lookup(key) }) else { return no(404, "there is no such thing") }
-            if b.tell(i, Call.Remove { name: key }) { yes(202, name) } else { hold("the world is busy") }
+            tell_thing(b, atlas, key, { move to => Call.Remove { name: key.clone(), to: move to } })
         },
     }
+}
+
+/// Finds the region that has a thing, also while it crosses a border.
+fn tell_thing(b: Boxes, atlas: std.sync.Mutex<Atlas>, key: str, make: (move std.sync.Sink<Heard>) -> Call from {}) -> Reply needs { std.sys.Clock } {
+    for _try in 0..5 {
+        let .Some(i) = (atlas.with { a => a.home.lookup(key) }) else { return no(404, "there is no such thing") }
+        match (b.ask(i, make)) {
+            .Some(.Reply(r)) => return r.clone(),
+            .Some(.Elsewhere) => std.sys.Clock.sleep(std.time.millis(TICK / 2 + 10)),
+            _ => return hold("the world is busy: ask again"),
+        }
+    }
+    hold("it is between two regions: ask again")
 }
 
 /// One of several that take what is asked, so that a slow stream does not hold up everybody.

@@ -28,12 +28,12 @@ fn start(role: str, a: Vec<str>, signals: std.sys.SignalWatcher) -> u8
             return world(at, nats_at(a[1]), a[3], game, signals, login)
         }
         if role == "gate" && a.len() == 3 {
-            let port = std.num.parse_u64(a[1]) catch { _ => 0 }
+            let port = std.num.parse_u64(a[1]) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
             if port == 0 || port > 65535 { std.sys.Stdio.eprintln("taram: ${a[1]} is no port"); return WRONG }
             return gate(nats_at(a[0]), port.to_u16(), a[2], signals)
         }
         if role == "derby" && a.len() == 3 {
-            let open_s = std.num.parse_u64(a[2]) catch { _ => 0 }
+            let open_s = std.num.parse_u64(a[2]) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
             if open_s == 0 || open_s > 3600 { std.sys.Stdio.eprintln("taram: betting is open for 1 to 3600 seconds"); return WRONG }
             return derby(nats_at(a[0]), a[1], open_s, signals)
         }

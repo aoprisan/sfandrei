@@ -43,7 +43,7 @@ fn insist(c: vircolac.nats.Client, subject: str, what: str, ms: u64, signals: st
 fn lane(i: u64) -> str { "lane-${i + 1}" }
 
 /// How far the beast in lane `i` is, in thousandths of a tile.
-fn place_of(c: vircolac.nats.Client, i: u64) -> Option<u64> needs { std.tasks.Tasks } {
+fn place_of(c: vircolac.nats.Client, i: u64) -> Option<u64> needs { std.tasks.Tasks, std.sys.Stdio } {
     let r = ask(c, WORLD, std.json.encode(Wish.Where { who: "thing:${lane(i)}" }), std.time.millis(SHORT))
     if r.status != 200 { return .None }
     let g = std.json.decode_bytes<Going>(std.bytes.of_str(r.json)) catch { std.json.Bad { .. } => return .None }

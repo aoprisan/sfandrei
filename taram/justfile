@@ -8,14 +8,14 @@ ci:
     blood test
     blood lint
 
-# Orders from the app to the page, with crashes; needs mosquitto and nats-server
-orders:
-    tools/orders.py
+# The real processes with a crowd, killed again and again; needs mosquitto, its clients and nats-server
+realm *names:
+    tools/realm.py {{names}}
 
-# The kitchen with its page and a few orders, to look at
+# The whole realm on this machine, to look at, until Ctrl-C
 show:
-    tools/show.sh
+    tools/show.py
 
-# The five trials; needs mosquitto and nats-server
-trials:
-    tools/trials.py
+# Trains the derby's model again; needs lightgbm and numpy
+train:
+    python3 model/train.py

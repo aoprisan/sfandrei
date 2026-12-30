@@ -27,7 +27,7 @@ test "a new life of the bank knows everything, and the same id counts once" {
 }
 
 test "what is being made is ready although the bank was away" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Test } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let path = "${dir.path()}/bank"
@@ -41,7 +41,7 @@ test "what is being made is ready although the bank was away" {
             v.say("p.ana", "c:m", .Make { id: "m", recipe: "saw", times: 5 })?
             assert count((v.wallet("ana")? ?? Wallet {}).goods, "plank") == 0
         }
-        std.sys.Clock.sleep(std.time.millis(1100))
+        std.sys.Clock.Test.advance(std.time.millis(1100))
         let v = Vault.open(path, game.clone())?
         defer Vault.close(move v) ?? ()
         assert count((v.wallet("ana")? ?? Wallet {}).goods, "plank") == 15

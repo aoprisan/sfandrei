@@ -8,6 +8,7 @@ struct Said { outbox: Outbox, pulses: Vec<Pulse> }
 shareable service Hall {
     fn tell(topic: str, payload: str)
     fn mark(who: str)
+    fn rest(who: str)
     fn stuck() -> Option<str>
     fn next() -> Option<(u64, Outgoing)>
     fn sent(slot: u64, ticket: u64)
@@ -22,6 +23,7 @@ layer Hall.Live: Hall {
 
     fn tell(topic: str, payload: str) { std.sync.Shared.with_mutex(said, { mut s => s.outbox.put_new(Outgoing { topic: "$ROOT/$topic", payload: payload.clone() }) }) }
     fn mark(who: str) { std.sync.Shared.with_mutex(said, { mut s => mark(mut s.pulses, who, std.sync.wait_clock_ns()) }) }
+    fn rest(who: str) { std.sync.Shared.with_mutex(said, { mut s => rest(mut s.pulses, who) }) }
     fn stuck() -> Option<str> { std.sync.Shared.with_mutex(said, { s => stuck(s.pulses, std.sync.wait_clock_ns()) }) }
     fn next() -> Option<(u64, Outgoing)> { std.sync.Shared.with_mutex(said, { s => if s.outbox.next() is .Some(i) { .Some((i, s.outbox.message(i))) } else { .None } }) }
     fn sent(slot: u64, ticket: u64) { std.sync.Shared.with_mutex(said, { mut s => s.outbox.sent(slot, ticket) }) }
@@ -36,18 +38,35 @@ fn read_login() -> Login needs { std.sys.Env } { Login { user: std.sys.Env.var("
 /// We speak MQTT without TLS, so a password goes to a server on this machine and nowhere else.
 fn Login.may_go_to(l: Login, server: str) -> bool { l.password.is_none() || server.starts_with("127.0.0.1:") || server.starts_with("localhost:") }
 
-/// Publishes what [[Hall]] has, until the process ends.
-fn herald(at: skeyti.Place, who: str, login: Login) needs { Hall, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, skeyti.Store } {
+/// Publishes what [[Hall]] has, until the process ends. A server that throws us out is no reason to stop anything else: nobody decides
+/// anything by what is said here.
+fn herald(at: skeyti.Place, who: str, login: Login) needs { Hall, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, skeyti.Store } {
+    while true {
+        speak(at, who, login)
+        Hall.rest("herald")
+        std.sys.Clock.sleep(std.time.seconds(1))
+    }
+}
+
+/// One client, until it stops for good.
+fn speak(at: skeyti.Place, who: str, login: Login) needs { Hall, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, skeyti.Store } {
     let password: Option<Vec<u8>> = if login.password is .Some(p) { .Some(std.bytes.of_str(p)) } else { .None }
+    // Whoever comes with the name of a client takes its place, and everybody may connect. So nobody may know ours.
+    let chance = std.enc.hex_str(std.sys.Random.bytes(8) catch { _ => { std.sys.Stdio.eprintln("$who: no random name"); return } })
     let will = skeyti.Will { topic: "$ROOT/$who", payload: b"offline".to_vec(), qos: 1, retain: true }
-    let session = skeyti.Options { connect: skeyti.Connect { client_id: "taram-$who", keep_alive: 10, will: .Some(will), username: login.user.clone(), password, version: .V5 }, will_on_leaving: true }
+    let session = skeyti.Options { connect: skeyti.Connect { client_id: "taram-$chance", keep_alive: 10, will: .Some(will), username: login.user.clone(), password, version: .V5 }, will_on_leaving: true }
     let backoff = skeyti.Backoff { first: skeyti.SECOND / 5, max: 5 * skeyti.SECOND }
     let client = skeyti.Client.new(at.clone(), skeyti.ClientOptions { session, backoff }) catch { _ => { std.sys.Stdio.eprintln("$who: no MQTT client"); return } }
     Hall.tell(who, "online")
+    Hall.again()
     while !client.is_stopped() {
         Hall.mark("herald")
         while Hall.next() is .Some((slot, m)) {
-            let ticket = try { client.publish(skeyti.Message { topic: m.topic.clone(), payload: std.bytes.of_str(m.payload), qos: 1, retain: true })? } catch { _ => break }
+            let ticket = try { client.publish(skeyti.Message { topic: m.topic.clone(), payload: std.bytes.of_str(m.payload), qos: 1, retain: true })? } catch {
+                skeyti.PublishError.Offline | skeyti.PublishError.QueueFull => break,
+                // It will not be taken next time either, and the others are waiting behind it.
+                e => { std.sys.Stdio.eprintln("$who: ${m.topic} cannot be said: $e"); Hall.sent(slot, std.u64.MAX); Hall.ended(std.u64.MAX, true); continue },
+            }
             Hall.sent(slot, ticket.number())
         }
         match move client.next(skeyti.SECOND / 50) {

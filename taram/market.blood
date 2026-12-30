@@ -2,8 +2,8 @@
 /// open offer is worth is in here, so no offer fails later because its owner has nothing any more. Pure.
 namespace taram
 
-/// Offers in one book, and those of one player in it.
-pub const BOOK: u64 = 400
+/// Offers on one side of a book, and those of one player in the whole book.
+pub const BOOK: u64 = 200
 pub const OFFERS: u64 = 20
 
 @derive(Eq, Show, std.Json)
@@ -37,6 +37,14 @@ pub fn Market.hear(mut m: Market, good: str, l: Letter, mut out: Vec<Post>, mut 
     }
 }
 
+/// Whether `who` has this offer in the book.
+pub fn Market.has(m: Market, who: str, order: str) -> bool { m.bids.any({ o => o.who == who && o.id == order }) || m.asks.any({ o => o.who == who && o.id == order }) }
+
+/// Gives back what an offer is worth, or what is left of it.
+priv fn back(mut out: Vec<Post>, good: str, o: Offer, buys: bool, state: Fate, why: str) {
+    if buys { told(mut out, o.who, o.id, state, why, o.n * o.price, []) } else { told(mut out, o.who, o.id, state, why, 0, [Stack { good: good.clone(), n: o.n }]) }
+}
+
 priv fn Market.offer(mut m: Market, good: str, who: str, id: str, side: Side, n: u64, price: u64, mut out: Vec<Post>, mut trades: Vec<Trade>) {
     let buys = side == .Buy
     let mine: u64 = 0
@@ -44,11 +52,7 @@ priv fn Market.offer(mut m: Market, good: str, who: str, id: str, side: Side, n:
     for o in m.asks { if o.who == who { mine += 1 } }
     // Nobody trades with themselves: that would draw any price they like.
     let own = if buys { m.asks.any({ o => o.who == who && o.price <= price }) } else { m.bids.any({ o => o.who == who && o.price >= price }) }
-    let why = if own { "it would meet an offer of yours" } else if mine >= OFFERS { "you have $OFFERS offers here already" } else if m.bids.len() + m.asks.len() >= BOOK { "the book is full" } else { "" }
-    if why != "" {
-        if buys { told(mut out, who, id, .Refused, why, n * price, []) } else { told(mut out, who, id, .Refused, why, 0, [Stack { good: good.clone(), n }]) }
-        return
-    }
+    if own { back(mut out, good, Offer { who: who.clone(), id: id.clone(), n, price }, buys, .Refused, "it would meet an offer of yours"); return }
     let left = n
     while left > 0 {
         let best = if buys { m.asks.get_view(0) } else { m.bids.get_view(0) }
@@ -75,8 +79,19 @@ priv fn Market.offer(mut m: Market, good: str, who: str, id: str, side: Side, n:
         }
     }
     if left == 0 { told(mut out, who, id, .Done, "all of it, the last at ${m.last}", 0, []); return }
-    told(mut out, who, id, .Working, if left == n { "in the book" } else { "$left left, the last at ${m.last}" }, 0, [])
+    // Only what has to stay needs a place. If trading needed one, a full book would never empty.
     let o = Offer { who: who.clone(), id: id.clone(), n: left, price }
+    let state: Fate = if left == n { .Refused } else { .Done }
+    if mine >= OFFERS { back(mut out, good, o, buys, state, "you have $OFFERS offers here already, and the last $left found nobody"); return }
+    let side_len = if buys { m.bids.len() } else { m.asks.len() }
+    if side_len >= BOOK {
+        // The worst offer gives way to a better one, or somebody could fill the book with offers that nobody wants.
+        let worst = if buys { m.bids[side_len - 1].clone() } else { m.asks[side_len - 1].clone() }
+        if buys && worst.price >= price || !buys && worst.price <= price { back(mut out, good, o, buys, state, "the book is full of better offers"); return }
+        let _gone = if buys { try m.bids.remove(side_len - 1) } else { try m.asks.remove(side_len - 1) }
+        back(mut out, good, worst, buys, .Done, "it gave way to a better offer, and the rest is back")
+    }
+    told(mut out, who, id, .Working, if left == n { "in the book" } else { "$left left, the last at ${m.last}" }, 0, [])
     if buys {
         let at = m.bids.find_index({ x => x.price < price }) ?? m.bids.len()
         m.bids.insert(at, move o) ?? ()

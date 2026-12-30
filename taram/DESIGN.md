@@ -1,76 +1,47 @@
-# taram: a backend for open-world games
+# Why taram is built like this
 
-*Tărâm*: the other realm in Romanian fairy tales. The third application on the same eight libraries, after sfandrei and usturoi. It is a
-package of its own in `taram/`.
+The README says what it does. This is about the decisions, and what was thrown away.
 
-## What it is
+## Value moves only inside letters
 
-A platform, not a game. It knows places, things that move, goods, money, markets and wagers. What the goods are called, how big the map is,
-what grows and what can be made from it is in a **game file** (JSON). Behaviour that does not fit in a file is a **program next to the
-platform** that talks to it over NATS, as the demo's `derby` does.
+Every holder of value is an undead actor of strigoi with a small state: `p.NAME` (wallet), `m.GOOD` (order book), `w.ID` (wager), and `treasury`. A wallet that pays takes the coins out of its state and puts them into the letter, and strigoi writes both in one go. So there is no moment in which something is in two places or in none, and no transaction over two accounts is needed.
 
-Out of scope: a client, fighting, chat, matchmaking, several machines, real money. Coins cannot be bought or cashed in, and there is no
-interface for it.
+- A letter from outside has an id, and an actor takes each id once. Ids belong to the recipient, so all commands of a player go through the player's own wallet, also those for a market or a wager. They begin with `c:` if a player chose them, `g:` for gifts and `k:` for charges, so nobody can use up the ids of somebody else.
+- **No letter may ever fail.** strigoi keeps a letter that fails, and the actor would be stuck with it for good. So whatever does not fit is refused, and the value goes back with the refusal.
+- The wallet keeps 64 receipts. A command that comes again is answered from there. Without that, a repeat would hear "done" for something that was refused.
+- The audit adds up all actors. It is exact between two commands, because the bank delivers everything that comes of a command before it takes the next.
+- What does not exist never gets a letter, because that would make an actor for it.
 
-## Processes (each under a draculea father)
+strigoi's own loop, `vigil`, looks at every actor after each letter, and nothing else can come in meanwhile. The bank has its own loop, which wakes only those who got a letter.
 
-    players ─HTTP─▶ gate ─NATS─▶ world ──JetStream──▶ bank
-       ▲             │                                 ▲
-       │             └────────────NATS─────────────────┤
-       └──────MQTT◀── world, bank                derby ┘ (a game's own program: races)
+## Coins are finite, goods are not
 
-- **gate**: HTTP for players. Stateless. The key of a player is HMAC(secret, name), so nothing is looked up. pricolici limits what is
-  let in; money goes before walking when it is tight.
-- **world**: the map is a grid of regions, one leikari actor each. It alone holds the entities in it. A tick every 100 ms moves them; the
-  server decides the speed, players only say where they want to go. Crossing a border hands the entity to the neighbour's mailbox.
-  Positions are soft state: a snapshot file every 2 s, and an atlas in memory from which a crashed region comes back.
-- **bank**: everything of value. One process, one strigoi crypt. Nothing else writes it.
-- **derby**: runs races between beasts, as entities in the world, and opens a wager for each. transilvania says how likely each one is
-  to win. It uses only what any other game program could use.
+All coins are in the treasury at the start. Welcome and rewards come out of it, fees and the rake go back. An empty treasury pays nothing. Goods come into the world by gathering, recipes and gifts, and go out of it by recipes and charges, and the wallets count both.
 
-## The bank
+An open offer has its value in the book. That costs a player some freedom, and in return no trade can fail for want of money.
 
-Every holder of value is an undead actor with a small state: `p.NAME` (wallet: coins and goods), `m.GOOD` (order book), `w.ID` (wager),
-`treasury` (coins nobody has), `nature` (counts goods made and used up).
+Bets are a pool. Fixed odds would need somebody who takes the risk, and a bank that can go broke. Betting is closed by the clock of the bank, not by the program that runs the event, and a result before that is refused. The first result counts.
 
-**Value moves only inside letters.** A wallet that pays takes the coins out of its state and puts them into the letter; strigoi writes both in
-one go. So nothing can be paid twice or lost in between, without a transaction over two accounts. A command from outside carries an id,
-and strigoi drops a letter whose id it has had. The wallet keeps its last 32 receipts, so a repeat gets the first answer.
+## The map
 
-- Coins: the whole supply is in the treasury at the start. Everything else is a transfer. An empty treasury pays no rewards.
-- Goods: made by gathering and by recipes, used up by recipes. `nature` counts both.
-- **Audit**: coins in all actors = supply, and for each good: held + offered = made − used. Checked when no letter is due.
-- Market: limit orders for one good, price then time, at the price of the one that was there first. The value of an open order is in the
-  book, so a buy never fails later for want of money. The rest of a better price comes back.
-- Recipes: inputs and fee go at once, the outputs come after a time (`tell_at`).
-- Wagers: a pool (parimutuel), so the house risks nothing. `open` names the outcomes, when betting closes and when the result must be there.
-  `payout = stake + stake * (losers' pool − rake) / winners' pool`, rounded down; what is left goes to the treasury. A winner never gets less
-  than the stake. If nobody backed the winner, or no result comes in time, everybody gets their stake back. A result that comes before the close is
-  refused. The first result counts.
-- All amounts are integers with upper limits, so that no product overflows.
+One actor for each region. It alone moves who is in it, so there are no locks between players, only one at the border. `atlas.blood` has the book of who is where, and a copy of each region from its last tick, from which a crashed actor starts again. A body changes hands in the atlas in one step, and the neighbour takes it in with its next tick. The first plan sent it by mailbox, where it could be lost in a crash or doubled by an old copy.
 
-Gathering: the region takes from the node, and publishes a grant with an id into a JetStream stream. The bank turns it into a letter and only then
-acks. So if the bank is down the grants wait, and a repeat counts once. If the world dies between both, the goods are lost, never doubled.
+A region is told how much time went by, and never asks a clock. After a pause nobody jumps.
 
-## What each library does
+What is gathered goes into a JetStream stream before the player hears "yes", and the bank confirms it only when it is on disk. If the world dies in between, the player sends the same id again, and the bank takes it once.
 
-| | |
-|---|---|
-| draculea | fathers of gate, world, bank and derby |
-| leikari | an actor for each region |
-| strigoi | the bank's actors, timers for recipes and wagers |
-| skeyti | MQTT: regions, prices and odds go out to players as retained whole states; nothing comes in that way and nobody decides by it |
-| vircolac | NATS requests between the processes, and JetStream for grants |
-| kvisl | trades into bars (open, high, low, close, volume) |
-| transilvania | the chance of each beast before a race |
-| pricolici | who gets in at the gate |
+## Who is who
 
-## HTTP
+A key is a name with an HMAC of it, so the gate looks nothing up and any number of gates could run. That a name belongs to somebody is decided by the bank, in the wallet: the first claim counts. The bank sees only an HMAC of the claim. Without a claim, a second `join` would hand out somebody else's key, and refusing it would lock out whoever lost the first answer.
 
-`POST /join {name}` → key, once. Then with `Authorization: Bearer NAME.KEY`: `POST /act {id, do: walk|gather|order|cancel|make|bet, ...}`,
-`GET /me`, `GET /region/X/Y`, `GET /market/GOOD`, `GET /wagers`. Commands that move value need an `id`.
+Players and programs speak to the bank in the same words, and only some of them are for players. The gate builds those itself, field by field, so nothing that a player sends can become one of the others.
 
-## Checked by
+## The gate's limit is fixed
 
-- Pure tests and properties: random letters over random wallets, markets and wagers keep the audit true after every letter.
-- `tools/realm.py`: the real processes with a crowd, with `kill -9` of each son in the middle, then the audit, and a repeat of old commands.
+usturoi found no gain in a limit that follows latency. Here nobody tried, so it is the simpler one. Places are kept for money, because a player who cannot walk waits, and one whose bet does not come through before the close is wronged.
+
+## What a second opinion changed
+
+The design was reviewed before anything was written, and the code once it worked. From the first review came: no letter may fail; receipts; an own loop instead of `vigil`; the claim, without which `join` was a way to take over accounts; ids that say where they come from; the clock that closes betting; and that nobody trades with themselves. An actor that counted all goods was dropped, because every command would have had to pass through it.
+
+The second one looked at the finished code and attacked it. It found no way to make, steal or double anything, and these ways to stop the realm, all closed since and most of them tested: whoever connected to MQTT with the bank's name threw it out there, and its father then killed it for a silent thread; one player could fill the disk with commands that cost nothing; a book full of worthless offers froze its market, because an offer needed a place before it could trade; two false `join`s a second kept everybody else out; and the world said yes to moving a thing that was just crossing a border, and then did not.

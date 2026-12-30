@@ -10,7 +10,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       # Keep the version the same as `toolchain` in package.blood, and change the checksum with it.
       BLOOD_VERSION: 0.0.27
@@ -54,3 +54,11 @@ jobs:
           blood lint
           tools/orders.py
           tools/trials.py
+      - name: The realm of taram
+        working-directory: taram
+        run: |
+          blood pkg fetch
+          blood check --all-errors
+          blood test
+          blood lint
+          tools/realm.py

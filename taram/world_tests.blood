@@ -48,7 +48,7 @@ test "gathering has a reach, a rest and an end, and the same id gives the same" 
 test "a player who sleeps comes back where they were" {
     let g = wide_game()
     let a = taram.Atlas.new(g)
-    let i = a.wake(g, "ana")
+    let i = a.wake(g, "ana") ?? 99
     let r = a.exchange(g, i, taram.new_region(g, i))
     assert r.bodies.len() == 1
     r.bodies[0].x = 1234
@@ -57,7 +57,7 @@ test "a player who sleeps comes back where they were" {
     assert a.exchange(g, i, r).bodies.is_empty()
     assert a.body("ana").is_none()
     let b = taram.Atlas.read(g, a.sheet(g))
-    assert b.wake(g, "ana") == i
+    assert b.wake(g, "ana") == .Some(i)
     assert b.body("ana") is .Some(x) && x.x == 1234 && x.idle == 0
 }
 
@@ -98,4 +98,22 @@ test "nobody is lost or doubled at a border" {
         }
         true
     }
+}
+
+test "a crowded home lets nobody in, and nobody is lost for it" {
+    let g = wide_game()
+    let a = taram.Atlas.new(g)
+    for i in 0..taram.CROWD { assert a.wake(g, "p$i").is_some() }
+    assert a.wake(g, "late").is_none() && a.body("late").is_none()
+    a.remove("p7")
+    assert a.wake(g, "late").is_some()
+}
+
+test "one player's tries run out and come back, and nobody else's do" {
+    let l = taram.Ledger.new(0)
+    for _i in 0..taram.PAID { assert l.may("ana", true, 5) }
+    assert !l.may("ana", true, 5) && l.may("ana", false, 5) && l.may("ben", true, 5)
+    assert !l.may("ana", true, taram.PAID_EVERY) && l.may("ana", true, taram.PAID_EVERY + 5) && !l.may("ana", true, taram.PAID_EVERY + 5)
+    // A clock that goes back gives nothing.
+    assert !l.may("ana", true, 0)
 }

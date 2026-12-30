@@ -5,13 +5,13 @@
 
 NATS_SERVER names the program if it is not on the PATH. Every check has servers of its own, and they run side by side.
 """
-import concurrent.futures, json, os, pathlib, random, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import concurrent.futures, getpass, json, os, pathlib, random, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path(tempfile.mkdtemp(prefix="taram-"))
 NATS = os.environ.get("NATS_SERVER", "nats-server")
 MOSQUITTO = shutil.which("mosquitto") or "/usr/sbin/mosquitto"
-LISTENER = shutil.which("mosquitto_sub")
+PASSWORD = "only for this test"
 PROGRAM = WORK / "taram"
 GAME = HERE / "games" / "meadow.json"
 
@@ -28,21 +28,28 @@ class Realm:
         self.dir.mkdir()
         self.mqtt, self.nats, self.door = port(), port(), port()
         self.alive = {}
+        # Everybody may listen, and only bank and world may speak.
+        subprocess.run(["mosquitto_passwd", "-c", "-b", self.dir / "passwords", "taram", PASSWORD], check=True, stderr=subprocess.DEVNULL)
+        (self.dir / "mosquitto.conf").write_text(f"listener {self.mqtt} 127.0.0.1\nallow_anonymous true\npassword_file {self.dir / 'passwords'}\nacl_file {HERE / 'tools' / 'mosquitto.acl'}\nuser {getpass.getuser()}\n")
         m, n = f"127.0.0.1:{self.mqtt}", f"nats://127.0.0.1:{self.nats}"
         self.how = {
-            "mosquitto": [MOSQUITTO, "-p", self.mqtt],
+            "mosquitto": [MOSQUITTO, "-c", self.dir / "mosquitto.conf"],
             "nats": [NATS, "-js", "-sd", self.dir / "js", "-a", "127.0.0.1", "-p", self.nats],
             "bank": [PROGRAM, "bank", m, n, GAME, self.dir / "vault"],
             "world": [PROGRAM, "world", m, n, GAME, self.dir / "map.json"],
             "gate": [PROGRAM, "gate", n, self.door, self.dir / "secret"],
             "derby": [PROGRAM, "derby", n, HERE / "model" / "win.txt", betting],
         }
-        self.start("mosquitto"), self.start("nats")
-        for p in (self.mqtt, self.nats): self.until(lambda: self.open(p), "a server")
-        for r in roles or ("bank", "world", "gate"): self.start(r)
-        for r in roles or ("bank", "world", "gate"): self.until(lambda: f"{r}: open" in self.log(r), r)
+        self.roles = roles or ("bank", "world", "gate")
 
-    def __enter__(self): return self
+    def __enter__(self):
+        try:
+            self.start("mosquitto"), self.start("nats")
+            for p in (self.mqtt, self.nats): self.until(lambda: self.open(p), "a server")
+            for r in self.roles: self.start(r)
+            for r in self.roles: self.until(lambda: f"{r}: open" in self.log(r), r)
+        except BaseException: self.__exit__(); raise
+        return self
 
     def __exit__(self, *_):
         for p in self.alive.values(): p.kill()
@@ -50,9 +57,13 @@ class Realm:
 
     def start(self, name):
         with open(self.dir / f"{name}.log", "a") as log:
-            self.alive[name] = subprocess.Popen([str(a) for a in self.how[name]], stdout=log, stderr=log, cwd=HERE)
+            self.alive[name] = subprocess.Popen([str(a) for a in self.how[name]], stdout=log, stderr=log, cwd=HERE, env={**os.environ, "MQTT_USER": "taram", "MQTT_PASSWORD": PASSWORD})
 
     def log(self, name): return (self.dir / f"{name}.log").read_text()
+
+    def kill(self, name):
+        self.alive[name].kill()
+        self.alive[name].wait()
 
     def son(self, name): return int(re.findall(rf"{name}, life \d+, pid (\d+)", self.log(name))[-1])
 
@@ -196,9 +207,9 @@ def strangers():
         return f"no for everybody without a key and for 20 kinds of nonsense, and of 40 newcomers at once {said.count(200)} were let in"
 
 
-def idle(r, p, dice, stop):
+def idle(r, p, dice, stop, pause=0):
     """A player who does anything, for as long as it lasts."""
-    while not stop.is_set():
+    while not stop.wait(pause):
         good = dice.choice(["wood", "plank", "stone"])
         match dice.randrange(8):
             case 0: p.act("walk", x=dice.randrange(128), y=dice.randrange(96))
@@ -217,7 +228,7 @@ def killed():
     """A crowd plays while bank, world, gate and derby die again and again. Then everything is counted."""
     with Realm("killed", "bank", "world", "gate", "derby") as r:
         dice = random.Random(int(os.environ.get("SEED", "7")))
-        crowd = [Player(r, f"p{n}") for n in range(8)]
+        crowd = [Player(r, f"p{n}") for n in range(24)]
         for p in crowd: r.rich(p.name, 1000, wood=100, plank=50, stone=50)
         stop, before = threading.Event(), r.audit()
         with concurrent.futures.ThreadPoolExecutor(len(crowd)) as pool:
@@ -327,7 +338,7 @@ def borders():
             code, g = r.ask("world", {"Where": {"who": "ana"}})
             assert code == 200, g
             places.append((g["x"], g["y"]))
-            if i == 40: time.sleep(2.2); r.kill_son("world")
+            if i == 60: r.kill_son("world")
             if places[-1] == (126500, 94500): break
             time.sleep(0.05)
         assert places[-1] == (126500, 94500), places[-3:]
@@ -342,7 +353,8 @@ def races():
     with Realm("races", "bank", "world", "gate", "derby", betting=3) as r:
         ana, bob = Player(r, "ana"), Player(r, "bob")
         topics = r.dir / "mqtt.txt"
-        ears = subprocess.Popen([LISTENER, "-p", str(r.mqtt), "-t", "taram/#", "-v"], stdout=open(topics, "w")) if LISTENER else None
+        ears = subprocess.Popen(["mosquitto_sub", "-p", str(r.mqtt), "-t", "taram/#", "-v"], stdout=open(topics, "w"))
+        subprocess.run(["mosquitto_pub", "-p", str(r.mqtt), "-t", "taram/market/wood", "-r", "-q", "1", "-m", "a lie"], capture_output=True)
         try:
             def slips(): return r.http("/wagers")[1]
             paid = 0
@@ -361,12 +373,20 @@ def races():
             r.audit()
             r.kill_son("derby")
             r.until(lambda: slips()[-1]["stage"] == "Open", "the next race")
-            if ears:
-                r.until(lambda: "taram/wager/" in topics.read_text() and "taram/land/" in topics.read_text() and "taram/bank online" in topics.read_text(), "news over MQTT")
-                assert "ana" not in "".join(x for x in topics.read_text().splitlines() if x.startswith("taram/wager/")), "who bets is nobody's business"
+            bob.act("sell", good="wood", n=2, price=3)
+            r.rich("bob", wood=5)
+            bob.act("sell", good="wood", n=2, price=3), ana.act("buy", good="wood", n=2, price=3)
+            for t in ("taram/wager/", "taram/land/", "taram/market/wood {", "taram/bank online"): r.until(lambda: t in topics.read_text(), f"{t} over MQTT")
+            # A bar is there when its 10 seconds are over.
+            r.until(lambda: "taram/bar/wood" in topics.read_text(), "a bar", 15)
+            bar = json.loads(next(x for x in topics.read_text().splitlines() if x.startswith("taram/bar/wood")).split(" ", 1)[1])
+            assert (bar["open"], bar["close"], bar["volume"]) == (3, 3, 2) and abs(bar["at"] / 1000 - time.time()) < 30, bar
+            said = topics.read_text()
+            assert "a lie" not in said, "anybody can publish"
+            assert "ana" not in "".join(x for x in said.splitlines() if x.startswith("taram/wager/")), "who bets is nobody's business"
         finally:
-            if ears: ears.kill(), ears.wait()
-        return f"{paid} races over 4 regions, bets paid out, and the house took its 5% and nothing else"
+            ears.kill(), ears.wait()
+        return f"{paid} races over 4 regions, bets paid out, the house took its 5% and nothing else, and prices and odds went out over MQTT"
 
 
 def void():
@@ -388,7 +408,33 @@ def void():
         return "the stake came back although the bank was dead when the time ran out, and a late result changed nothing"
 
 
-ALL = (a_day, strangers, killed, hangs, late_gifts, borders, races, void)
+def outsiders():
+    """What a stranger can do to a server that everybody may listen to, and what a program does too fast."""
+    with Realm("outsiders") as r:
+        ana = Player(r, "ana")
+        for _ in range(8):
+            for who in ("bank", "world"): subprocess.run(["mosquitto_sub", "-p", str(r.mqtt), "-i", f"taram-{who}", "-t", "taram/bank", "-C", "1", "-W", "1"], capture_output=True)
+        r.kill("mosquitto")
+        time.sleep(8)
+        r.start("mosquitto")
+        news = lambda: subprocess.run(["mosquitto_sub", "-p", str(r.mqtt), "-t", "taram/#", "-v", "-W", "2"], capture_output=True, text=True).stdout
+        # The server has forgotten everything, and hears it again.
+        r.until(lambda: all(t in news() for t in ("taram/bank online", "taram/world online", "taram/land/0/0", "taram/land/3/2")), "all the news again")
+        for i in range(10):
+            assert r.ask("world", {"Put": {"name": "dragon", "kind": "dragon", "x": 5 + 12 * i, "y": 50, "speed": 0}})[0] == 202
+            assert r.ask("world", {"Go": {"name": "dragon", "x": 5, "y": 5, "speed": 1}})[0] == 202
+            going = r.ask("world", {"Where": {"who": "thing:dragon"}})[1]
+            time.sleep(0.25)
+            going = r.ask("world", {"Where": {"who": "thing:dragon"}})[1]
+            assert going["to_y"] == 5500 and abs(going["x"] - (5500 + 12000 * i)) < 100, (i, going)
+        said = [r.http("/act/cancel", {"id": f"c{n}", "good": "wood", "order": "none"}, ana.key)[0] for n in range(60)]
+        assert set(said) == {409, 429} and said.count(409) < 40, said
+        assert ana.me()["receipts"] == [], "a letter for nothing"
+        assert all(r.log(x).count(": open") == 1 for x in ("bank", "world", "gate")), "somebody died"
+        return f"nobody died of strangers with their names nor of an MQTT server that was away for 8 s, and one player got {said.count(429)} of 60 quick commands refused"
+
+
+ALL = (a_day, outsiders, strangers, killed, hangs, late_gifts, borders, races, void)
 
 if __name__ == "__main__":
     subprocess.run(["blood", "build", "taram.main", "-o", PROGRAM], cwd=HERE, check=True, stdout=subprocess.DEVNULL)

@@ -202,3 +202,45 @@ test "one player cannot fill a wager's memory with tiny bets" {
     assert p.how("ana", "b$BETS") == .Refused
     check_audit(p)
 }
+
+test "what is left after rounding goes to the treasury, even a single coin" {
+    let p = paper()
+    for who in ["ana", "ben", "cat"] { p.join(who) }
+    p.race(); p.bet("ana", "1", 0, 1); p.bet("ben", "1", 0, 1); p.bet("cat", "1", 1, 1)
+    let before = p.treasury.coins
+    p.now = 10 * SECOND
+    p.tell("w.r", .Result { winner: 0 })
+    assert p.wallet("ana").coins == 1000 && p.wallet("cat").coins == 999
+    assert p.treasury.coins == before + 1
+    check_audit(p)
+}
+
+test "a full book neither stops trade nor keeps better offers out" {
+    let p = paper()
+    for k in 0..BOOK / OFFERS {
+        p.join("bad$k")
+        for i in 0..OFFERS { p.order("bad$k", "o$i", .Buy, 1, 1) }
+    }
+    assert p.markets.get("wood")?.bids.len() == BOOK
+    p.join("ana"); p.join("ben")
+    p.tell("p.ana", .Found { good: "wood", n: 5 })
+    p.order("ben", "same", .Buy, 1, 1)
+    assert p.how("ben", "same") == .Refused && p.wallet("ben").coins == 1000
+    p.order("ben", "more", .Buy, 1, 2)
+    assert p.how("ben", "more") == .Working && p.markets.get("wood")?.bids.len() == BOOK
+    p.order("ana", "sell", .Sell, 5, 1)
+    assert p.how("ana", "sell") == .Done && p.wallet("ana").coins == 1006
+    check_audit(p)
+}
+
+test "who has all their offers out can still trade, and gets the rest back" {
+    let p = paper()
+    p.join("ana"); p.join("ben")
+    p.tell("p.ben", .Found { good: "wood", n: 3 })
+    for i in 0..OFFERS { p.order("ana", "o$i", .Buy, 1, 1) }
+    p.order("ben", "s", .Sell, 3, 5)
+    p.order("ana", "b", .Buy, 10, 6)
+    assert p.how("ana", "b") == .Done && count(p.wallet("ana").goods, "wood") == 3
+    assert p.wallet("ana").coins == 1000 - OFFERS - 15
+    check_audit(p)
+}

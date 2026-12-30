@@ -5,7 +5,7 @@ fn say(payload: str) -> taram.Outgoing { taram.Outgoing { topic: "t", payload: p
 
 test "a newer message takes the place of the older one, topic by topic" {
     let o = taram.Outbox.new()
-    assert o.is_settled()
+    assert settled(o)
     o.put(say("1"))
     o.put(say("2"))
     o.put(taram.Outgoing { topic: "u", payload: "3" })
@@ -14,10 +14,10 @@ test "a newer message takes the place of the older one, topic by topic" {
     o.sent(0, 7)
     assert o.next() == .Some(1)
     o.sent(1, 8)
-    assert o.next().is_none() && !o.is_settled()
+    assert o.next().is_none() && !settled(o)
     o.ended(7, true)
     o.ended(8, true)
-    assert o.is_settled()
+    assert settled(o)
 }
 
 test "nothing overtakes a message that is on its way" {
@@ -84,7 +84,7 @@ fn post_step(m: Post, before: Net, a: Act) -> Option<Net> {
         .Send => {
             let .Some(slot) = s.outbox.next() else { return .None }
             s.tickets = s.tickets + 1
-            let n: u64 = try { std.num.parse_u64(s.outbox.message(slot).payload)? } catch { _ => 0 }
+            let n: u64 = try { std.num.parse_u64(s.outbox.message(slot).payload)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
             s.flight = .Some((s.tickets, n))
             s.outbox.sent(slot, s.tickets)
         },
@@ -115,7 +115,7 @@ impl verify.Model<Net, Act> for Post {
     fn step(m: Self, s: Net, a: Act) -> Option<Net> { post_step(m, s, a) }
     fn check(_m: Self, s: Net, mut broken: Vec<verify.FailureId>) {
         if s.went_back { broken.push(verify.FailureId.invariant("order", .Custom("an old state replaced a newer one"))) }
-        if s.outbox.is_settled() && s.server != s.newest { broken.push(verify.FailureId.invariant("newest", .Custom("settled, but the server has something else"))) }
+        if settled(s.outbox) && s.server != s.newest { broken.push(verify.FailureId.invariant("newest", .Custom("settled, but the server has something else"))) }
     }
 }
 
@@ -130,3 +130,6 @@ test "once settled the server has the newest state, and it never goes back to an
 test "the model catches an outbox that takes an unknown outcome for an acknowledgement" {
     verify.breaks("forgetful", proof(true), op: .Some("newest")).assert_caught()
 }
+
+/// Whether the server has the newest message of every topic.
+fn settled(o: taram.Outbox) -> bool { (o.slots.find_index { s => s.due || s.flying.is_some() }).is_none() }
