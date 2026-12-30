@@ -232,3 +232,66 @@ test "a sign that is damaged or absurd is not shown" {
     b.sign(s, 5 * MS)
     assert b.rail(6 * MS, 60, 1).door == .Some(s) && b.rail(3006 * MS, 60, 1).door == .None
 }
+
+fn cooking(names: [str]) -> Vec<Job> { [Job { name: n.clone(), done: false } for n in names] }
+
+test "a free burner goes to the app that has the fewest" {
+    let b = Burners.new(2, 0)
+    let t = SETTLE
+    assert !b.want("bat-1/1-steak", t)
+    b.report([])
+    assert b.want("bat-1/1-steak", t) && b.want("bat-2/1-steak", t + 1) && !b.want("bat-3/1-steak", t + 2) && !b.want("owl-1/1-steak", t + 3)
+    // Asking again does not take a second one.
+    assert b.want("bat-1/1-steak", t + 4) && b.used() == 2
+    b.report(cooking(["bat-1/1-steak", "bat-2/1-steak"]))
+    assert b.used() == 2
+    b.report([Job { name: "bat-1/1-steak", done: true }, Job { name: "bat-2/1-steak", done: false }])
+    // bat asked first, and has one already.
+    assert !b.want("bat-3/1-steak", t + 5) && b.want("owl-1/1-steak", t + 6) && !b.want("bat-3/1-steak", t + 7)
+}
+
+test "a burner is not kept for ever, and nobody waits for a dish that has gone" {
+    let b = Burners.new(1, 0)
+    b.report([])
+    let t = SETTLE
+    assert b.want("bat-1/1-steak", t) && !b.want("owl-1/1-steak", t + KEEP - 1)
+    assert !b.want("bat-2/1-steak", t + KEEP) || b.used() == 1
+    let c = Burners.new(1, 0)
+    c.report(cooking(["fox-1/1-steak"]))
+    assert !c.want("owl-1/1-steak", t) && !c.want("bat-1/1-steak", t + 1)
+    c.report([])
+    // owl was called off meanwhile.
+    assert !c.want("bat-1/1-steak", t + 2) && c.want("bat-1/1-steak", t + PATIENCE)
+}
+
+test "a chef who starts over learns from the reports, and waits for one" {
+    let b = Burners.new(1, 100)
+    assert !b.want("owl-1/1-steak", 100 + SETTLE)
+    b.report(cooking(["bat-1/1-steak"]))
+    assert !b.want("owl-1/1-steak", 101 + SETTLE) && b.want("bat-1/1-steak", 102 + SETTLE)
+    // More than there is room for, because the station was lit by hand.
+    b.report(cooking(["bat-1/1-steak", "bat-2/1-steak", "x"]))
+    assert b.used() == 3 && !b.want("owl-1/1-steak", 103 + SETTLE)
+}
+
+test "a chef answers, and has a new head after the station was off" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let (group, boxes) = (chefs_group(), Boxes.new())
+        let exit = scope {
+            let chef = fork { work(group, boxes, 0) }
+            boxes.hear(0, 5, [])
+            let first = false
+            for _i in 0..100 { if !first { std.sys.Clock.sleep(std.time.millis(50)); first = boxes.may(0, "owl-1/1-steak") } }
+            assert first
+            // The same station, switched on again. The burner that was kept is forgotten with everything else.
+            boxes.hear(0, 6, [])
+            assert !boxes.may(0, "owl-1/1-steak")
+            for box in boxes.all.view_linear() { std.sync.Channel.close(box) }
+            std.tasks.Task.join_ok(move chef)
+        }
+        assert exit is .Closed { restarts: 1 }
+        assert !boxes.may(0, "owl-1/1-steak")
+        leikari.Group.release(move group)
+        Boxes.release(move boxes)
+    }
+}

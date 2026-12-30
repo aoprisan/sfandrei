@@ -8,7 +8,7 @@ pub struct Heat { pub alive: bool = false, pub celsius: f64 = 0.0, pub since: i6
 @derive(Eq, Show)
 pub struct Job { pub name: str, pub done: bool }
 
-/// How a dish stands: `waits`, `held` (until somebody knows about another dish), `starts`, `cooking`, `done`. Or `away` (its station is gone), `in doubt` (nobody knows whether it
+/// How a dish stands: `waits`, `held` (until somebody knows about another dish), `queued` (no burner is free), `starts`, `cooking`, `done`. Or `away` (its station is gone), `in doubt` (nobody knows whether it
 /// was started), `lost` (its station was off meanwhile), `answered` (a person said what to do) and `called off`.
 @derive(Eq, Show, std.Json)
 pub struct Bar { pub dish: str, pub job: str, pub tries: u64 = 1, pub station: str, pub start: i64, pub takes: i64, pub stage: str, pub began: i64 = 0, pub ended: i64 = 0 }
@@ -18,7 +18,7 @@ pub struct Ticket { pub id: str, pub app: str, pub came: i64, pub ready: i64, pu
 
 /// The page's JSON. Times in it are milliseconds since 1970.
 @derive(Eq, Show, std.Json)
-pub struct Rail { pub now: i64, pub speed: i64, pub life: u64, pub orders: bool, pub door: Option<Sign>, pub names: Vec<str>, pub stations: Vec<Heat>, pub tickets: Vec<Ticket> }
+pub struct Rail { pub now: i64, pub speed: i64, pub life: u64, pub orders: bool, pub door: Option<Sign>, pub names: Vec<str>, pub burners: Vec<u64>, pub stations: Vec<Heat>, pub tickets: Vec<Ticket> }
 
 fn Ticket.over(t: Ticket) -> bool { t.served > 0 || t.off > 0 }
 
@@ -135,5 +135,5 @@ pub fn Board.rail(b: Board, now: i64, speed: i64, life: u64) -> Rail {
     // It tells us three times a second. A sign that is old says nothing.
     let door: Option<Sign> = .None
     if b.door is .Some(d) { if now - d.1 < 3000 * MS && d.1 - now < 3000 * MS { door = .Some(d.0.clone()) } }
-    Rail { now: now / MS, speed, life, orders: b.orders, door, names: [s.clone() for s in STATIONS], stations: b.heats.clone(), tickets: b.tickets.clone() }
+    Rail { now: now / MS, speed, life, orders: b.orders, door, names: [s.clone() for s in STATIONS], burners: BURNERS.to_vec(), stations: b.heats.clone(), tickets: b.tickets.clone() }
 }

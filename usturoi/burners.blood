@@ -1,0 +1,57 @@
+/// Who gets the next free burner of a station. Pure. What cooks there is known from the station's own reports, so whoever starts
+/// over with an empty table knows it again after the next one.
+namespace usturoi
+
+/// A burner is kept this long for a dish that was let on and is not in a report yet. Longer than `ANSWER_IN`: by then its order has
+/// given up.
+const KEEP: u64 = 7 * skeyti.SECOND / 2
+/// A dish that has not asked again for this long does not want a burner any more.
+const PATIENCE: u64 = skeyti.SECOND
+/// A new table lets nobody on before this. A dish that the table before it let on has been reported by then.
+const SETTLE: u64 = skeyti.SECOND
+
+/// A dish that waits, or that was let on.
+struct Claim { job: str, first: u64, last: u64 }
+
+pub struct Burners { size: u64, born: u64, heard: bool, cooking: Vec<str>, granted: Vec<Claim>, waiting: Vec<Claim> }
+
+pub fn Burners.new(size: u64, now: u64) -> Burners { Burners { size, born: now, heard: false, cooking: [], granted: [], waiting: [] } }
+
+/// Whose dish it is: orders are named after their app.
+fn whose(job: str) -> str { job[0..job.find("-") ?? 0].clone() }
+
+/// The station says which jobs it has.
+pub fn Burners.report(mut b: Burners, jobs: Vec<Job>) {
+    b.heard = true
+    b.cooking = [j.name.clone() for j in jobs if !j.done]
+    b.granted.retain({ g => !jobs.any({ j => j.name == g.job }) })
+}
+
+/// Burners in use, and those that are kept.
+pub fn Burners.used(b: Burners) -> u64 { b.cooking.len() + b.granted.len() }
+
+fn Burners.used_by(b: Burners, app: str) -> u64 {
+    let n: u64 = 0
+    for j in b.cooking { if whose(j) == app { n += 1 } }
+    for g in b.granted { if whose(g.job) == app { n += 1 } }
+    n
+}
+
+/// Whether `job` may start now. If not, it has to ask again soon to stay in the line. A free burner goes to the app that has the fewest
+/// here, and then to the dish that has waited the longest. Asking again after a yes gives another yes.
+pub fn Burners.want(mut b: Burners, job: str, now: u64) -> bool {
+    b.granted.retain({ g => now < g.last + KEEP })
+    b.waiting.retain({ w => now < w.last + PATIENCE })
+    if b.granted.any({ g => g.job == job }) || b.cooking.any({ j => j == job }) { return true }
+    if b.waiting.find_index({ w => w.job == job }) is .Some(i) { b.waiting[i].last = now } else { b.waiting.push(Claim { job: job.clone(), first: now, last: now }) }
+    if !b.heard || now < b.born + SETTLE || b.used() >= b.size { return false }
+    let best: u64 = 0
+    for i in 1..b.waiting.len() {
+        let (mine, other) = (b.used_by(whose(b.waiting[i].job)), b.used_by(whose(b.waiting[best].job)))
+        if mine < other || mine == other && b.waiting[i].first < b.waiting[best].first { best = i }
+    }
+    if b.waiting[best].job != job { return false }
+    let _gone = try b.waiting.remove(best)
+    b.granted.push(Claim { job: job.clone(), first: now, last: now })
+    true
+}

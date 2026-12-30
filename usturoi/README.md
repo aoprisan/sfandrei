@@ -32,6 +32,7 @@ What holds, and is checked by `tools/orders.py`:
 - If the kitchen died while it was starting a dish, it asks the station, which knows its jobs by name. A station that was off meanwhile has forgotten, so that dish stays in doubt until a person answers.
 - **A person answers for a dish that is lost or in doubt**, on the page: cook it again, it is ready, or call the order off. Another try is another job, so the station does not take it for a repeat. A button pressed twice counts once, and an answer to an old question is refused.
 - **The door lets 16 orders into the house, and a loud app does not take the places of the others.** pricolici keeps 3 for each of `owl`, `bat` and `fox`, and 1 for orders that did not come through the door. Whoever comes first gets the other 6.
+- **No station gets more dishes than it has burners, and a free burner goes to the app that has the fewest there.** So orders of a quiet app do not wait behind all those of a loud one. One leikari actor for each station gives the burners away.
 - Who was let in gets the food, and who was turned away does not. A door that is started again finds the house as full as it was, because an order has its place for as long as the NATS stream has the order.
 - Orders come in while the kitchen is started again. The door is a process of its own, and draculea watches it, too.
 - An order with a dish that is not on the menu is refused, and an order that comes twice is cooked once.
@@ -41,12 +42,12 @@ What is missing:
 - An order that makes the kitchen hang in every life ends it for all: after 6 lives within a minute the father gives up.
 - A dish that is done cannot wait for one that is cooked again, so it gets cold.
 - An order can only be called off while one of its dishes is lost or in doubt. Its other dishes go on at their stations, and somebody has to throw them away.
-- The kitchen takes 8 orders at once, and the others wait in the order in which they came. So a loud app cannot shut out the others, but it can make them wait longer.
+- The kitchen does not plan for burners. An order learns that the grill is full when its steak should start, and its other dishes move with the steak. Of two dishes that need full stations, one may still be done long before the other.
+- `Ready in` on a ticket does not count the time that a dish will wait for a burner.
 - The door does not know who is calling: any program on this machine can say that it is `owl`. A website cannot. For real apps it needs a key for each.
 - All who are turned away hear the same time to come back: how long until the next place, if orders go on leaving as in the last 10 seconds. With many of them, most will come back too early.
 - `usturoi order` goes around the door, so more than 16 orders can be in the house.
 - NATS and MQTT run without passwords here, so keep them on this machine.
-- leikari has no job in the kitchen yet.
 
 ## The trials
 
@@ -75,6 +76,8 @@ Measured once, on a shared machine with 4 cores. The numbers are there to see th
 
 The door was built in another way than in the trial, too. A place is taken for as long as an order is in the house, not for one HTTP request, so the door uses pricolici's core and not its HTTP adapter's limiter. The limit is fixed, and nothing is learnt from how long an order takes: that says what was ordered, not how busy the kitchen is. kvisl counts what happens at the door in windows of 10 seconds, but it does not merge the apps: `kvisl.merge` waits for the one whose turn it is, so a quiet app would hold up the others.
 
+The actors came last. A lock would do for giving away burners, too. What leikari adds: a question has a deadline, a chef that is stuck is found and named, and one whose station was switched off and on starts over with an empty table. That loses nothing, because what cooks is in the station's own reports. No chef has a reason to crash today, so restarts after a crash are not used.
+
 Point 2 was built in another way: the kitchen neither sleeps nor waits for an omen. An order goes on in turns, and a recorded step looks for the next one: a dish to start, one that is done, or an answer. An answer comes from the page of the same process, so it needs no omen.
 
 ## Files
@@ -82,6 +85,7 @@ Point 2 was built in another way: the kitchen neither sleeps nor waits for an om
 - `menu.blood`, `order.blood`, `board.blood`: the menu, the plan of an order, and what the kitchen knows. Pure, tested in `order_tests.blood`.
 - `turn.blood`: what an order does next. Pure, too.
 - `door.blood`: orders over HTTP. `book.blood`: who has a place in the house, and `pace.blood`: the last 10 seconds. Those two are pure.
+- `chefs.blood`: an actor for each station, and `burners.blood`: who gets the next burner. The second is pure.
 - `father.blood`: starts the kitchen or the door, and again. `pulse.blood`: who of its loops still works, asked before every beat. Pure.
 - `cook.blood`: one order as a strigoi run. Starting a dish is the only `.Once` step.
 - `kitchen.blood`: orders from the stream, the Sparkplug host, the page. `stations.blood`: the pretend stations.

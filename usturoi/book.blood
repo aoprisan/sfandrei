@@ -6,8 +6,8 @@ namespace usturoi
 
 /// The apps that we cook for. An order of anybody else did not come through the door.
 pub const APPS: [str; 3] = ["owl", "bat", "fox"]
-/// Orders in the house: those that are cooked, and as many that wait.
-const HOUSE: u64 = 2 * PLACES
+/// Orders in the house: as many as the kitchen works on.
+const HOUSE: u64 = PLACES
 /// An order whose fate at the stream is not known is forgotten after this long, if the stream does not have it by then.
 const UNHEARD: u64 = 10 * skeyti.SECOND
 

@@ -47,6 +47,16 @@ Lock {
       hash: "blake3:dfa754cf1f69477573407ab929f32ceca242fe7572a0d5c29d1a531c2cef30a2"
     }
     LockedDep {
+      name: "leikari"
+      url: "https://github.com/aoprisan/leikari.git"
+      version: "0.2.0"
+      ref: "refs/tags/v0.2.0"
+      commit: "5f7564c1957d406d4c41c0c23968decf85afe978"
+      hash: "blake3:38e060c1891286f2f6a78ea3464aef196e3d243a3f6d9648e59bc1385ba835ae"
+      deps: ["sponn"]
+      caps: [.Clock, .Random, .Scheduler]
+    }
+    LockedDep {
       name: "pricolici"
       url: "https://github.com/aoprisan/pricolici.git"
       version: "0.2.1"
@@ -96,6 +106,14 @@ Lock {
       hash: "blake3:8a32db92c7b3dc99d703eed4db339ddd8cbc7e5307d2d6ffdb672a5eeede56f1"
       deps: ["tls"]
       caps: [.Clock, .Fs, .Net, .Random]
+    }
+    LockedDep {
+      name: "sponn"
+      url: "https://github.com/aoprisan/sponn.git"
+      version: "0.1.1"
+      ref: "refs/tags/v0.1.1"
+      commit: "83064b4b81fa5c2d89959033eb6a5de18ad8cdaa"
+      hash: "blake3:4b4c4e05c3a3d2348d20db94d93aa25d85f03af7eecb42875e4e57a1a3beab4e"
     }
     LockedDep {
       name: "strigoi"

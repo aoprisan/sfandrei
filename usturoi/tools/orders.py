@@ -116,6 +116,7 @@ class Kitchen:
 
     def jobs(self):
         """What the stations were told, and fails if they were told anything twice."""
+        assert "too full" not in self.log("stations"), "a station got more than it holds"
         lines = [x.split(": ", 1)[1] for x in self.log("stations").splitlines() if "/" in x]
         assert not [x for x in lines if x.endswith(" again")] and len(set(lines)) == len(lines), collections.Counter(lines).most_common(3)
         return lines
@@ -319,6 +320,21 @@ def supper():
         return f"bat was turned away {said['bat'][503]} times, owl and fox never; {len(ids)} orders were let in, at most {most[0]} at once, and all were cooked"
 
 
+def fair():
+    """bat fills the grill. owl and fox come last, and get the first burners that are free."""
+    with Kitchen("fair", 200) as k:
+        k.door()
+        for n in range(9): assert rush.knock(k.entrance, {"id": f"bat-{n}", "app": "bat", "dishes": ["steak"]})[0] == 202
+        k.until(lambda: len(k.jobs()) == 4, "a full grill")
+        for a in ("owl", "fox"): assert rush.knock(k.entrance, {"id": f"{a}-1", "app": a, "dishes": ["steak", "fries"]})[0] == 202
+        k.until(lambda: k.bar("owl-1", "steak")["stage"] == k.bar("fox-1", "steak")["stage"] == "queued", "two steaks that wait")
+        assert k.bar("owl-1", "fries")["stage"] == "waits", "fries that are not started before their steak"
+        k.until(lambda: k.rail()["door"]["inside"] == 0, "an empty house", 40)
+        steaks = [j for j in k.jobs() if j.endswith("steak")]
+        assert len(steaks) == 11 and {j[:3] for j in steaks[4:6]} == {"owl", "fox"}, steaks
+        return "owl and fox came after 9 steaks of bat, and got the next two burners; no station had more than it holds"
+
+
 def door_dies():
     """The house is full. A new door knows that, and an order that comes twice is cooked once."""
     with Kitchen("door_dies", 60) as k:
@@ -398,7 +414,7 @@ subprocess.run(["blood", "build", "usturoi.main", "-o", PROGRAM], cwd=HERE, chec
 failed = False
 try:
     with concurrent.futures.ThreadPoolExecutor() as pool:
-        for name, job in {f.__name__: pool.submit(f) for f in (on_time, strange, killed, in_doubt, no_word, dead_station, cook_again, restarted, one_hangs, supper, door_dies, door_strangers, ready_or_off)}.items():
+        for name, job in {f.__name__: pool.submit(f) for f in (on_time, strange, killed, in_doubt, no_word, dead_station, cook_again, restarted, one_hangs, supper, fair, door_dies, door_strangers, ready_or_off)}.items():
             try: print(f"ok      {name}: {job.result()}")
             except Exception as e:
                 failed = True
