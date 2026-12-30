@@ -25,7 +25,8 @@ import rush
 
 
 class Kitchen:
-    def __init__(self, name, speed):
+    def __init__(self, name, speed, program=PROGRAM):
+        self.program = program
         self.dir = WORK / name
         self.dir.mkdir()
         self.env = {**os.environ, "SPEED": str(speed)}
@@ -48,14 +49,14 @@ class Kitchen:
         with open(self.dir / f"{name}.log", "a") as log:
             self.alive[name] = subprocess.Popen([str(a) for a in args], stdout=log, stderr=log, cwd=HERE, env={**self.env, "PORT": str(self.page), "DOOR": str(self.entrance)})
 
-    def stations(self): self.start("stations", PROGRAM, "stations", f"127.0.0.1:{self.mqtt}")
+    def stations(self): self.start("stations", self.program, "stations", f"127.0.0.1:{self.mqtt}")
 
-    def kitchen(self): self.start("kitchen", PROGRAM, "kitchen", f"127.0.0.1:{self.mqtt}", f"nats://127.0.0.1:{self.nats}", self.dir / "journal")
+    def kitchen(self): self.start("kitchen", self.program, "kitchen", f"127.0.0.1:{self.mqtt}", f"nats://127.0.0.1:{self.nats}", self.dir / "journal")
 
     def door(self):
         """The door, or the next one, and waits until its book is written."""
         n = self.log("door").count("door: open") if "door" in self.alive else 0
-        self.start("door", PROGRAM, "door", f"nats://127.0.0.1:{self.nats}")
+        self.start("door", self.program, "door", f"nats://127.0.0.1:{self.nats}")
         self.until(lambda: self.log("door").count("door: open") > n, "the door")
 
     def kill(self, name):
@@ -83,7 +84,7 @@ class Kitchen:
     def ticket(self, id): return next((t for t in self.rail()["tickets"] if t["id"] == id), None)
 
     def order(self, app, *dishes):
-        r = subprocess.run([PROGRAM, "order", f"nats://127.0.0.1:{self.nats}", app, *dishes], capture_output=True, text=True, timeout=20)
+        r = subprocess.run([self.program, "order", f"nats://127.0.0.1:{self.nats}", app, *dishes], capture_output=True, text=True, timeout=20)
         assert r.returncode == 0, r.stderr
         return r.stderr.split()[0]
 
@@ -335,6 +336,23 @@ def fair():
         return "owl and fox came after 9 steaks of bat, and got the next two burners; no station had more than it holds"
 
 
+def full_stations():
+    """A pizza and a steak, while the grill is full and the oven is not. The pizza waits, too."""
+    with Kitchen("full_stations", 100) as k:
+        for _ in range(4): k.order("bat", "steak")
+        k.until(lambda: len(k.jobs()) == 4, "a full grill")
+        i = k.order("owl", "steak", "pizza")
+        k.until(lambda: k.bar(i, "steak")["stage"] == "queued", "a steak that waits")
+        # What the ticket promises at first is what comes true.
+        k.until(lambda: k.ticket(i)["served"], "the order", 40)
+        t = k.ticket(i)
+        gap, off = abs(k.bar(i, "steak")["ended"] - k.bar(i, "pizza")["ended"]), t["served"] - t["ready"]
+        # The pizza starts when the steak is known to cook, which takes up to 1.5 s. It needs 0.6 s more, and chance adds up to 0.9 s.
+        # A kitchen that does not count the wait for the grill is off by 8 s.
+        assert gap < 3500 and -2000 < off < 3500, (gap, off)
+        return f"both done within {gap} ms, and {off} ms after the plan that counted the wait"
+
+
 def door_dies():
     """The house is full. A new door knows that, and an order that comes twice is cooked once."""
     with Kitchen("door_dies", 60) as k:
@@ -410,14 +428,15 @@ def ready_or_off():
         return "one lost dish was good to serve; the other order was called off, stayed off after a crash, and nothing more was cooked for it"
 
 
-subprocess.run(["blood", "build", "usturoi.main", "-o", PROGRAM], cwd=HERE, check=True, stdout=subprocess.DEVNULL)
-failed = False
-try:
-    with concurrent.futures.ThreadPoolExecutor() as pool:
-        for name, job in {f.__name__: pool.submit(f) for f in (on_time, strange, killed, in_doubt, no_word, dead_station, cook_again, restarted, one_hangs, supper, fair, door_dies, door_strangers, ready_or_off)}.items():
-            try: print(f"ok      {name}: {job.result()}")
-            except Exception as e:
-                failed = True
-                print(f"FAILED  {name}: {type(e).__name__}: {e}")
-finally: shutil.rmtree(WORK, ignore_errors=True)
-raise SystemExit(failed)
+if __name__ == "__main__":
+    subprocess.run(["blood", "build", "usturoi.main", "-o", PROGRAM], cwd=HERE, check=True, stdout=subprocess.DEVNULL)
+    failed = False
+    try:
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            for name, job in {f.__name__: pool.submit(f) for f in (on_time, strange, killed, in_doubt, no_word, dead_station, cook_again, restarted, one_hangs, supper, fair, full_stations, door_dies, door_strangers, ready_or_off)}.items():
+                try: print(f"ok      {name}: {job.result()}")
+                except Exception as e:
+                    failed = True
+                    print(f"FAILED  {name}: {type(e).__name__}: {e}")
+    finally: shutil.rmtree(WORK, ignore_errors=True)
+    raise SystemExit(failed)

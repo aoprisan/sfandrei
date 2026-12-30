@@ -53,13 +53,19 @@ pub fn stands_of(p: Plan) -> Vec<Stand> { [Stand {} for _c in p.courses] }
 @derive(Copy, Eq, Show)
 pub struct Due { pub at: i64, pub held: bool }
 
-pub fn due(p: Plan, stands: [Stand], words: [Word], now: i64) -> Due {
-    let d = Due { at: p.ready, held: false }
+/// `free` says for each dish that waits when there should be a burner for it.
+pub fn due(p: Plan, stands: [Stand], words: [Word], free: [i64], now: i64) -> Due { due_without(p, stands, words, free, now, .None) }
+
+/// The same as if the order had no dish number `but`.
+priv fn due_without(p: Plan, stands: [Stand], words: [Word], free: [i64], now: i64, but: Option<u64>) -> Due {
+    // Burners may be free sooner than the plan says, but nothing cooks faster.
+    let d = Due { at: p.ready - p.wait, held: false }
     for i in 0..stands.len() {
+        if but == .Some(i) { continue }
         let takes = p.courses[i].takes
         let end = match stands[i].phase {
             .Done => continue,
-            .Waits => now + takes,
+            .Waits => std.num.max(now, free[i]) + takes,
             .Cooks => match words[i] {
                 .Done => now,
                 // It may take longer than the model said.
@@ -72,10 +78,31 @@ pub fn due(p: Plan, stands: [Stand], words: [Word], now: i64) -> Due {
     d
 }
 
+/// The slowest dish of an order that has not started at all, once its planned start is over. It does not give way to the others any more, but takes the first
+/// burner that it can get, and they follow. Otherwise an order that needs two scarce burners would wait until both are free at once,
+/// while other orders take now one and now the other.
+pub fn first_now(p: Plan, stands: [Stand], now: i64) -> Option<u64> {
+    let slowest: Option<u64> = .None
+    for i in 0..stands.len() {
+        // The others line up with a dish that cooks.
+        if stands[i].phase != .Waits { return .None }
+        let more = if slowest is .Some(k) { p.courses[i].takes > p.courses[k].takes } else { true }
+        if more { slowest = .Some(i) }
+    }
+    if slowest is .Some(k) { if now >= p.courses[k].start { return slowest } }
+    .None
+}
+
+/// When dish number `i` wants to start, for the sake of the others. `None` if nobody knows.
+pub fn wish(p: Plan, stands: [Stand], words: [Word], free: [i64], now: i64, i: u64) -> Option<i64> {
+    let d = due_without(p, stands, words, free, now, .Some(i))
+    if d.held { .None } else if first_now(p, stands, now) == .Some(i) { .Some(now) } else { .Some(std.num.max(now, d.at - p.courses[i].takes)) }
+}
+
 /// The next turn, or `None` if there is only waiting. `words` and `answers` have one entry for each dish.
 ///
 /// A dish starts when it would end together with the slowest one. So if one is late, those that did not start yet are, too.
-pub fn next_turn(p: Plan, stands: [Stand], words: [Word], answers: [Option<Answer>], now: i64) -> Option<Turn> {
+pub fn next_turn(p: Plan, stands: [Stand], words: [Word], answers: [Option<Answer>], free: [i64], now: i64) -> Option<Turn> {
     for i in 0..stands.len() { if answers[i] == .Some(.Off) { return .Some(Turn { what: .Off, course: i, at: now }) } }
     for i in 0..stands.len() {
         if stands[i].phase != .Cooks { continue }
@@ -88,11 +115,12 @@ pub fn next_turn(p: Plan, stands: [Stand], words: [Word], answers: [Option<Answe
             _ => (),
         }
     }
-    let d = due(p, stands, words, now)
+    let d = due(p, stands, words, free, now)
     if d.held { return .None }
+    let first = first_now(p, stands, now)
     for i in 0..stands.len() {
         // Without its station a dish waits. There is nothing to write down yet, and so nothing to doubt.
-        if stands[i].phase == .Waits && now >= d.at - p.courses[i].takes && words[i] != .Away { return .Some(Turn { what: .Start, course: i, at: now }) }
+        if stands[i].phase == .Waits && (now >= d.at - p.courses[i].takes || first == .Some(i)) && words[i] != .Away { return .Some(Turn { what: .Start, course: i, at: now }) }
     }
     .None
 }

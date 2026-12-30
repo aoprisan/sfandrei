@@ -3,14 +3,14 @@ namespace usturoi
 fn some_order() -> Order { Order { id: "owl-1", app: "owl", dishes: ["salad", "steak", "fries", "salad"] } }
 
 test "every dish of an order ends at the same time" {
-    let p = plan(some_order(), [60, 840, 420, 60], 1000, 5)
+    let p = plan(some_order(), [60, 840, 420, 60], [0; 4], 1000, 5)
     assert p.ready == 1845
     for c in p.courses { assert c.start + c.takes == p.ready }
     assert [c.job.clone() for c in p.courses] == ["owl-1/2-steak", "owl-1/3-fries", "owl-1/1-salad", "owl-1/4-salad"]
 }
 
 test "a plan survives the journal" {
-    let p = plan(some_order(), [60, 840, 420, 60], 1000, 5)
+    let p = plan(some_order(), [60, 840, 420, 60], [0; 4], 1000, 5)
     assert std.json.decode<Plan>(std.json.encode(p))? == p
 }
 
@@ -46,18 +46,18 @@ test "a station that is gone says nothing about its jobs" {
 fn told(n: u64) -> Vec<Option<Answer>> { [.None for _i in 0..n] }
 
 test "each try of a dish has a job of its own" {
-    let p = plan(some_order(), [60, 840, 420, 60], 1000, 5)
+    let p = plan(some_order(), [60, 840, 420, 60], [0; 4], 1000, 5)
     assert job_of(p.courses[0], 1) == "owl-1/2-steak" && job_of(p.courses[0], 3) == "owl-1/2.3-steak"
     for i in 0..4 { for n in 1..12 { assert course_of(p, job_of(p.courses[i], n)) == .Some((i, n)) } }
     for bad in ["", "owl-1", "owl-1/2", "owl-1/9-steak", "owl-1/2.x-steak", "owl-1/2.99999999999999999999-steak"] { assert course_of(p, bad) == .None }
     assert takes("owl-1/2.3-steak", 60).is_some()
 }
 
-fn turn(p: Plan, s: Vec<Stand>, words: [Word], now: i64) -> Option<Turn> { next_turn(p, s, words, told(4), now) }
+fn turn(p: Plan, s: Vec<Stand>, words: [Word], now: i64) -> Option<Turn> { next_turn(p, s, words, told(4), [0; 4], now) }
 
 test "an order goes on in turns" {
     // Steak at 1005, fries at 1425, two salads at 1785, all ready at 1845.
-    let p = plan(some_order(), [60, 840, 420, 60], 1000, 5)
+    let p = plan(some_order(), [60, 840, 420, 60], [0; 4], 1000, 5)
     let s = stands_of(p)
     assert turn(p, s, [.Unknown; 4], 1004) == .None
     assert turn(p, s, [.Unknown; 4], 1005) == .Some(Turn { what: .Start, course: 0, at: 1005 })
@@ -71,25 +71,25 @@ test "an order goes on in turns" {
 }
 
 test "those that did not start wait for the late one" {
-    let p = plan(some_order(), [60, 840, 420, 60], 1000, 5)
+    let p = plan(some_order(), [60, 840, 420, 60], [0; 4], 1000, 5)
     let s = stands_of(p)
     let cooks: [Word; 4] = [.Cooking, .Unknown, .Unknown, .Unknown]
     // The steak starts 100 late.
     apply(mut s, Turn { what: .Start, course: 0, at: 1105 })
-    assert due(p, s, cooks, 1200) == Due { at: 1945, held: false }
+    assert due(p, s, cooks, [0; 4], 1200) == Due { at: 1945, held: false }
     assert turn(p, s, cooks, 1524) == .None && turn(p, s, cooks, 1525) == .Some(Turn { what: .Start, course: 1, at: 1525 })
     apply(mut s, Turn { what: .Start, course: 1, at: 1525 })
     // It takes longer than the model said. The salads follow once it is done, or at the latest when it should be.
-    assert due(p, s, [.Cooking, .Cooking, .Unknown, .Unknown], 2000).at == 2060
+    assert due(p, s, [.Cooking, .Cooking, .Unknown, .Unknown], [0; 4], 2000).at == 2060
     // An early steak brings nothing forward.
-    assert due(p, s, [.Done, .Cooking, .Unknown, .Unknown], 1600).at == 1945
+    assert due(p, s, [.Done, .Cooking, .Unknown, .Unknown], [0; 4], 1600).at == 1945
     // The steak is lost: nothing starts until somebody knows more.
-    assert turn(p, s, [.Unknown, .Cooking, .Unknown, .Unknown], 1900) == .None && due(p, s, [.Unknown, .Cooking, .Unknown, .Unknown], 1900).held
+    assert turn(p, s, [.Unknown, .Cooking, .Unknown, .Unknown], 1900) == .None && due(p, s, [.Unknown, .Cooking, .Unknown, .Unknown], [0; 4], 1900).held
     let a = told(4)
     a[0] = .Some(.Again)
     // The station has it after all.
-    assert next_turn(p, s, [.Cooking, .Cooking, .Unknown, .Unknown], a, 1700) == .None
-    assert next_turn(p, s, [.Unknown, .Cooking, .Unknown, .Unknown], a, 1700) == .Some(Turn { what: .Again, course: 0, at: 1700 })
+    assert next_turn(p, s, [.Cooking, .Cooking, .Unknown, .Unknown], a, [0; 4], 1700) == .None
+    assert next_turn(p, s, [.Unknown, .Cooking, .Unknown, .Unknown], a, [0; 4], 1700) == .Some(Turn { what: .Again, course: 0, at: 1700 })
     apply(mut s, Turn { what: .Again, course: 0, at: 1700 })
     assert s[0] == Stand { tries: 2 }
     let left: [Word; 4] = [.Unknown, .Cooking, .Unknown, .Unknown]
@@ -99,11 +99,11 @@ test "those that did not start wait for the late one" {
     apply(mut s, Turn { what: .Done, course: 1, at: 1950 })
     assert turn(p, s, cooks, 2479) == .None && turn(p, s, cooks, 2480) == .Some(Turn { what: .Start, course: 2, at: 2480 })
     a[0] = .Some(.Off)
-    assert next_turn(p, s, [.Done; 4], a, 2100) == .Some(Turn { what: .Off, course: 0, at: 2100 })
+    assert next_turn(p, s, [.Done; 4], a, [0; 4], 2100) == .Some(Turn { what: .Off, course: 0, at: 2100 })
 }
 
 test "a short dish that is cooked again waits for the long one" {
-    let p = plan(some_order(), [60, 840, 420, 60], 1000, 5)
+    let p = plan(some_order(), [60, 840, 420, 60], [0; 4], 1000, 5)
     let s = stands_of(p)
     apply(mut s, Turn { what: .Start, course: 0, at: 1005 })
     apply(mut s, Turn { what: .Start, course: 2, at: 1100 })
@@ -113,9 +113,9 @@ test "a short dish that is cooked again waits for the long one" {
 
 test "only a question that is open takes an answer, and only one" {
     let b = Board.new()
-    b.open(plan(some_order(), [1, 1, 1, 1], 0, 0))
+    b.open(plan(some_order(), [1, 1, 1, 1], [0; 4], 0, 0))
     let job = "owl-1/2-steak"
-    let k = course_of(plan(some_order(), [1, 1, 1, 1], 0, 0), job) ?? (9, 9)
+    let k = course_of(plan(some_order(), [1, 1, 1, 1], [0; 4], 0, 0), job) ?? (9, 9)
     assert b.answer(job, .Again) is .Err(_) && b.answer("owl-9/1-steak", .Again) is .Err(_)
     b.stage("owl-1", k.0, "lost", 0)
     assert b.answer(job, .Again) == .Ok(()) && b.answer(job, .Off) is .Err(_)
@@ -138,14 +138,14 @@ test "the rail keeps what is open and the last few that were served" {
     for i in 0..20 {
         let o = some_order()
         o.id = "owl-$i"
-        b.open(plan(o, [1, 1, 1, 1], i.to_i64(), 0))
+        b.open(plan(o, [1, 1, 1, 1], [0; 4], i.to_i64(), 0))
         if i > 0 { b.served(o.id, 5_000_000) }
     }
     let r = b.rail(9 * MS, 60, 1)
     assert r.now == 9 && r.tickets[0].id == "owl-0" && r.tickets[0].served == 0
     assert r.tickets.len() <= SERVED + 2
-    b.open(plan(some_order(), [1, 1, 1, 1], 0, 0))
-    b.open(plan(some_order(), [1, 1, 1, 1], 0, 0))
+    b.open(plan(some_order(), [1, 1, 1, 1], [0; 4], 0, 0))
+    b.open(plan(some_order(), [1, 1, 1, 1], [0; 4], 0, 0))
     b.stage("owl-1", 0, "cooking", 3 * MS)
     b.stage("nobody", 0, "cooking", 3 * MS)
     b.stage("owl-1", 99, "cooking", 3 * MS)
@@ -233,65 +233,137 @@ test "a sign that is damaged or absurd is not shown" {
     assert b.rail(6 * MS, 60, 1).door == .Some(s) && b.rail(3006 * MS, 60, 1).door == .None
 }
 
+/// Whether a dish that takes 100 may start at once.
+fn Burners.ask(mut b: Burners, job: str, now: u64) -> bool { b.want(Claim { job: job.clone(), came: 0, by: now, takes: 100 }, true, now).now }
+fn boxes_may(b: Boxes) -> bool { (b.want(0, Claim { job: "owl-1/1-steak", came: 0, by: 0, takes: 1 }, true) ?? Offer { now: false, at: 0 }).now }
+
 fn cooking(names: [str]) -> Vec<Job> { [Job { name: n.clone(), done: false } for n in names] }
 
 test "a free burner goes to the app that has the fewest" {
     let b = Burners.new(2, 0)
     let t = SETTLE
-    assert !b.want("bat-1/1-steak", t)
+    assert !b.ask("bat-1/1-steak", t)
     b.report([])
-    assert b.want("bat-1/1-steak", t) && b.want("bat-2/1-steak", t + 1) && !b.want("bat-3/1-steak", t + 2) && !b.want("owl-1/1-steak", t + 3)
+    assert b.ask("bat-1/1-steak", t) && b.ask("bat-2/1-steak", t + 1) && !b.ask("bat-3/1-steak", t + 2) && !b.ask("owl-1/1-steak", t + 3)
     // Asking again does not take a second one.
-    assert b.want("bat-1/1-steak", t + 4) && b.used() == 2
+    assert b.ask("bat-1/1-steak", t + 4) && b.used() == 2
     b.report(cooking(["bat-1/1-steak", "bat-2/1-steak"]))
     assert b.used() == 2
     b.report([Job { name: "bat-1/1-steak", done: true }, Job { name: "bat-2/1-steak", done: false }])
     // bat asked first, and has one already.
-    assert !b.want("bat-3/1-steak", t + 5) && b.want("owl-1/1-steak", t + 6) && !b.want("bat-3/1-steak", t + 7)
+    assert !b.ask("bat-3/1-steak", t + 5) && b.ask("owl-1/1-steak", t + 6) && !b.ask("bat-3/1-steak", t + 7)
 }
 
 test "a burner is not kept for ever, and nobody waits for a dish that has gone" {
     let b = Burners.new(1, 0)
     b.report([])
     let t = SETTLE
-    assert b.want("bat-1/1-steak", t) && !b.want("owl-1/1-steak", t + KEEP - 1)
-    assert !b.want("bat-2/1-steak", t + KEEP) || b.used() == 1
+    assert b.ask("bat-1/1-steak", t) && !b.ask("owl-1/1-steak", t + KEEP - 1)
+    assert !b.ask("bat-2/1-steak", t + KEEP) || b.used() == 1
     let c = Burners.new(1, 0)
     c.report(cooking(["fox-1/1-steak"]))
-    assert !c.want("owl-1/1-steak", t) && !c.want("bat-1/1-steak", t + 1)
+    assert !c.ask("owl-1/1-steak", t) && !c.ask("bat-1/1-steak", t + 1)
     c.report([])
     // owl was called off meanwhile.
-    assert !c.want("bat-1/1-steak", t + 2) && c.want("bat-1/1-steak", t + PATIENCE)
+    assert !c.ask("bat-1/1-steak", t + 2) && c.ask("bat-1/1-steak", t + PATIENCE)
 }
 
 test "a chef who starts over learns from the reports, and waits for one" {
     let b = Burners.new(1, 100)
-    assert !b.want("owl-1/1-steak", 100 + SETTLE)
+    assert !b.ask("owl-1/1-steak", 100 + SETTLE)
     b.report(cooking(["bat-1/1-steak"]))
-    assert !b.want("owl-1/1-steak", 101 + SETTLE) && b.want("bat-1/1-steak", 102 + SETTLE)
+    assert !b.ask("owl-1/1-steak", 101 + SETTLE) && b.ask("bat-1/1-steak", 102 + SETTLE)
     // More than there is room for, because the station was lit by hand.
     b.report(cooking(["bat-1/1-steak", "bat-2/1-steak", "x"]))
-    assert b.used() == 3 && !b.want("owl-1/1-steak", 103 + SETTLE)
+    assert b.used() == 3 && !b.ask("owl-1/1-steak", 103 + SETTLE)
 }
 
 test "a chef answers, and has a new head after the station was off" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
         let (group, boxes) = (chefs_group(), Boxes.new())
         let exit = scope {
-            let chef = fork { work(group, boxes, 0) }
+            let chef = fork { work(group, boxes, 0, 0) }
             boxes.hear(0, 5, [])
-            let first = false
-            for _i in 0..100 { if !first { std.sys.Clock.sleep(std.time.millis(50)); first = boxes.may(0, "owl-1/1-steak") } }
-            assert first
+            assert boxes_may(boxes)
             // The same station, switched on again. The burner that was kept is forgotten with everything else.
             boxes.hear(0, 6, [])
-            assert !boxes.may(0, "owl-1/1-steak")
+            assert !boxes_may(boxes)
             for box in boxes.all.view_linear() { std.sync.Channel.close(box) }
             std.tasks.Task.join_ok(move chef)
         }
         assert exit is .Closed { restarts: 1 }
-        assert !boxes.may(0, "owl-1/1-steak")
+        assert !boxes_may(boxes)
         leikari.Group.release(move group)
         Boxes.release(move boxes)
     }
+}
+
+test "a chef foresees when there will be a burner" {
+    let b = Burners.new(1, 0)
+    b.report([])
+    let t = SETTLE
+    assert b.want(Claim { job: "bat-1/1-steak", came: 1, by: t, takes: 100 }, true, t).now
+    b.report(cooking(["bat-1/1-steak"]))
+    let no = b.want(Claim { job: "bat-2/1-steak", came: 2, by: t + 1, takes: 100 }, true, t + 1)
+    assert no == Offer { now: false, at: t + 100 }
+    // When bat's steak is done, neither has a burner, so the older order goes first.
+    assert b.want(Claim { job: "owl-1/1-steak", came: 3, by: t + 2, takes: 50 }, true, t + 2).at == t + 200
+    assert b.want(Claim { job: "bat-2/1-steak", came: 2, by: t + 3, takes: 100 }, true, t + 3).at == t + 100
+    // Who wants it much later hears when it could have one at the earliest.
+    assert b.want(Claim { job: "fox-1/1-steak", came: 4, by: t + 1000, takes: 10 }, false, t + 4).at == t + 250
+    // A new chef knows it as soon as somebody tells.
+    let c = Burners.new(1, 0)
+    c.report(cooking(["bat-1/1-steak"]))
+    assert c.want(Claim { job: "owl-1/1-steak", came: 3, by: t, takes: 1 }, true, t).at <= t + 1
+    c.tell("bat-1/1-steak", t + 70)
+    c.tell("nobody", t + 700)
+    assert c.want(Claim { job: "owl-1/1-steak", came: 3, by: t, takes: 1 }, true, t).at == t + 70
+}
+
+test "a dish that has to wait for a burner holds the others back in time" {
+    let p = plan(some_order(), [60, 840, 420, 60], [0, 0, 500, 0], 1000, 5)
+    // The dish of 420 waits 500, so it is the last one, and not the one of 840.
+    assert p.ready == 1925 && p.wait == 80
+    let slow = p.courses.find_index({ c => c.takes == 420 }) ?? 9
+    let long = p.courses.find_index({ c => c.takes == 840 }) ?? 9
+    let free: Vec<i64> = [0, 0, 0, 0]
+    free[slow] = 1505
+    let (s, words) = (stands_of(p), [Word.Unknown; 4])
+    assert wish(p, s, words, free, 1005, long) == .Some(1085) && wish(p, s, words, free, 1005, slow) == .Some(1425)
+    assert next_turn(p, s, words, told(4), free, 1084) == .None
+    assert next_turn(p, s, words, told(4), free, 1085) == .Some(Turn { what: .Start, course: long, at: 1085 })
+    // The burner is free sooner than the plan said, so all of it is sooner.
+    free[slow] = 0
+    assert due(p, s, words, free, 1005).at == 1845
+}
+
+fn old_claim(by: u64) -> Claim { Claim { job: "bat-1/1-steak", came: 1, by, takes: 10 } }
+
+test "a dish that gives way does not lose its place, and the oldest order goes first" {
+    let b = Burners.new(1, 0)
+    b.report(cooking(["fox-1/1-steak"]))
+    let t = SETTLE
+    assert !b.want(old_claim(t), true, t).now && !b.want(old_claim(t + 50), false, t + 1).now
+    assert !b.want(Claim { job: "bat-2/1-steak", came: 2, by: t + 2, takes: 10 }, true, t + 2).now
+    b.report([])
+    // Nobody keeps the burner free for a dish that does not want it yet.
+    let c = Burners.new(1, 0)
+    c.report([])
+    assert !c.want(old_claim(t + 50), false, t).now && c.want(Claim { job: "bat-2/1-steak", came: 2, by: t, takes: 10 }, true, t).now
+    // Now it does.
+    assert !b.want(old_claim(t + 3), false, t + 3).now && !b.want(Claim { job: "bat-2/1-steak", came: 2, by: t + 3, takes: 10 }, true, t + 4).now
+    assert b.want(old_claim(t + 5), true, t + 5).now
+}
+
+test "an order whose time has come takes the first burner that it can get" {
+    let p = plan(some_order(), [60, 840, 420, 60], [0; 4], 1000, 5)
+    let (s, words) = (stands_of(p), [Word.Unknown; 4])
+    // The burner for the third dish would be free much later, so the longest one would give way for ever.
+    let free: Vec<i64> = [0, 9000, 0, 0]
+    assert p.courses[0].takes == 840 && p.courses[1].takes == 420
+    assert first_now(p, s, 1004) == .None && next_turn(p, s, words, told(4), free, 1004) == .None
+    assert next_turn(p, s, words, told(4), free, 1005) == .Some(Turn { what: .Start, course: 0, at: 1005 })
+    assert wish(p, s, words, free, 1005, 0) == .Some(1005)
+    apply(mut s, Turn { what: .Start, course: 0, at: 1005 })
+    assert first_now(p, s, 99_000) == .None
 }

@@ -7,6 +7,8 @@ namespace usturoi
 /// How long a station has to say that it took a job.
 const ANSWER_IN: i64 = 3_000 * MS
 const LOOK: u64 = 50
+/// How often a dish that waits asks for its burner. More often than `PATIENCE`.
+const ASK_EVERY: u64 = 300_000_000
 
 /// What all threads of the kitchen share.
 shareable service Pass {
@@ -70,6 +72,9 @@ layer Pass.Counter: Pass {
 
 fn wall() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns }
 fn nap() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(LOOK.to_i64())) }
+
+/// `mono` and `wait` more, if that is not over.
+fn later(mono: u64, wait: i64) -> u64 { if wait > 0 { mono + wait.to_u64() } else { mono } }
 
 /// The station did not say that it took the job. It may have it all the same.
 @derive(Copy)
@@ -174,6 +179,8 @@ fn settle_doubts(mut l: strigoi.Life, p: Plan) needs { Pass, strigoi.Heart, std.
 
 /// Waits for the next turn, and shows meanwhile how the dishes stand. `shown` is what the page knows already.
 fn wait_turn(p: Plan, stands: [Stand], mut shown: Vec<str>) -> Turn needs { Pass, Chefs, strigoi.Heart, std.sys.Clock, std.sys.Stdio } {
+    let free: Vec<i64> = [0i64 for _s in stands]
+    let looked: u64 = 0
     loop {
         let now = wall()
         let words: Vec<Word> = []
@@ -183,18 +190,34 @@ fn wait_turn(p: Plan, stands: [Stand], mut shown: Vec<str>) -> Turn needs { Pass
             words.push(Pass.word(p.courses[i].station, job))
             answers.push(Pass.answer_to(job))
         }
-        // A dish that has no burner yet waits, and those that should end together with it wait, too.
-        let full: Option<u64> = .None
-        if next_turn(p, stands, words, answers, now) is .Some(t) {
-            if t.what != .Start || Chefs.may(p.courses[t.course].station, job_of(p.courses[t.course], stands[t.course].tries)) { return t }
-            full = .Some(t.course)
+        let mono = std.sync.wait_clock_ns()
+        // Every dish says when it wants a burner, and hears when it can have one.
+        if looked == 0 || mono - looked > ASK_EVERY {
+            looked = mono
+            for i in 0..stands.len() {
+                let c = p.courses[i].clone()
+                let job = job_of(c, stands[i].tries)
+                if stands[i].phase == .Cooks && words[i] == .Cooking { Chefs.tell(c.station, job, later(mono, stands[i].begun + c.takes - now)) }
+                if stands[i].phase != .Waits || words[i] == .Away { continue }
+                let .Some(by) = wish(p, stands, words, free, now, i) else { continue }
+                if Chefs.want(c.station, Claim { job, came: p.came, by: later(mono, by - now), takes: c.takes.to_u64() }, false) is .Some(o) { free[i] = if o.now { now } else { now + (std.u64.saturating_sub(o.at, mono)).to_i64() } }
+            }
         }
-        let d = due(p, stands, words, now)
+        if next_turn(p, stands, words, answers, free, now) is .Some(t) {
+            if t.what != .Start { return t }
+            let c = p.courses[t.course].clone()
+            if Chefs.want(c.station, Claim { job: job_of(c, stands[t.course].tries), came: p.came, by: mono, takes: c.takes.to_u64() }, true) is .Some(o) {
+                if o.now { return t }
+                free[t.course] = now + (std.u64.saturating_sub(o.at, mono)).to_i64()
+            }
+        }
+        let d = due(p, stands, words, free, now)
         for i in 0..stands.len() {
+            // Queued is the dish that the others wait for, because there is no burner for it.
             if stands[i].phase == .Waits { Pass.move_to(p.order.id, i, d.at - p.courses[i].takes) }
             let stage = match stands[i].phase {
                 .Done => continue,
-                .Waits => if words[i] == .Away && now >= p.courses[i].start { "away" } else if d.held { "held" } else if full == .Some(i) { "queued" } else { "waits" },
+                .Waits => if words[i] == .Away && now >= p.courses[i].start { "away" } else if d.held { "held" } else if free[i] > now && free[i] + p.courses[i].takes >= d.at { "queued" } else { "waits" },
                 // A station that was off has forgotten the dish, and whoever stands there finds it cold.
                 .Cooks => if words[i] == .Unknown { "lost" } else if words[i] == .Away { "away" } else { "cooking" },
             }

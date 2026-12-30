@@ -42,23 +42,30 @@ pub struct Course {
 }
 
 /// Made once, when the order comes, and kept in its journal. `courses` is in the order in which they start.
+///
+/// `wait` is the part of the time until `ready` that is spent on waiting for burners.
 @derive(Eq, Show, std.Json)
-pub struct Plan { pub order: Order, pub came: i64, pub ready: i64, pub courses: Vec<Course> }
+pub struct Plan { pub order: Order, pub came: i64, pub ready: i64, pub wait: i64 = 0, pub courses: Vec<Course> }
+
+/// The job for dish number `i`, the first time that it is cooked.
+pub fn job_name(order: Order, i: u64) -> str { "${order.id}/${i + 1}-${order.dishes[i]}" }
 
 /// Everything is to be ready at once, as soon as the slowest dish allows. `takes` has the nanoseconds for each dish of `order`,
-/// and `slack` is how long the way to a station may take.
-pub fn plan(order: Order, takes: [i64], now: i64, slack: i64) -> Plan {
+/// `waits` how long each has to wait for a burner, and `slack` is how long the way to a station may take.
+pub fn plan(order: Order, takes: [i64], waits: [i64], now: i64, slack: i64) -> Plan {
     let longest: i64 = 0
     for t in takes { if t > longest { longest = t } }
-    let ready = now + slack + longest
+    let whole = longest
+    for i in 0..takes.len() { if waits[i] + takes[i] > whole { whole = waits[i] + takes[i] } }
+    let ready = now + slack + whole
     let courses: Vec<Course> = []
     for i in 0..order.dishes.len() {
         let .Some(d) = dish_of(order.dishes[i]) else { continue }
-        courses.push(Course { dish: order.dishes[i].clone(), job: "${order.id}/${i + 1}-${order.dishes[i]}", station: d.station, start: ready - takes[i], takes: takes[i] })
+        courses.push(Course { dish: order.dishes[i].clone(), job: job_name(order, i), station: d.station, start: ready - takes[i], takes: takes[i] })
     }
     // The same start keeps the order of the order, so every life has the same steps.
     courses.sort_by({ a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } })
-    Plan { order: order.clone(), came: now, ready, courses }
+    Plan { order: order.clone(), came: now, ready, wait: whole - longest, courses }
 }
 
 /// What a station says about a job, now.
