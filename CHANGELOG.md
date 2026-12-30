@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.6.0, 30 December 2026
+
+A second application on the same eight libraries: **[usturoi](usturoi/README.md)**, a kitchen that cooks for several delivery apps. sfandrei itself does the same as 0.5.0, needs the same Blood 0.0.26 and the same versions of the libraries, and nothing has to change when you upgrade.
+
+**What usturoi does.**
+
+- **Every dish of an order starts so that all of them are ready at once.** Models with categories say how long each takes (transilvania), and each order is a strigoi run in a journal of its own.
+- **No dish is started twice**, even if the kitchen dies in the middle. If it cannot know whether a dish was started, it asks the station, and then a person: cook it again, it is ready, or call the order off. When a dish is late, the others wait with it.
+- **It comes back by itself** after a crash or a hang, because draculea watches it.
+- **A door for orders over HTTP** lets 16 orders into the house, and tells the others when to come back. pricolici keeps places for each app, so a loud one does not shut out the others. kvisl counts what happens at the door, and vircolac keeps the orders in NATS.
+- **Each station has a fixed number of burners**, and a leikari actor shares them between the apps. The plan counts the wait for one.
+- **A page** shows every order with its plan and what really happened. skeyti carries the orders to the stations, which are a program that pretends.
+
+`just show` in `usturoi/` starts all of it, and says how to start a rush.
+
+**What is open in usturoi.** It is a sample, with stations and training data that are made up. Its README has the whole list. The most important:
+
+- NATS and MQTT run without passwords, and the door believes whoever says that it is `owl`. Keep it on one machine.
+- In a rush, an order that needs two scarce burners can get one much sooner than the other, and a dish gets cold. `Ready in` was 8 minutes off on average, when a dish takes 1 to 15.
+- An order that makes the kitchen hang every time ends it for all.
+
+What was open in sfandrei 0.5.0 and before, below, still is.
+
+**How it was tested.** usturoi: 25 tests; 15 checks with real servers, in which the kitchen, the door and the stations are killed, frozen and switched off, and no dish was started twice; the trials; six rushes of 36 orders; and the page in Chromium, light, dark and narrow. sfandrei: 65 tests, the scripted night, and a storm of 45 seconds in which no battery was told twice.
+
 ## 0.5.0, 29 December 2026
 
 The plant knows who said yes. It still needs Blood 0.0.26, and the libraries are the same. **Read "Coming from 0.4.0" before you upgrade: the program and the rules of the NATS server have to change together.**
