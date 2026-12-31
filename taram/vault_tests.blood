@@ -71,8 +71,8 @@ test "news that did not arrive waits on the disk, and keeps its numbers" {
         assert v.has_news()
         assert v.tell_news(1, { all => for x in all { heard.push(x.clone()) }; true })? && v.has_news()
         assert v.tell_news(9, { all => for x in all { heard.push(x.clone()) }; true })? && !v.has_news()
-        assert [x.n for x in heard] == [1, 2, 3]
-        assert [x.fact.clone() for x in heard] == [Fact.Joined { who: "ana" }, .Found { who: "ana", good: "wood", n: 2 }, .Found { who: "ana", good: "wood", n: 3 }]
+        assert [x.n for x in heard] == [1, 2, 3, 4]
+        assert [x.fact.clone() for x in heard] == [Fact.Joined { who: "ana" }, .Welcomed { who: "ana", coins: 1000 }, .Found { who: "ana", good: "wood", n: 2 }, .Found { who: "ana", good: "wood", n: 3 }]
         assert v.audit()?.wrong == []
     }
 }

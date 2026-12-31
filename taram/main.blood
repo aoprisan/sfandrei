@@ -8,10 +8,11 @@ usage: taram bank MQTT NATS GAME FOLDER   keeps everything of value, in FOLDER
        taram derby NATS MODEL SECONDS     runs races on the meadow, with SECONDS to bet on each
        taram merchant NATS FILE           buys and sells as FILE says
        taram quests NATS GAME FILE FOLDER gives rewards as FILE says, and keeps in FOLDER how far everybody is
-       taram prices NATS GAME FOLDER      keeps in FOLDER what every good has cost
+       taram prices NATS GAME FOLDER      keeps in FOLDER what every good has cost, and the book
        taram grant NATS FILE              gives the merchant or the quests of FILE their budget, and a merchant its first goods
        taram ask NATS bank|world JSON     asks once, for a person or a script
        taram backup NATS NAME             has prices, quests and bank copy their folders to FOLDER.backups/NAME
+       taram book NATS DAYS               shows what came in and went out on the last DAYS days, and why
        taram forget-news NATS             throws the news away, for a bank that comes from a backup
 
 MQTT is like 127.0.0.1:1883, with MQTT_USER and MQTT_PASSWORD. NATS is like nats://127.0.0.1:4222, or - for what is in NATS_URL.
@@ -92,11 +93,16 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, skeyti.NoStore() } {
         let a = std.os.args()
         if a.is_empty() { std.sys.Stdio.eprintln(USAGE); return WRONG }
-        if ["ask", "grant", "backup", "forget-news"].any({ x => x == a[0] }) {
+        if ["ask", "grant", "backup", "book", "forget-news"].any({ x => x == a[0] }) {
             let .Some(url) = nats_at(if a.len() > 1 { a[1] } else { "" }) else { return WRONG }
             if a[0] == "ask" && a.len() == 4 && (a[2] == "bank" || a[2] == "world") { return ask_once(url, a[2], a[3]) }
             if a[0] == "grant" && a.len() == 3 { return grant(url, a[2]) }
             if a[0] == "backup" && a.len() == 3 { return backup(url, a[2]) }
+            if a[0] == "book" && a.len() == 3 {
+                let days = std.num.parse_u64(a[2]) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+                if days == 0 || days > DAYS_ASKED { std.sys.Stdio.eprintln("taram: ${a[2]} is not 1 to $DAYS_ASKED days"); return WRONG }
+                return show_book(url, days)
+            }
             if a[0] == "forget-news" && a.len() == 2 { return forget_news(url) }
             std.sys.Stdio.eprintln(USAGE)
             return WRONG

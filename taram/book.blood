@@ -1,0 +1,96 @@
+/// What came into the hands of players and what went out of them, for each day and each reason: made of the news. Pure.
+///
+/// Coins come out of the treasury and the budgets and go back to the treasury. So what came in less what went out is what is in wallets, in
+/// books and on wagers. Goods come out of nothing and end in nothing. What players only hand to each other is not in here.
+namespace taram
+
+/// How many days are kept.
+pub const DAYS: u64 = 366
+/// How many of them fit in one answer.
+pub const DAYS_ASKED: u64 = 31
+
+/// One reason, for one good, or for coins if `good` is empty.
+@derive(Eq, Show, std.Json)
+pub struct Row { pub good: str = "", pub why: str, pub came: u64 = 0, pub went: u64 = 0 }
+
+/// `at` is midnight UTC, in milliseconds since 1970.
+@derive(Eq, Show, std.Json)
+pub struct Day { pub at: u64, pub rows: Vec<Row> = [] }
+
+/// `heard` is the number of the last fact in it. It is written down together with the days, so nothing counts twice. `missed` is how many
+/// facts never came: those from before the stream begins, and those that the stream lost before anybody read them.
+@derive(Eq, Show, std.Json)
+pub struct Book { pub heard: u64 = 0, pub missed: u64 = 0, pub days: Vec<Day> = [] }
+
+fn because(why: str) -> Row { Row { why: why.clone() } }
+
+/// What a fact says about coins and goods that came or went. Most say nothing.
+pub fn Fact.rows(f: Fact) -> Vec<Row> {
+    let out: Vec<Row> = []
+    match f {
+        .Welcomed { coins, .. } => out.push(Row { came: coins, ..because("welcome") }),
+        // Each budget has a line of its own, so that somebody can see which program is too generous.
+        .Rewarded { coins, budget, .. } => out.push(Row { came: coins, ..because(if budget == "" { "reward" } else { "reward $budget" }) }),
+        .Found { good, n, .. } => out.push(Row { good: good.clone(), came: n, ..because("found") }),
+        .Given { good, n, .. } => out.push(Row { good: good.clone(), came: n, ..because("given") }),
+        .Made { goods, takes, fee, .. } => {
+            out.push(Row { went: fee, ..because("made") })
+            for s in takes { out.push(Row { good: s.good.clone(), went: s.n, ..because("made") }) }
+            for s in goods { out.push(Row { good: s.good.clone(), came: s.n, ..because("made") }) }
+        },
+        .Charged { coins, goods, .. } => {
+            out.push(Row { went: coins, ..because("charged") })
+            for s in goods { out.push(Row { good: s.good.clone(), went: s.n, ..because("charged") }) }
+        },
+        .Ended { kept, .. } => out.push(Row { went: kept, ..because("wager") }),
+        _ => (),
+    }
+    out.retain({ r => r.came > 0 || r.went > 0 })
+    out
+}
+
+/// Hears one fact. False if it is in there already.
+pub fn Book.hear(mut b: Book, x: News) -> bool {
+    if x.n <= b.heard { return false }
+    b.missed += x.n - b.heard - 1
+    b.heard = x.n
+    let rows = x.fact.rows()
+    if rows.is_empty() { return true }
+    let i = b.day(x.at - x.at % Span.Day.long())
+    for r in rows {
+        if b.days[i].rows.find_index({ o => o.good == r.good && o.why == r.why }) is .Some(k) {
+            b.days[i].rows[k].came = std.u64.saturating_add(b.days[i].rows[k].came, r.came)
+            b.days[i].rows[k].went = std.u64.saturating_add(b.days[i].rows[k].went, r.went)
+        } else { b.days[i].rows.push(r.clone()) }
+    }
+    while b.days.len() > DAYS { let _oldest = try b.days.remove(0) }
+    true
+}
+
+/// Where the day is that begins at `at`. They are in order, and a clock that went back finds the day where it belongs.
+priv fn Book.day(mut b: Book, at: u64) -> u64 {
+    let i = b.days.len()
+    while i > 0 && b.days[i - 1].at > at { i -= 1 }
+    if i > 0 && b.days[i - 1].at == at { return i - 1 }
+    b.days.insert(i, Day { at }) ?? ()
+    i
+}
+
+/// The last `n` days in which something came or went.
+pub fn Book.last(b: Book, n: u64) -> Book {
+    let from = std.u64.saturating_sub(b.days.len(), n)
+    Book { heard: b.heard, missed: b.missed, days: b.days.slice(from, b.days.len()) }
+}
+
+/// A table for a spreadsheet, with tabs between the columns.
+pub fn Book.table(b: Book) -> str {
+    let out = "day\twhat\twhy\tcame in\twent out\n"
+    for d in b.days {
+        let day = std.time.format_rfc3339(std.time.Timestamp { ns: d.at.to_i64() * 1_000_000 })
+        let rows = d.rows.clone()
+        // Coins first, and then the goods by name.
+        rows.sort_by_key({ r => "${r.good}\t${r.why}" })
+        for r in rows { out = "$out${day[0..10]}\t${if r.good == "" { "coins" } else { r.good.clone() }}\t${r.why}\t${r.came}\t${r.went}\n" }
+    }
+    out
+}

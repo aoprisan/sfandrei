@@ -105,7 +105,7 @@ fehu, a game economy server in Rust, has solved several of the things that taram
 | **6** | **Accounts for programs.** *Done on 31 December.* Before, whoever reached NATS was master of the realm | Scopes for each service | The merchant cannot fund itself or name a race's winner, and `realm` tries it. Requests to the bank shared one subject, so that was split first. Programs can still read each other's answers |
 | **7** | **Keys that can be changed and taken away**, one by one, without making all claims void. *Done on 31 December*, with a number in each key and no digests: see [`DESIGN.md`](taram/DESIGN.md#who-is-who) | fehu cannot rotate a player's key either, so that part is new | A stolen key is dead after one call, and its owner keeps name and coins |
 | **8** | **Find where the bank's time goes**, and only then set a goal. *Done on 31 December, see below* | See below | A profile says what a command spends its time on, and this file has a number to aim at, or the reason why there is none |
-| **9** | **What came in and went out each day**, by reason | Its research puts it next, too | A file or an endpoint with a row for each day and reason, made from the news |
+| **9** | **What came in and went out each day**, by reason. *Done on 31 December*: `taram book`, see its [README](taram/README.md) | Its research puts it next, too | A file or an endpoint with a row for each day and reason, made from the news |
 
 6 and 7 come before anybody opens a gate to strangers.
 

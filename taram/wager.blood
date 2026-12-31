@@ -84,20 +84,21 @@ priv fn Wager.settle(mut w: Wager, id: str, winner: u64, rake: u64, mut out: Vec
     w.winner = .Some(winner)
     let right = w.pools[winner]
     if right == 0 { w.call_off(id, "nobody had ${w.picks[winner].name}", mut out); return }
-    fact(mut out, .Ended { wager: id.clone(), winner: .Some(winner) })
     let lost: u64 = 0
     for p in w.pools { lost += p }
     lost -= right
     let shared = lost - lost * rake / 10_000
     let paid: u64 = 0
+    for s in w.stakes { if s.pick == winner { paid += s.stake * shared / right } }
+    let kept = lost - paid
+    fact(mut out, .Ended { wager: id.clone(), winner: .Some(winner), kept })
     for s in w.stakes {
         // Rounded down, so all of them together never get more than there is.
         let gain = if s.pick == winner { s.stake * shared / right } else { 0 }
         if s.pick == winner { pay(mut out, s, s.stake + gain, "${w.picks[winner].name} won: you get ${s.stake + gain}") } else { pay(mut out, s, 0, "${w.picks[winner].name} won") }
         if s.pick == winner { fact(mut out, .Won { who: s.who.clone(), wager: id.clone(), coins: s.stake + gain }) }
-        paid += gain
     }
-    if lost > paid { post(mut out, TREASURY, .Fee { coins: lost - paid }) }
+    if kept > 0 { post(mut out, TREASURY, .Fee { coins: kept }) }
     w.stage = .Paid
     w.stakes = []
 }

@@ -54,6 +54,20 @@ fn Paper.bet(mut p: Paper, who: str, id: str, pick: u64, stake: u64) { p.tell(wa
 
 fn check_audit(p: Paper) { let a = p.audit(); assert a.wrong == [] }
 
+/// Whether the news alone tells how many coins are out and how many goods there are. What is in the making is told when it is ready.
+fn book_agrees(p: Paper) -> bool {
+    let b = Book {}
+    for x in (Press {}).number(0, p.facts) { let _new = b.hear(x) }
+    let (coins, wood, plank) = (0i64, 0i64, 0i64)
+    for d in b.days { for r in d.rows {
+        let net = r.came.to_i64() - r.went.to_i64()
+        if r.good == "" { coins += net } else if r.good == "wood" { wood += net } else { plank += net }
+    } }
+    for m in p.mail { if m.letter is .Ready { takes, fee, .. } { coins -= fee.to_i64(); wood -= count(takes, "wood").to_i64() } }
+    let a = p.audit()
+    b.missed == 0 && coins == a.held.to_i64() && wood == count(a.goods, "wood").to_i64() && plank == count(a.goods, "plank").to_i64()
+}
+
 test "a name belongs to who came first" {
     let p = paper()
     p.join("ana"); p.tell("p.ana", .Join { claim: "somebody else" })
@@ -214,7 +228,7 @@ test "whatever comes in whatever order, nothing is lost or made up" {
                 10 => p.bet(who, id, t.uint_span(0, 2), n),
                 _ => { p.now += t.uint_span(0, 8).to_i64() * SECOND; p.tell("w.r", .Result { winner: t.uint_span(0, 2) }) },
             }
-            if !p.audit().ok { good = false }
+            if !p.audit().ok || !book_agrees(p) { good = false }
         }
         good
     }
