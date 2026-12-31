@@ -1,6 +1,9 @@
 /// The bank on disk: strigoi's crypt, and who has to be woken next. One command at a time goes in, and every letter that comes of it is
 /// delivered before the next. So the answer is in the wallet when a command returns, and between two commands the audit is exact.
 ///
+/// All letters of a command wait for the disk together, in one sheaf. They are there when [[taram.Vault.say]] returns, and nobody hears of
+/// them before.
+///
 /// `Crypt.vigil` would look at every actor there is after each letter. Here only those are woken who got one.
 namespace taram
 
@@ -63,6 +66,8 @@ pub fn Vault.close(move v: Vault) needs { std.sys.Fs } fails { strigoi.Halt } {
 /// Sends one letter and delivers all that comes of it. `id` counts once for each actor. A program's ids and those of players must begin
 /// differently, or one could use up the other's.
 pub fn Vault.say(mut v: Vault, to: str, id: str, letter: Letter) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    let sheaf = v.crypt.gather()
+    defer v.crypt.bind(move sheaf)?
     let _new = v.crypt.send(to, id, letter)?
     v.ready.push(to.clone())
     v.settle()?
@@ -70,6 +75,8 @@ pub fn Vault.say(mut v: Vault, to: str, id: str, letter: Letter) needs { std.sys
 
 /// Delivers everything that is due.
 pub fn Vault.settle(mut v: Vault) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    let sheaf = v.crypt.gather()
+    defer v.crypt.bind(move sheaf)?
     let now = std.sys.Clock.wall().ns
     for t in v.timers { if t.0 <= now { v.ready.push(t.1.clone()) } }
     v.timers.retain({ t => t.0 > now })
@@ -115,7 +122,11 @@ pub fn Vault.has_news(v: Vault) -> bool { v.unheard }
 
 /// Hands on the facts of `most` letters, oldest first. A letter is over when `tell` says that they have arrived, so after a crash some are
 /// told again, with the same numbers. False if some could not be told: they wait.
+///
+/// That the letters are over reaches the disk at the end, for all of them together. A crash before that only means to tell more again.
 pub fn Vault.tell_news(mut v: Vault, most: u64, tell: (Vec<News>) -> bool) -> bool needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    let sheaf = v.crypt.gather()
+    defer v.crypt.bind(move sheaf)?
     for _i in 0..most {
         if !v.unheard { return true }
         v.unheard = v.crypt.wake(NEWS, Press {}) { _n, s: Press, l: Letter =>

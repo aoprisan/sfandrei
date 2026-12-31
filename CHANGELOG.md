@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **taram's bank is some 1.7 times as fast**, with strigoi 0.8.0: 479 to 567 commands a second in place of 228 to 323, with 32 at once. All letters of a command wait for the disk once, together, and the answer still goes out only after that. No folder has to be converted.
+- A new check, `tools/realm.py answered`: the bank is killed right after it has said yes, and what it said yes to is there.
+
 ## 0.16.0, 31 December 2026
 
 **[taram](taram/README.md) can run for long**: its bank no longer fills the disk and can be backed up while it runs, and each of its programs has an account of its own. sfandrei gets a repair. usturoi, the kitchen, is retired.
