@@ -324,21 +324,7 @@ def killed():
             for j in jobs: j.result()
         r.audit()
         story = ledger(r, crowd)
-        # Everything that anybody ever sent, once more. Nothing may happen a second time.
-        then = {p.name: p.me() for p in crowd}
-        money = r.audit()
-        again = different = 0
-        for p in crowd:
-            for act, body, code, said in p.done[-25:]:
-                if act == "walk" or act == "gather" and code != 200: continue
-                now = p.sure(f"/act/{act}", body, p.key)
-                again += 1
-                if act != "gather" and now[0] not in (code, 200, 409, 410): different += 1
-        quiet(r, crowd)
-        for p in crowd:
-            a, b = then[p.name], p.me()
-            assert (a["coins"], sorted_goods(a), a["making"]) == (b["coins"], sorted_goods(b), b["making"]), (p.name, a, b)
-        assert different == 0 and r.audit() == money
+        again = once_more(r, crowd)
         n = sum(len(p.done) for p in crowd)
         kinds = {a for p in crowd for a, _, c, _ in p.done if c < 300}
         assert kinds >= {"walk", "gather", "buy", "sell", "make", "bet", "pay"}, kinds
@@ -346,11 +332,38 @@ def killed():
         return f"{len(dead)} deaths ({', '.join(f'{dead.count(x)} {x}' for x in sorted(set(dead)))}), {n} commands of {len(crowd)} players, {again} of them sent again: not a coin and not a plank too many or too few. {story}"
 
 
+def once_more(r, crowd):
+    """Sends the last things that everybody sent once more. Nothing may happen a second time."""
+    then = {p.name: p.me() for p in crowd}
+    money = r.audit()
+    again = different = 0
+    for p in crowd:
+        for act, body, code, said in p.done[-25:]:
+            if act == "walk" or act == "gather" and code != 200: continue
+            now = p.sure(f"/act/{act}", body, p.key)
+            again += 1
+            if act != "gather" and now[0] not in (code, 200, 409, 410): different += 1
+    quiet(r, crowd)
+    for p in crowd:
+        a, b = then[p.name], p.me()
+        assert (a["coins"], sorted_goods(a), a["making"]) == (b["coins"], sorted_goods(b), b["making"]), (p.name, a, b)
+    assert different == 0, f"{different} commands got another answer the second time"
+    now = r.audit()
+    assert now == money, (money, now)
+    return again
+
+
 def ledger(r, crowd):
     """The news alone has to tell the same story as the wallets."""
     for name in ("derby", "merchant"):
         r.alive[name].terminate()
         r.alive[name].wait(10)
+    # A race without its derby would give the stakes back after two minutes, in the middle of the count. So somebody says how it ended.
+    def over():
+        waits = [w["id"] for w in r.http("/wagers")[1] if w["stage"] == "Open"]
+        for id in waits: r.ask("bank", {"Result": {"id": id, "winner": 0}})
+        return not waits
+    r.until(over, "the end of the races", 20)
     # All stone out of the book. Not through the gate, which would take its time.
     line = Line(r.nats, "in.*")
     back = [(p.name, body["id"]) for p in crowd for act, body, _, _ in p.done if act in ("buy", "sell") and body["good"] == "stone"]
@@ -369,6 +382,10 @@ def ledger(r, crowd):
         stone = sum(f["n"] for k in ("Found", "Given") for f in by(k) if f["who"] == p.name and f["good"] == "stone")
         stone += sum(f["n"] * ((f["buyer"] == p.name) - (f["seller"] == p.name)) for f in by("Sold") if f["good"] == "stone")
         assert p.goods().get("stone", 0) == stone, (p.name, p.goods(), stone)
+    # What somebody was told that they have picked is in the bank. It may be more: a yes can get lost, and then there is nothing left.
+    for p in crowd:
+        told, came = sum(a == "gather" and c == 200 and said["goods"][0]["good"] == "wood" for a, _, c, said in p.done), sum(f["who"] == p.name and f["good"] == "wood" for f in by("Found"))
+        assert came >= told, f"{p.name} was told of {told} finds, and {came} came to the bank"
     # Each payment that was answered with a yes happened once, and no other.
     paid = sorted((f["who"], f["id"], f["to"], f["coins"]) for f in by("Paid"))
     assert paid and paid == sorted((p.name, b["id"], b["to"], b["coins"]) for p in crowd for a, b, c, _ in p.done if a == "pay" and c == 200), paid

@@ -14,9 +14,10 @@ It is a sample on a pre-alpha language. **Coins are play money**: nothing here b
 just play     # the browser game at http://127.0.0.1:8081/
 just show     # everything with three pretend players, a merchant, quests and a price history, and what to type to join them
 just realm    # the same with crashes, checked by a script, in about a minute
+just storm    # random deaths for 45 seconds, or as many as you say
 ```
 
-All three need `mosquitto` with its clients and `nats-server`. `taram` without arguments says how to start each part by hand.
+All four need `mosquitto` with its clients and `nats-server`. `taram` without arguments says how to start each part by hand.
 
 `just play` starts a temporary Meadow world. Select the tree, wait for the pawn to arrive, then gather wood. Two wood and one coin make three planks. The board shows 25 destinations near home. Market buttons place single-unit wood orders at the displayed price. Unfilled orders can stay on the book.
 
@@ -163,6 +164,10 @@ players ─HTTP─▶ gate ─NATS─▶ world ──JetStream──▶ bank
 - Strangers who take the MQTT names of bank and world, or a player who sends commands as fast as they can, stop nobody else.
 - 20 kinds of nonsense and wrong keys are refused by name, nobody dies of them, and of many newcomers at once only some are let in.
 
+`just storm` has no script. While 24 players do whatever they like, it kills, freezes and stops all seven programs, their fathers and both servers at random, and half of it is for the bank, most often in the middle of a pile of work. After most strikes the bank has to add up, at the first answer. In the calm at the end, and every ten minutes in a long storm, everything is counted as in `just realm`, each gift and each find must have arrived exactly once, and a new realm begins. CI has 45 seconds of it and every night an hour. If it fails it prints its seed: `just storm 45 SEED` gives a similar storm. **It warns that the bank's folder is over 100 MB, and in a long storm that is so**: see below.
+
+Three guarantees were taken out one at a time to see it fail: that a new life delivers the letters that were on their way, that a find is confirmed only after it is on disk, and that a find that comes twice counts once.
+
 `blood test` has the same rules without the processes: random commands with a count after every step, and random crossings of borders with crashes in between.
 
 Money rules that a player may want to know: you can give away only what you have beyond the coins that you got for coming, and those you can only spend. A payment is final. An offer is paid when it is made, and never fails later. A buyer pays the price of the offer that was there first, and gets the rest back. Nobody can trade with themselves. When a side of a book is full with 200 offers, the worst gives way to a better one, and its owner gets everything back. All stakes of a wager are one pool: who was right gets the stake back and shares what the others lost, less the part of the treasury (5% in the meadow). So the house cannot lose, and a winner never gets less than the stake.
@@ -174,7 +179,7 @@ Money rules that a player may want to know: you can give away only what you have
 - **No TLS.** The gate listens on 127.0.0.1 only. Something in front of it has to do that, and to limit single addresses.
 - **A key cannot be changed or taken away**, except all of them at once with a new secret. A new secret also makes all claims void, so everybody would lose their name.
 - **Somebody can come as many players.** All newcomers together are held to 2 a second, and what they get for a welcome comes out of a treasury that ends. They cannot pay it to one of them, but they can buy worthless things from that one at a high price, if nobody else offers the same for less, or lose bets to them. And what quests and merchants give them is theirs, so it can be paid on. A game that minds sets `welcome` to 0 and keeps such rewards small.
-- **The bank's folder grows**, by 3 to 7 KB for each command that is written down. Ids are forgotten after a week, old wagers and players never, and nobody measured what the folder comes to in the end.
+- **The bank's folder grows, and faster the longer it runs**: 31 MB after 6,700 commands, and 5.4 GB after 203,000. Nearly all of it is garbage that nobody collects yet, and the [roadmap](../ROADMAP.md) says what is planned. Ids are forgotten after a week, old wagers and players never.
 - **Many false players can still be a nuisance.** They can fill a wager, which takes 500 bets, and crowd the place where newcomers begin, which takes 500 bodies. It costs them stakes, and gives them nothing.
 - **Where everybody stands is worth less than money**: it is written every 2 seconds, and what a patch had left can be up to that old after a crash.
 - **A place counts only for players.** Programs speak to the bank directly, so a merchant trades from nowhere. And only the moment of the command counts: an offer stays in the book when its owner walks away.
@@ -207,7 +212,7 @@ A wager with 3000 bets is paid out in about 0.2 seconds, and nobody else is serv
 
 - Pure: `game.blood` (the game file), `letters.blood` (what actors of the bank say to each other), `wallet.blood`, `market.blood`, `wager.blood`, `budget.blood`, `audit.blood`; `news.blood` (what happened); `region.blood` and `atlas.blood` (the map), `sight.blood` (who comes and goes); `words.blood` (what goes over NATS), `shown.blood` (over MQTT); `race.blood` (rules of the races); `stall.blood` (the merchant's prices); `quest.blood` (what counts for a quest); `price.blood` (the bars of the price history).
 - `vault.blood`: the bank on disk. `bank.blood`, `world.blood`, `gate.blood`, `derby.blood`, `merchant.blood`, `quests.blood`, `prices.blood`: the programs. `herald.blood`: MQTT, with `outbox.blood` from sfandrei. `father.blood`: starts each program, and again when it dies or hangs. `pulse.blood`: who of its loops still works, asked before every beat.
-- `tools/realm.py`: the checks. `tools/show.py`: the realm to look at. `tools/load.py`: how much the bank can take. `model/train.py` makes the model and LightGBM's own answers; do not edit those by hand.
+- `tools/realm.py`: the checks. `tools/storm.py`: random deaths. `tools/show.py`: the realm to look at. `tools/load.py`: how much the bank can take. `model/train.py` makes the model and LightGBM's own answers; do not edit those by hand.
 - [`DESIGN.md`](DESIGN.md): why it is built like this.
 
 It is a package of its own, with its own `package.lock`, so sfandrei does not depend on anything here.

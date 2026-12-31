@@ -28,7 +28,7 @@ All suites ran on 31 December on one machine with 4 cores, at 0.15.0, and all pa
 
 ### The fault: the bank never gives disk back
 
-The README of taram says 3 to 7 KB for each command, measured over a few seconds. Over a longer time it is far more. 500 players, 32 commands at once, a release build:
+The README of taram said 3 to 7 KB for each command, measured over a few seconds. Over a longer time it is far more. 500 players, 32 commands at once, a release build:
 
 | Commands | Folder | A new life opens after |
 |---:|---:|---:|
@@ -77,6 +77,7 @@ The first commands cost less than 5 KB each, and from about 25,000 on each adds 
 
 **2. A storm for taram**
 - An hour of random deaths every night, as the plant has, and a short one in CI. After each death the audit, and at the end a limit on the size of the folder. `just realm` kills only by its script, and is too short to see a disk fill up.
+- *Written on 31 December*, as `taram/tools/storm.py`: 45 seconds in CI and an hour every night. A realm of ten minutes and 54,000 commands left 318 MB. Its first scheduled night comes once it is on `main`.
 - *Done when* it runs on its schedule, the audit is right after each death, and it warns that the folder is too big. Step 4 turns that warning into a failure.
 
 **3. Backup and restore of the bank**, while it runs

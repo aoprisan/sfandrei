@@ -6,6 +6,7 @@
 
 - **Its code is at the tag `v0.15.0`**, and builds from there. What its trials found is in [ADR 0013](docs/adr/0013-what-the-kitchen-taught.md).
 - **The admin pages in `operator/` are for the plant only.** `SERVICE` is no longer read. Whoever runs a kitchen of 0.15.0 needs the pages of 0.15.0 as well.
+- **`just storm` in taram**: random deaths of its programs and servers while a crowd plays, 45 seconds in CI and an hour every night. It warns when the bank's folder is over 100 MB, which it is after some minutes, and that is not repaired yet.
 - **[A roadmap](ROADMAP.md)** says what comes next.
 
 Nothing has to be converted.

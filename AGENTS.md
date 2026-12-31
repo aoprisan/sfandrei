@@ -28,7 +28,7 @@ For changes beyond pure logic, run `just night` for end-to-end testing and `just
 
 Run package checks from the affected directory.
 
-- In `taram/`, run `just ci` and `just realm`.
+- In `taram/`, run `just ci`, `just realm`, and `just storm 45`.
 - For the admin pages in `operator/` and `taram/web/`, run `just admin` from the root.
 
 ## Commits and Pull Requests

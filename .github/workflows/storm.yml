@@ -52,3 +52,45 @@ jobs:
       - name: Keep the log of a storm that failed
         if: failure()
         run: tail -n 3000 "$RUNNER_TEMP/sfandrei.log"
+
+  taram:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      # Keep the version the same as `toolchain` in package.blood, and change the checksum with it.
+      BLOOD_VERSION: 0.0.28
+      INSTALLER_SHA256: 29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251
+      NATS_VERSION: 2.10.22
+      NATS_SHA256: db0b3ccbe4cbdd3872ae7486ec4f6b0f85824632a0789f4da2e0a8518390483e
+    defaults:
+      run:
+        working-directory: taram
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Blood
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh"
+          echo "$INSTALLER_SHA256  $RUNNER_TEMP/install.sh" | sha256sum --check
+          sh "$RUNNER_TEMP/install.sh" --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
+      - run: sudo apt-get update && sudo apt-get install -y mosquitto mosquitto-clients
+      - name: Install the NATS server
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/nats.tar.gz" "https://github.com/nats-io/nats-server/releases/download/v$NATS_VERSION/nats-server-v$NATS_VERSION-linux-amd64.tar.gz"
+          echo "$NATS_SHA256  $RUNNER_TEMP/nats.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/nats.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/nats-server-v$NATS_VERSION-linux-amd64" >> "$GITHUB_PATH"
+      - run: tools/storm.py "$STORM_SECONDS" $STORM_SEED
+        env:
+          KEEP: ${{ runner.temp }}/realms
+          STORM_SECONDS: ${{ inputs.seconds || '3600' }}
+          STORM_SEED: ${{ inputs.seed }}
+      - name: Keep the logs of a realm that failed
+        if: failure()
+        run: |
+          for log in "$RUNNER_TEMP"/realms/*/*.log; do
+            if [ -f "$log" ]; then echo "--- $log"; tail -n 400 "$log"; fi
+          done
