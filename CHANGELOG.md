@@ -1,27 +1,38 @@
 # Changelog
 
-## Unreleased
+## 0.16.0, 31 December 2026
 
-**usturoi, the kitchen, is retired.** sfandrei does the same as in 0.15.0, and taram got a backup and accounts for its programs.
+**[taram](taram/README.md) can run for long**: its bank no longer fills the disk and can be backed up while it runs, and each of its programs has an account of its own. sfandrei gets a repair. usturoi, the kitchen, is retired.
 
-- **Its code is at the tag `v0.15.0`**, and builds from there. What its trials found is in [ADR 0013](docs/adr/0013-what-the-kitchen-taught.md).
-- **The admin pages in `operator/` are for the plant only.** `SERVICE` is no longer read. Whoever runs a kitchen of 0.15.0 needs the pages of 0.15.0 as well.
-- **`just storm` in taram**: random deaths of its programs and servers while a crowd plays, 45 seconds in CI and an hour every night. It fails if the bank's folder has more than 100 MB at the end.
-- **The bank's folder no longer grows without end**, with strigoi 0.7.3: 18 MB after 200,000 commands, where it had 5.4 GB. A folder from before shrinks while the bank works. `tools/load.py long` in taram measures it.
-- **The bank of taram is up to half as fast again**, with strigoi 0.7.4: some 280 commands a second in place of 190, with 32 at once. The [roadmap](ROADMAP.md) says where the rest of the time goes.
+**Before you upgrade**
+
+- **Bring all programs of taram to this version together.** Requests have other subjects: `taram.bank.give.quests` and not `taram.bank`, see `taram/rights.blood`. A program of your own has to use the new ones, and `taram ask` finds them by itself.
+- **Do not go back to an earlier version of taram afterwards.** It forgets which keys have ended.
+- No folder has to be converted. A realm and a plant of 0.15.0 were killed in the middle of their work and went on with this version. Keys and budgets from before stay good.
+- **A password for NATS goes only to a server on this machine**, because taram speaks without TLS. If the address has a password and another machine in it, taram does not start.
+
+**In taram**
+
+- **The bank's folder no longer grows without end**, with strigoi 0.7.4: 25 MB after 200,000 commands and never more than 44, where it had 5.4 GB. A folder from before shrinks while the bank works. `tools/load.py long` measures it.
+- **The bank is up to half as fast again**: some 280 commands a second in place of 190, with 32 at once. The [roadmap](ROADMAP.md) says where the rest of the time goes.
 - **`taram backup NATS NAME`** copies the folders of prices, quests and bank while they run, which holds up the bank for some 15 ms, whatever its size. `taram forget-news NATS` is for the way back, and the [README](taram/README.md#backup-and-the-way-back) says how.
-- **[The book](taram/README.md)**: `taram book NATS DAYS` shows what came in and went out on each day, in coins and goods, and why. `taram prices` keeps it, and with a folder from before it begins with the news that the stream still has. The news has a new kind of fact, `Welcomed`, and `Made` and `Ended` say more.
-- **[Accounts](taram/README.md#accounts) for the programs of taram**, in `taram/tools/nats.conf`. A merchant that somebody has broken into can spend its own budget and nothing more.
-- **Merchant and quests no longer fill their own budget.** The owner does, once, with `taram grant NATS FILE`, and they wait for it. In a realm from before, they have it already.
-- **Requests have other subjects**: `taram.bank.give.quests` and not `taram.bank`, see `taram/rights.blood`. So bring all programs of taram to this version together. A program of your own has to use the new ones, and `taram ask` finds them by itself.
-- **Players can end a key that somebody has stolen**, with `POST /key`, and keep name and coins. Keys from before stay good. Do not go back to an earlier version of taram afterwards: it forgets which keys have ended.
-- **taram refuses to send a password for NATS to another machine**, because it speaks without TLS.
+- **`taram book NATS DAYS`** shows what came in and went out on each day, in coins and goods, and why. `taram prices` keeps this book. In a folder from before it begins with the news that the stream still has, and those say nothing of welcomes, fees and what recipes took.
+- **The news says more**: a new kind of fact, `Welcomed`, and more in `Made` and `Ended`.
+- **[Accounts](taram/README.md#accounts) for the programs**, in `taram/tools/nats.conf`. A merchant that somebody has broken into can spend its own budget and nothing more.
+- **Merchant and quests no longer fill their own budget.** The owner does, once, with `taram grant NATS FILE`, and they wait for it.
+- **Players can end a key that somebody has stolen**, with `POST /key`, and keep name and coins.
+- **`just storm`**: random deaths of its programs and servers while a crowd plays, 45 seconds in CI and an hour every night.
+
+**In sfandrei**
+
 - **A state that the MQTT server never takes no longer holds up the others.** With a server that takes only small packets, `watch` fell silent at its first forecast, without a word. Now it says which one it cannot send, and goes on.
 - **When a program cannot start, it says why**, and `panel` names the file of the page that it cannot read.
-- **vircolac 0.16.5** in both applications: it waits before it asks a NATS server again that refuses or throws us out.
-- **[A roadmap](ROADMAP.md)** says what comes next.
+- strigoi 0.7.4 and vircolac 0.16.5, in both applications. vircolac waits before it asks a NATS server again that refuses or throws us out.
 
-No folder has to be converted.
+**What is gone**
+
+- **usturoi.** Its code is at the tag `v0.15.0`, and builds from there. What its trials found is in [ADR 0013](docs/adr/0013-what-the-kitchen-taught.md).
+- **The admin pages in `operator/` are for the plant only**, and `SERVICE` is no longer read. Whoever runs a kitchen of 0.15.0 needs the pages of 0.15.0 as well.
 
 ## 0.15.0, 30 December 2026
 

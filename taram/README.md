@@ -173,7 +173,7 @@ day         what   why             came in  went out
 - There are tabs between the columns, so a spreadsheet can read it. `book.json` in the folder of `prices` has the last 366 days.
 - **Coins come out of the treasury and the budgets**: `welcome`, `reward`, which is the owner's, and `reward NAME` for each budget. They go back by `made`, the fees of recipes, `charged`, and `wager`, the part of the treasury. Goods come out of nothing: `found`, `given` and `made`. They end when something is `made` of them, or `charged`.
 - What players hand to each other is not in it, so buying and selling is not either. A merchant counts as a player, and its first coins are `reward merchant`.
-- **Came in less went out is what is out there now**, if the book has heard all news: `held` and `goods` in the `Audit`. If it has not, `taram book` says how many facts are missing.
+- **Came in less went out is what is out there now**, if the book has heard all news: `held` and `goods` in the `Audit`. If it has not, `taram book` says how many facts are missing. News of a bank before 0.16.0 does not tell welcomes, fees and what recipes took, so days before the upgrade are not complete, and nothing in the table says so.
 - A recipe counts when its goods are ready, with what it took. Days begin at midnight UTC.
 
 ## The programs
@@ -262,7 +262,7 @@ Money rules that a player may want to know: you can give away only what you have
 - **A claim cannot be changed**, and neither can the gate's secret: a new one would end all keys and make all claims void, so everybody would lose their name. Whoever knows the claim has the account.
 - **With several gates, one that has not changed a key itself may still let it walk, gather and look at quests** for up to 2 seconds. Nothing leaves the account that way. Trade and payments stop at once at every gate.
 - **Somebody can come as many players.** All newcomers together are held to 2 a second, and what they get for a welcome comes out of a treasury that ends. They cannot pay it to one of them, but they can buy worthless things from that one at a high price, if nobody else offers the same for less, or lose bets to them. And what quests and merchants give them is theirs, so it can be paid on. A game that minds sets `welcome` to 0 and keeps such rewards small.
-- **The bank keeps every wager and every player for good.** What they replace takes no room for long: after 200,000 commands of 500 players the folder had 18 MB, and never more than 44. Ids are forgotten after a week, old wagers and players never.
+- **The bank keeps every wager and every player for good.** What they replace takes no room for long: after 200,000 commands of 500 players the folder had 25 MB, and never more than 44. Ids are forgotten after a week, old wagers and players never.
 - **Many false players can still be a nuisance.** They can fill a wager, which takes 500 bets, and crowd the place where newcomers begin, which takes 500 bodies. It costs them stakes, and gives them nothing.
 - **Where everybody stands is worth less than money**: it is written every 2 seconds, and what a patch had left can be up to that old after a crash.
 - **A place counts only for players.** Programs speak to the bank directly, so a merchant trades from nowhere. And only the moment of the command counts: an offer stays in the book when its owner walks away.
