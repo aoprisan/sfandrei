@@ -104,7 +104,7 @@ fehu, a game economy server in Rust, has solved several of the things that taram
 |---|---|---|---|
 | **6** | **Accounts for programs.** *Done on 31 December.* Before, whoever reached NATS was master of the realm | Scopes for each service | The merchant cannot fund itself or name a race's winner, and `realm` tries it. Requests to the bank shared one subject, so that was split first. Programs can still read each other's answers |
 | **7** | **Keys that can be changed and taken away**, one by one, without making all claims void. *Done on 31 December*, with a number in each key and no digests: see [`DESIGN.md`](taram/DESIGN.md#who-is-who) | fehu cannot rotate a player's key either, so that part is new | A stolen key is dead after one call, and its owner keeps name and coins |
-| **8** | **Find where the bank's time goes**, and only then set a goal. *Found on 31 December, see below.* The first repair waits for strigoi 0.7.4 | See below | A profile says what a command spends its time on, and this file has a number to aim at, or the reason why there is none |
+| **8** | **Find where the bank's time goes**, and only then set a goal. *Done on 31 December, see below* | See below | A profile says what a command spends its time on, and this file has a number to aim at, or the reason why there is none |
 | **9** | **What came in and went out each day**, by reason | Its research puts it next, too | A file or an endpoint with a row for each day and reason, made from the news |
 
 6 and 7 come before anybody opens a gate to strangers.
@@ -118,8 +118,8 @@ fehu, a game economy server in Rust, has solved several of the things that taram
 | Everything else | 1.0 ms | Rules, JSON, NATS and the news |
 
 - **The suspect was innocent.** Writing the whole state of an actor as JSON hardly shows. So receipts and offers under keys of their own would bring little.
-- **The first repair is made**, in a branch of strigoi for 0.7.4: the search goes on where the last one ended. With it `load.py` has some 350 commands a second in place of 220.
-- **The goal is 600 a second** with 32 at once. Without any flush it would be some 960, measured with a flush that does nothing, so that is the wall. With 2 flushes for each command it would be some 700, by arithmetic. So the next step is one flush for all letters of a command. No answer may go out before it, and that needs something new in strigoi: several letters in one write.
+- **The first repair is made**, with strigoi 0.7.4: the search goes on where the last one ended. In three runs of `load.py` in turns, with 32 at once, the bank did some 280 commands a second in place of 190.
+- **The goal is twice as many as with 0.7.4**, with 32 at once and on the same day. Without any flush there were some 960 a second where 0.7.4 had 340, measured with a flush that does nothing, so three times is the wall. With 2 flushes for each command it would be about twice, by arithmetic. So the next step is one flush for all letters of a command. No answer may go out before it, and that needs something new in strigoi: several letters in one write.
 - fehu's way, one flush for many commands, would come after that. It brings more, but then a command has to wait for others.
 
 ## Later

@@ -118,10 +118,10 @@ Lock {
     LockedDep {
       name: "strigoi"
       url: "https://github.com/aoprisan/strigoi.git"
-      version: "0.7.3"
-      ref: "refs/tags/v0.7.3"
-      commit: "34d04932b5a556eb7eaf0a138db42e92fb900f66"
-      hash: "blake3:c6c8dfda2471a99c06ba73ec4a66190a8d71feddec6c1b0249d16ca7434704b8"
+      version: "0.7.4"
+      ref: "refs/tags/v0.7.4"
+      commit: "93de3e9fa665b317de69388c709f2a988d35697f"
+      hash: "blake3:bbb7a43c95dabad13d9be1ada51258afece3ad8d9d19c6a4c055b9ffeed8ac51"
       path: "lib"
       deps: ["kv"]
       caps: [.Clock, .Fs, .Random]

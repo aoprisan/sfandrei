@@ -254,15 +254,17 @@ Money rules that a player may want to know: you can give away only what you have
 
 ## How much one bank can take
 
-Measured with `just load` on a shared virtual machine with 4 cores, where an fsync takes about 0.1 ms: 500 players who trade, make and take back, sent straight to the bank. Release build, 4 seconds each, three runs of 0.9.0 and two of 0.8.0 in turns.
+Measured with `just load` on a shared virtual machine with 4 cores, where an fsync takes 0.1 to 0.2 ms: 500 players who trade, make and take back, sent straight to the bank. Release build, 5 seconds each, three runs with each strigoi in turns.
 
-| Commands on their way at once | 0.8.0, without news | 0.9.0 |
+| Commands on their way at once | strigoi 0.7.3 | strigoi 0.7.4 |
 |---|---|---|
-| 1 | 569 to 576 a second | 423 to 476 a second, half within about 2 ms |
-| 8 | 417 to 443 | 296 to 346, half within 22 to 27 ms |
-| 32 | 393 to 472 | 245 to 281, half within 110 to 130 ms |
+| 1 | 279 to 312 a second | 347 to 388 a second, half within about 2.5 ms |
+| 8 | 234 to 261 | 336 to 354, half within about 23 ms |
+| 32 | 175 to 210 | 271 to 288, half within 110 to 118 ms |
 
-So the news costs a sixth to nearly a half, and most of that is one more write for each of its letters. The player has the answer before that. By these numbers, a bank would be busy with some 1200 players who each do something every 5 seconds. That is arithmetic, not a test: gate and world were not part of it, and another disk gives other numbers.
+The same machine was up to a third faster on other days, so only numbers of one day can be compared. By these, a bank would be busy with some 1400 players who each do something every 5 seconds. That is arithmetic, not a test: gate and world were not part of it, and another disk gives other numbers.
+
+Most of the time goes into flushes, some 12 for each command. The [roadmap](../ROADMAP.md) says what may be done about it.
 
 The quests read about 1200 facts a second, measured on another day with the news that this test leaves behind. The bank made no more than some 400 commands a second then, so they keep up. The price history read about 4900 sales a second, measured once with 0.13.0.
 
