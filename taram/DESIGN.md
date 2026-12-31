@@ -99,7 +99,7 @@ Players and programs speak to the bank in the same words, and only some of them 
 
 ## The gate's limit is fixed
 
-usturoi found no gain in a limit that follows latency. Here nobody tried, so it is the simpler one. Places are kept for money, because a player who cannot walk waits, and one whose bet does not come through before the close is wronged.
+A kitchen that was tried on these libraries found no gain in a limit that follows latency ([ADR 0013](../docs/adr/0013-what-the-kitchen-taught.md), one run each). Here nobody tried, so it is the simpler one. Places are kept for money, because a player who cannot walk waits, and one whose bet does not come through before the close is wronged.
 
 ## Places
 

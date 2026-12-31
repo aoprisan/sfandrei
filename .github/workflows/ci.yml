@@ -45,15 +45,6 @@ jobs:
           QUIET=1 tools/night.sh
       - name: A short storm
         run: tools/storm.py 45
-      - name: The trials of usturoi
-        working-directory: usturoi
-        run: |
-          blood pkg fetch
-          blood check --all-errors
-          blood test
-          blood lint
-          tools/orders.py
-          tools/trials.py
       - name: The admin pages
         run: |
           cmp operator/flows.blood taram/web/flows.blood

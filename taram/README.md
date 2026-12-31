@@ -1,6 +1,6 @@
 # taram
 
-A backend for open-world games: a map that many players share, goods that grow and can be made, a market, and wagers. The third application on the same eight libraries as [sfandrei](../README.md), after [usturoi](../usturoi/README.md).
+A backend for open-world games: a map that many players share, goods that grow and can be made, a market, and wagers. The second application on the same eight libraries as [sfandrei](../README.md).
 
 The name: *tărâm*, the other realm, where people in Romanian fairy tales end up when they go down the wrong well.
 
@@ -206,7 +206,7 @@ A wager with 3000 bets is paid out in about 0.2 seconds, and nobody else is serv
 ## Files
 
 - Pure: `game.blood` (the game file), `letters.blood` (what actors of the bank say to each other), `wallet.blood`, `market.blood`, `wager.blood`, `budget.blood`, `audit.blood`; `news.blood` (what happened); `region.blood` and `atlas.blood` (the map), `sight.blood` (who comes and goes); `words.blood` (what goes over NATS), `shown.blood` (over MQTT); `race.blood` (rules of the races); `stall.blood` (the merchant's prices); `quest.blood` (what counts for a quest); `price.blood` (the bars of the price history).
-- `vault.blood`: the bank on disk. `bank.blood`, `world.blood`, `gate.blood`, `derby.blood`, `merchant.blood`, `quests.blood`, `prices.blood`: the programs. `herald.blood`: MQTT, with `outbox.blood` from sfandrei. `father.blood` and `pulse.blood`: as in usturoi.
+- `vault.blood`: the bank on disk. `bank.blood`, `world.blood`, `gate.blood`, `derby.blood`, `merchant.blood`, `quests.blood`, `prices.blood`: the programs. `herald.blood`: MQTT, with `outbox.blood` from sfandrei. `father.blood`: starts each program, and again when it dies or hangs. `pulse.blood`: who of its loops still works, asked before every beat.
 - `tools/realm.py`: the checks. `tools/show.py`: the realm to look at. `tools/load.py`: how much the bank can take. `model/train.py` makes the model and LightGBM's own answers; do not edit those by hand.
 - [`DESIGN.md`](DESIGN.md): why it is built like this.
 

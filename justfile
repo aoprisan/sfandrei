@@ -30,7 +30,7 @@ show:
 storm *args:
     tools/storm.py {{args}}
 
-# The admin pages of all three apps: `operator/` and `taram/web/`. Both have the same `flows.blood`, and the one in `operator/` counts
+# The admin pages of both apps: `operator/` and `taram/web/`. Both have the same `flows.blood`, and the one in `operator/` counts
 admin:
     cp operator/flows.blood taram/web/flows.blood
     cd operator && blood pkg fetch && blood check --all-errors && blood test && blood lint

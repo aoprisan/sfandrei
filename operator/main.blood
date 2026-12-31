@@ -5,9 +5,9 @@ pub struct Choice { name: str, word: str, run: str = "", since: i64 = 0 }
 
 @derive(Default)
 pub struct Page {
-    ready: bool, kitchen: bool, path: str, key: str, reading: bool, sending: bool, stale: bool,
-    plant: Option<Plant>, rail: Option<Rail>, moves: Vec<Movement>, day: Option<Day>,
-    health: Health, samples: Vec<Sample>, events: Vec<Change>, query: str, focus: str,
+    ready: bool, path: str, key: str, reading: bool, sending: bool, stale: bool,
+    plant: Option<Plant>, moves: Vec<Movement>, day: Option<Day>,
+    health: Health, samples: Vec<Sample>, query: str, focus: str,
     choice: Option<Choice>, note: str,
     depths: Vec<Depth>, last: u64, counts: Vec<Count>, tally: flows.Tally
 }
@@ -22,10 +22,9 @@ pub enum Msg {
     Cancel
     Weather
     Connect
-    Mode { kitchen: bool }
+    Ready
     Read { key: str, flow: bool }
     State { plant: Plant, moves: Vec<Movement>, depths: Vec<Depth> = [], health: Health, ms: u64 }
-    Kitchen { rail: Rail, ms: u64 }
     Predict { key: str, site: u64, temp: i64, cloud: i64 }
     Forecast { day: Day }
     Send { key: str, choice: Choice }
@@ -36,15 +35,6 @@ pub enum Msg {
 
 fn valid(m: Page, c: Choice) -> bool {
     if m.key == "" || m.stale || m.sending { return false }
-    if m.rail is .Some(r) {
-        if c.word != "Again" && c.word != "Ready" && c.word != "Off" { return false }
-        for t in r.tickets {
-            if t.served != 0 || t.off != 0 { continue }
-            for b in t.bars {
-                if c.name == b.job && (b.stage == "lost" || b.stage == "in doubt") { return true }
-            }
-        }
-    }
     if m.plant is .Some(p) {
         if p.room != "" || !p.mqtt { return false }
         for s in p.sites {
@@ -63,7 +53,7 @@ fn valid(m: Page, c: Choice) -> bool {
 fn refresh(mut m: Page, mut fx: dreyri.Effects<Msg>) {
     if m.reading { return }
     if !m.ready { fx.ask(Msg.Connect, Msg.Unavailable) }
-    else if m.kitchen || m.key != "" {
+    else if m.key != "" {
         fx.ask(Msg.Read { key: m.key.clone(), flow: m.path == "/flow" || m.path.starts_with("/admin") }, Msg.Unavailable)
     } else { return }
     m.reading = true
@@ -80,7 +70,7 @@ fn credential(s: str) -> str {
 }
 
 impl dreyri.Live<Msg> for Page {
-    fn title(m: Page) -> str { if m.kitchen { "Usturoi · Kitchen rail" } else { "Sfandrei · Control room" } }
+    fn title(m: Page) -> str { "Sfandrei · Control room" }
     fn style(_m: Page) -> str { "$CSS${flows.CSS}" }
     fn accepts(_m: Page, msg: Msg) -> bool {
         msg is .Search || msg is .Focus || msg is .Unlock || msg is .Choose || msg is .Confirm || msg is .Cancel || msg is .Weather
@@ -100,7 +90,7 @@ impl dreyri.Live<Msg> for Page {
     }
     fn update(mut m: Page, msg: Msg, input: dreyri.Input, mut fx: dreyri.Effects<Msg>) {
         match msg {
-            .Mode(kitchen) => { m.ready = true; m.kitchen = kitchen; m.reading = false; refresh(mut m, mut fx) }
+            .Ready => { m.ready = true; m.reading = false; refresh(mut m, mut fx) }
             .Search => {
                 let q = input.get("query").trim()
                 if q.len() <= 240 { m.query = q.clone() }
@@ -121,7 +111,6 @@ impl dreyri.Live<Msg> for Page {
                 m.counts = []
                 m.tally = Default.default()
                 m.samples = []
-                m.events = []
                 m.health = Default.default()
                 m.day = .None
                 m.choice = .None
@@ -136,14 +125,6 @@ impl dreyri.Live<Msg> for Page {
                 m.moves = moves.clone()
                 m.depths = depths.clone()
                 count_moves(mut m, moves)
-                if m.path == "/admin/flows" { m.tally.look(ways(m)) }
-                m.reading = false
-                m.stale = false
-            }
-            .Kitchen { rail, ms } => {
-                kitchen_sample(mut m, rail, ms)
-                count_rail(mut m, rail)
-                m.rail = .Some(rail.clone())
                 if m.path == "/admin/flows" { m.tally.look(ways(m)) }
                 m.reading = false
                 m.stale = false
@@ -199,11 +180,10 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
             std.sys.Stdio.eprintln("Set distinct API_PORT and WEB_PORT values from 1 to 65535.")
             return
         }
-        let kitchen = (std.sys.Env.var("SERVICE") ?? "") == "usturoi"
         let lane = dreyri.Lane.new()
         defer lane.release()
         scope {
-            let worker = fork { provide { Backend("$api", kitchen) } { lane.run() } }
+            let worker = fork { provide { Backend("$api") } { lane.run() } }
             defer std.tasks.Task.join_ok(move worker)
             defer lane.close()
             std.sys.Stdio.eprintln("Dreyri · http://127.0.0.1:$port/")

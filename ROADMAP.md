@@ -4,7 +4,7 @@ Written on 31 December 2026, at 0.15.0. It says where the three applications sta
 
 ## In short
 
-1. **Retire usturoi.** It has answered its questions, and it costs 30% of each CI run.
+1. **Retire usturoi.** It has answered its questions, and it cost 30% of each CI run. *Done on 31 December.*
 2. **Make taram's bank safe to run for long.** Its folder grew to 5.4 GB in 200,000 commands, and nearly all of that is garbage. Before the repair come a nightly storm, to prove it, and a backup, because the repair is the first thing that deletes from the bank's folder.
 3. **Then the rest of taram**: accounts for programs, keys, throughput, and only after those new features.
 4. **Keep sfandrei as it is**, the reference for all eight libraries, with small repairs.
@@ -69,8 +69,8 @@ The first commands cost less than 5 KB each, and from about 25,000 on each adds 
 
 ## Now
 
-**1. Retire usturoi.** It depends on nothing else and makes every later CI run shorter.
-- Keep what it found: move "What they changed in the plan" and the table about full stations into `docs/adr/0013-what-the-kitchen-taught.md`, with a link to the tag `v0.15.0`.
+**1. Retire usturoi.** *Done on 31 December, after 0.15.0*: what it found is in [ADR 0013](docs/adr/0013-what-the-kitchen-taught.md). It depended on nothing else and makes every later CI run shorter.
+- Keep what it found: move "What they changed in the plan" and the table about full stations into an ADR, with a link to the tag `v0.15.0`.
 - Remove `usturoi/`, its step in `ci.yml`, and the kitchen in `operator/`: `kitchen.blood`, the `Mode` and `Kitchen` messages, `kitchen_ways`, `SERVICE=usturoi`, and their tests.
 - Correct the texts that name it: README, `CLAUDE.md`, `AGENTS.md`, the comment on `just admin`, and taram's README and `DESIGN.md`.
 - *Done when* `git grep -i usturoi` finds only the changelog, the ADR and this file, CI is green and more than two minutes shorter, and `just show` still opens the plant's admin pages.

@@ -4,7 +4,7 @@
 
 The root Blood package simulates a power plant. Start at `main.blood`. Site logic lives in `site.blood`, battery activation in `act.blood`, and control room messaging in `desk.blood`. Read `docs/adr/` before changing delivery or recovery behavior.
 
-`ui/` contains plain HTML, CSS, and JavaScript with no build step. Keep `ui/demo.js` in sync with JSON changes in `panel.blood` and `traffic.blood`. Regenerate model outputs with `model/train.py`. Each of `usturoi/` and `taram/` has its own package, lockfile, README, and justfile.
+`ui/` contains plain HTML, CSS, and JavaScript with no build step. Keep `ui/demo.js` in sync with JSON changes in `panel.blood` and `traffic.blood`. Regenerate model outputs with `model/train.py`. `taram/` has its own package, lockfile, README, and justfile.
 
 ## Build and Local Development
 
@@ -28,7 +28,6 @@ For changes beyond pure logic, run `just night` for end-to-end testing and `just
 
 Run package checks from the affected directory.
 
-- In `usturoi/`, run `just ci` and `just orders`. Add `just trials` for trial or model changes.
 - In `taram/`, run `just ci` and `just realm`.
 - For the admin pages in `operator/` and `taram/web/`, run `just admin` from the root.
 

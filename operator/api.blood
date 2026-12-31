@@ -1,4 +1,4 @@
-/// The two upstream services retain authority over every read and decision.
+/// The plant's panel retains authority over every read and decision.
 namespace consoleui
 
 @derive(std.Json)
@@ -54,24 +54,6 @@ pub struct Day { site: str, battery: i64, limit: i64, hours: Vec<Hour> }
 @derive(std.Json)
 pub struct Wish { id: str, site: str, run: str, since: i64, word: str }
 
-@derive(std.Json, Copy)
-pub struct Heat { alive: bool, celsius: f64, cooking: u64 }
-@derive(std.Json)
-pub struct Bar { dish: str, job: str, station: str, stage: str, start: i64, began: i64, takes: i64, ended: i64 }
-@derive(std.Json)
-pub struct Ticket { id: str, app: str, ready: i64, bars: Vec<Bar>, served: i64, off: i64 }
-@derive(std.Json)
-pub struct Caller { app: str, inside: u64, taken: u64, refused: u64 }
-@derive(std.Json)
-pub struct Sign { places: u64, inside: u64, wait: u64, apps: Vec<Caller> }
-@derive(std.Json)
-pub struct Rail {
-    now: i64, speed: i64, life: u64, orders: bool, door: Option<Sign>,
-    names: Vec<str>, burners: Vec<u64>, stations: Vec<Heat>, tickets: Vec<Ticket>
-}
-@derive(std.Json)
-pub struct Said { job: str, answer: str }
-
 priv fn request(port: str, path: str, key: str, body: str = "") -> http.ClientResponse
     needs { http.Client } fails { http.ClientError, http.InvalidHeader }
 {
@@ -81,17 +63,13 @@ priv fn request(port: str, path: str, key: str, body: str = "") -> http.ClientRe
     http.Client.execute(req.with_bearer(key)?)?
 }
 
-priv fn dispatch(port: str, kitchen: bool, msg: Msg) -> Msg
+priv fn dispatch(port: str, msg: Msg) -> Msg
     needs { http.Client, std.sys.Random } fails { http.ClientError, http.InvalidHeader, std.os.Errno }
 {
     match msg {
-        .Connect => Msg.Mode { kitchen }
+        .Connect => Msg.Ready
         .Read { key, flow } => {
             let start = std.sync.wait_clock_ns()
-            if kitchen {
-                let rail = request(port, "rail", "")?.json<Rail>()?
-                return Msg.Kitchen { rail, ms: elapsed(start) }
-            }
             let r = request(port, if flow { "flow" } else { "state" }, key)?
             if r.status == 401 { return Msg.Locked }
             if flow {
@@ -107,12 +85,8 @@ priv fn dispatch(port: str, kitchen: bool, msg: Msg) -> Msg
         }
         .Send { key, choice } => {
             let c = choice
-            let body = if kitchen {
-                std.json.encode(Said { job: c.name.clone(), answer: c.word.clone() })
-            } else {
-                let id = std.enc.hex_str(std.sys.Random.bytes(8)?)
-                std.json.encode(Wish { id, site: c.name.clone(), word: c.word.clone(), run: c.run.clone(), since: c.since })
-            }
+            let id = std.enc.hex_str(std.sys.Random.bytes(8)?)
+            let body = std.json.encode(Wish { id, site: c.name.clone(), word: c.word.clone(), run: c.run.clone(), since: c.since })
             let r = request(port, "answer", key, body)?
             if r.status == 401 { return Msg.Locked }
             if !r.is_ok() { return Msg.Report { text: "Answer refused. Check the current question." } }
@@ -122,10 +96,10 @@ priv fn dispatch(port: str, kitchen: bool, msg: Msg) -> Msg
     }
 }
 
-layer Backend(port: str, kitchen: bool): dreyri.Work needs { http.Client, std.sys.Random, std.sys.Stdio } {
+layer Backend(port: str): dreyri.Work needs { http.Client, std.sys.Random, std.sys.Stdio } {
     fn work(job: str) -> Option<str> {
         let msg = std.json.decode<Msg>(job) catch { std.json.Bad { .. } => return .None }
-        let result = dispatch(port, kitchen, msg) catch {
+        let result = dispatch(port, msg) catch {
             http.ClientError.Request { .. } => Msg.Unavailable
             http.ClientError.Response { .. } => Msg.Unavailable
             _ => { std.sys.Stdio.eprintln("operator: cannot prepare a local request"); Msg.Unavailable }

@@ -111,9 +111,9 @@ Open the **Dreyri control room** at [localhost:18603](http://127.0.0.1:18603/) a
 
 Select [Admin](http://127.0.0.1:18603/admin) to inspect Watch, Act and Desk. Message counts cover the recent flow retained by the panel. The charts keep up to 120 readings per tab. API timing includes decoding and is rounded down to whole milliseconds. Site recovery needs confirmation. Only haunted plants show fault injection on this page. The desk still decides which actions are allowed.
 
-Select [Libraries](http://127.0.0.1:18603/admin/flows) to see the way of data through each of the eight libraries, with what goes in, what the library does with it and who gets the result. A shape moves for what was counted since the last look, at most six for each arrow, and the number next to it is exact and counts from when the tab opened. An arrow without a number shows a way that nobody counts, and stands still. With "reduce motion" the arrows light up instead. The kitchen and the game have the same page.
+Select [Libraries](http://127.0.0.1:18603/admin/flows) to see the way of data through each of the eight libraries, with what goes in, what the library does with it and who gets the result. A shape moves for what was counted since the last look, at most six for each arrow, and the number next to it is exact and counts from when the tab opened. An arrow without a number shows a way that nobody counts, and stands still. With "reduce motion" the arrows light up instead. The game has the same page.
 
-The [operator package](operator/) also serves the kitchen rail. It uses Dreyri 0.10.0 and requires no JavaScript build. Override the Dreyri port with `WEB_PORT` (default `PORT + 3`). To run against a separate panel, use `cd operator && blood pkg fetch && blood build consoleui.main -o /tmp/operator`, then `API_PORT=8080 WEB_PORT=18603 /tmp/operator`. Keep both services local. Run `blood test` in `operator/` for the shared UI tests.
+The [operator package](operator/) uses Dreyri 0.10.0 and requires no JavaScript build. Override the Dreyri port with `WEB_PORT` (default `PORT + 3`). To run against a separate panel, use `cd operator && blood pkg fetch && blood build consoleui.main -o /tmp/operator`, then `API_PORT=8080 WEB_PORT=18603 /tmp/operator`. Keep both services local. Run `blood test` in `operator/` for the UI tests.
 
 `just night` tells the whole story in about ten seconds, plus the build, and checks every part of it:
 
@@ -225,11 +225,11 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 
 `just ci` checks and tests. The design decisions are in [`docs/adr`](docs/adr), and what comes next is in the [roadmap](ROADMAP.md). `model/train.py` trains both models again.
 
-## Two more applications
+## One more application
 
-[usturoi](usturoi/README.md), a kitchen on the same eight libraries, cooks for several delivery apps. It starts every dish so that the whole order is ready at once. `just show` in its folder starts it with a page to look at.
+[taram](taram/README.md), on the same eight libraries, is a backend for open-world games: a map in regions, goods, payments, a market with a price history, wagers and quests, with play money that is counted after every crash. `just show` in its folder starts it with a few pretend players.
 
-[taram](taram/README.md), also on the same eight, is a backend for open-world games: a map in regions, goods, payments, a market with a price history, wagers and quests, with play money that is counted after every crash. `just show` in its folder starts it with a few pretend players.
+A kitchen that timed the dishes of an order was the second one, and was retired after 0.15.0. What it taught is in [ADR 0013](docs/adr/0013-what-the-kitchen-taught.md).
 
 ## Licence
 
