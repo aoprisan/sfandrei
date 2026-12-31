@@ -194,11 +194,12 @@ class Line:
         self.cid = str(json.loads(self.rest[5:self.rest.find(b"\r\n")])["client_id"])
         self.rest = b""
 
-    def ask(self, subject, what):
+    def ask(self, subject, what, to="in"):
+        """Two lines that are open at the same time need answers in two places, or each hears those of the other."""
         self.n += 1
         if subject in ("taram.bank", "taram.world"): subject = subject_of(subject, what)
         raw = json.dumps(what).encode()
-        self.s.sendall(b"PUB %s in.%d %d\r\n%s\r\n" % (subject.encode(), self.n, len(raw), raw))
+        self.s.sendall(b"PUB %s %s.%d %d\r\n%s\r\n" % (subject.encode(), to.encode(), self.n, len(raw), raw))
         return self.n
 
     def heard(self, wait):
@@ -741,9 +742,21 @@ def price_book(r):
 def sorted_goods(w): return sorted((s["good"], s["n"]) for s in w["goods"] if s["n"])
 
 
+def found_waiting(r):
+    """How many finds the bank has not confirmed yet. None if nobody says."""
+    line = Line(r, "finds.*")
+    try:
+        line.ask("$JS.API.CONSUMER.INFO.TARAM.bank", {}, "finds")
+        x = next((x for _, x in line.heard(5)), {})
+        return x["num_pending"] + x["num_ack_pending"] if "num_pending" in x else None
+    finally: line.s.close()
+
+
 def quiet(r, crowd):
     """Waits until nothing is being made and nothing is in the stream."""
     r.until(lambda: all(p.me()["making"] == 0 for p in crowd), "the saw")
+    # What a bank held when it died comes to the next one only after 10 s, and may be for somebody who is not in the crowd.
+    r.until(lambda: found_waiting(r) == 0, "the finds in the stream", 60)
     last = None
     for _ in range(100):
         now = [(p.me()["coins"], sorted_goods(p.me())) for p in crowd]
