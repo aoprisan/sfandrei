@@ -289,7 +289,7 @@ The same machine was up to a third faster on other days, so only numbers of one 
 
 Most of the time goes into flushes, some 12 for each command. The [roadmap](../ROADMAP.md) says what may be done about it.
 
-The quests read about 1200 facts a second, measured on another day with the news that this test leaves behind. The bank made no more than some 400 commands a second then, so they keep up. The price history read about 4900 sales a second, measured once with 0.13.0. Since then it reads all news and not only sales.
+The quests read about 1200 facts a second, measured on another day with the news that this test leaves behind. The bank made no more than some 400 commands a second then, so they keep up. `taram prices` reads about 2200 facts a second, measured twice. Before it kept the book it read only sales, and 4100 to 4800 of them.
 
 `tools/load.py long` sends 200,000 commands, looks at the folder all the while, and fails if it ever has 200 MB. It takes some 14 minutes.
 

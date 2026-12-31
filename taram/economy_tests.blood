@@ -52,7 +52,7 @@ fn Paper.order(mut p: Paper, who: str, id: str, side: Side, n: u64, price: u64) 
 fn Paper.race(mut p: Paper) { p.tell("w.r", .Open { title: "race", picks: [Pick { name: "a" }, Pick { name: "b" }], closes: 10 * SECOND, due: 20 * SECOND }) }
 fn Paper.bet(mut p: Paper, who: str, id: str, pick: u64, stake: u64) { p.tell(wallet_of(who), .Bet { id: id.clone(), wager: "r", pick, stake }) }
 
-fn check_audit(p: Paper) { let a = p.audit(); assert a.wrong == [] }
+fn check_audit(p: Paper) { let a = p.audit(); assert a.wrong == [] && book_agrees(p) }
 
 /// Whether the news alone tells how many coins are out and how many goods there are. What is in the making is told when it is ready.
 fn book_agrees(p: Paper) -> bool {
