@@ -104,12 +104,23 @@ fehu, a game economy server in Rust, has solved several of the things that taram
 |---|---|---|---|
 | **6** | **Accounts for programs.** *Done on 31 December.* Before, whoever reached NATS was master of the realm | Scopes for each service | The merchant cannot fund itself or name a race's winner, and `realm` tries it. Requests to the bank shared one subject, so that was split first. Programs can still read each other's answers |
 | **7** | **Keys that can be changed and taken away**, one by one, without making all claims void. *Done on 31 December*, with a number in each key and no digests: see [`DESIGN.md`](taram/DESIGN.md#who-is-who) | fehu cannot rotate a player's key either, so that part is new | A stolen key is dead after one call, and its owner keeps name and coins |
-| **8** | **Find where the bank's time goes**, and only then set a goal | See below | A profile says what a command spends its time on, and this file has a number to aim at, or the reason why there is none |
+| **8** | **Find where the bank's time goes**, and only then set a goal. *Found on 31 December, see below.* The first repair waits for strigoi 0.7.4 | See below | A profile says what a command spends its time on, and this file has a number to aim at, or the reason why there is none |
 | **9** | **What came in and went out each day**, by reason | Its research puts it next, too | A file or an endpoint with a row for each day and reason, made from the news |
 
 6 and 7 come before anybody opens a gate to strangers.
 
-**About 8.** The bank does some 240 to 270 commands a second here. fehu writes many commands with one flush and went from 1,900 to 5,900 transfers a second with 32 clients, on a machine that flushes in 0.4 ms. That may not help us: a flush takes 0.11 ms here, and one command alone takes about 3 ms, so most of the time probably goes elsewhere. One suspect is that each letter writes the whole state of its actor anew, as JSON. If so, receipts and offers under keys of their own would help the speed and the disk. Nobody has measured that yet.
+**About 8.** Measured on a shared machine with 4 cores, 500 players and 32 commands at once, a release build. One thread does all the work, and a command took it some 4.6 ms:
+
+| | A command | |
+|---|---|---|
+| Looking for the next letter | 1.6 to 1.9 ms | strigoi began at the start of the mailbox each time, and went over every letter that was deleted since `kv` last merged its tables. That was some 2,000 small reads for each command, and three quarters of them were for the mailbox of the news, which all facts go through |
+| Flushes | 1.9 ms | Some 12 for each command: each letter is a write of its own, and most writes flush twice, once for the log and once for the note of how long it is |
+| Everything else | 1.0 ms | Rules, JSON, NATS and the news |
+
+- **The suspect was innocent.** Writing the whole state of an actor as JSON hardly shows. So receipts and offers under keys of their own would bring little.
+- **The first repair is made**, in a branch of strigoi for 0.7.4: the search goes on where the last one ended. With it `load.py` has some 350 commands a second in place of 220.
+- **The goal is 600 a second** with 32 at once. Without any flush it would be some 960, measured with a flush that does nothing, so that is the wall. With 2 flushes for each command it would be some 700, by arithmetic. So the next step is one flush for all letters of a command. No answer may go out before it, and that needs something new in strigoi: several letters in one write.
+- fehu's way, one flush for many commands, would come after that. It brings more, but then a command has to wait for others.
 
 ## Later
 
