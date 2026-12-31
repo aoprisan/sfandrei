@@ -17,7 +17,7 @@ pub struct Got { pub from: str, pub coins: u64 }
 
 /// `claim` is empty until somebody has the name. `made` and `used` count what came into the world and went out of it through this
 /// wallet, so that the audit can tell whether the rest is all there. `welcome` is what its owner got for coming, and nothing if a bank
-/// before 0.14.0 gave it. `got` has the last payments of others. They are no receipts, or somebody could push out those with many payments.
+/// before 0.14.0 gave it. `turn` is the number of the only key that is good, see `gate.blood`. `got` has the last payments of others. They are no receipts, or somebody could push out those with many payments.
 @derive(Eq, Show, std.Json)
 pub struct Wallet {
     pub claim: str = "",
@@ -29,6 +29,7 @@ pub struct Wallet {
     pub used: Vec<Stack> = [],
     pub welcome: Option<u64> = .None,
     pub got: Vec<Got> = [],
+    pub turn: u64 = 0,
 }
 
 /// How much of it may go to other players: what there is beyond the welcome. Otherwise somebody could come under many names and collect it.
@@ -55,6 +56,8 @@ priv fn fits(n: u64) -> bool { n > 0 && n <= MOST }
 pub fn Wallet.hear(mut w: Wallet, g: Game, who: str, l: Letter, now: i64, mut out: Vec<Post>) {
     match l {
         .Join { claim } => if w.claim == "" { w.claim = claim.clone(); w.welcome = .Some(0); post(mut out, TREASURY, .Welcome { who: who.clone(), coins: g.welcome }); fact(mut out, .Joined { who: who.clone() }) },
+        // It names the key that ends, so one that comes twice ends only one.
+        .Rekey { turn } => if w.turn == turn { w.turn += 1 },
         .Found { good, n, given } => if g.has_good(good) && fits(n) {
             add(mut w.goods, good, n)
             add(mut w.made, good, n)

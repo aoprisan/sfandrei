@@ -46,9 +46,11 @@ pub struct Command {
 pub enum Ask {
     Join { who: str, claim: str },
     /// `seen` is the kind of place where the world has seen the player, or empty if nobody has looked. The gate always says it. Without it a
-    /// program answers for this, and nothing is asked.
-    Do { who: str, command: Command, seen: Option<str> = .None },
-    Me { who: str },
+    /// program answers for this, and nothing is asked. `turn` is the number of the key that the player came with, and a program has none.
+    Do { who: str, command: Command, seen: Option<str> = .None, turn: Option<u64> = .None },
+    Me { who: str, turn: Option<u64> = .None },
+    /// Ends the key with this number, if it is still the good one. Like `Join`, it answers with the number of the good one.
+    Rekey { who: str, claim: str, turn: u64 },
     Market { good: str },
     Wagers,
     // From here on only for programs, never for players.
@@ -67,6 +69,10 @@ pub enum Ask {
 
 @derive(Eq, Show, std.Json)
 pub struct Gift { pub who: str, pub id: str, pub coins: u64 = 0, pub goods: Vec<Stack> = [], pub budget: str = "" }
+
+/// Which key of a player is the good one.
+@derive(Eq, Show, std.Json)
+pub struct Turn { pub turn: u64 }
 
 /// To the world.
 @derive(Eq, Show, std.Json)

@@ -173,6 +173,7 @@ def subject_of(whom, what):
     kind, x = (what, {}) if isinstance(what, str) else next(iter(what.items()))
     family = lambda name: name.split("-")[0]
     if whom == "taram.world": return f"{whom}." + (f"do.{x['who']}" if kind == "Do" else f"thing.{family(x['name'])}" if kind in ("Put", "Go", "Remove") else "look")
+    if kind == "Rekey": return f"{whom}.key.{x['who']}"
     if kind in ("Join", "Do", "Me", "Charge"): return f"{whom}.{kind.lower()}.{x['who']}"
     if kind in ("Open", "Result"): return f"{whom}.wager.{family(x['id'])}"
     if kind == "Give": return f"{whom}.{'goods' if x['gift'].get('goods') else 'give'}.{x['gift'].get('budget') or '_'}"
@@ -251,7 +252,7 @@ class Ears(threading.Thread):
 
 class Player:
     def __init__(self, realm, name):
-        self.realm, self.name, self.count, self.done = realm, name, 0, []
+        self.realm, self.name, self.count, self.done, self.ended = realm, name, 0, [], []
         self.claim = f"the secret of {name} is long"
         self.key = self.sure("/join", {"name": name, "claim": self.claim}, None)[1]["key"]
 
@@ -274,6 +275,14 @@ class Player:
         return code, said
 
     def me(self): return self.sure("/me", None, self.key)[1]
+
+    def new_key(self):
+        """Ends the key and takes the next one, through whatever happens."""
+        old = self.key
+        code, said = self.sure("/key", {"name": self.name, "claim": self.claim, "key": old}, None)
+        assert code == 200 and said["key"] != old, (code, said)
+        self.key = said["key"]
+        self.ended.append(old)
 
     def goods(self): return {s["good"]: s["n"] for s in self.me()["goods"] if s["n"]}
 
@@ -306,7 +315,7 @@ def accounts():
     gift = lambda budget, *goods: {"Give": {"gift": {"who": "ana", "id": f"try-{budget}", "coins": 1, "goods": list(goods), "budget": budget}}}
     wood, command = {"good": "wood", "n": 1}, {"id": "try", "act": "cancel", "good": "wood", "order": "none"}
     bank = {
-        "join ana": {"Join": {"who": "ana", "claim": "x"}}, "do ana": {"Do": {"who": "ana", "command": command}}, "me ana": {"Me": {"who": "ana"}},
+        "join ana": {"Join": {"who": "ana", "claim": "x"}}, "do ana": {"Do": {"who": "ana", "command": command}}, "me ana": {"Me": {"who": "ana"}}, "key ana": {"Rekey": {"who": "ana", "claim": "x", "turn": 0}},
         "do merchant": {"Do": {"who": "merchant", "command": command}}, "me merchant": {"Me": {"who": "merchant"}}, "look": "Wagers",
         "race": {"Open": {"id": "race-1", "title": "", "picks": [], "closes": 0, "due": 0}}, "a result": {"Result": {"id": "race-1", "winner": 0}},
         "another wager": {"Result": {"id": "final", "winner": 0}}, "give": gift(""), "give quests": gift("quests"), "give merchant": gift("merchant"),
@@ -326,7 +335,7 @@ def accounts():
     ears = {"bank": "taram.bank.>", "world": "taram.world.>", "quests": "taram.quests.*", "prices": "taram.prices.*", "news": "taram.news.*", "all": ">"}
     may = {
         "bank": {"news", "a finder"}, "world": {"found", "seen"},
-        "gate": {"join ana", "do ana", "me ana", "do merchant", "me merchant", "look", "walk ana", "look around", "quests look", "prices look"},
+        "gate": {"join ana", "do ana", "me ana", "key ana", "do merchant", "me merchant", "look", "walk ana", "look around", "quests look", "prices look"},
         "derby": {"look around", "lane", "race", "a result"}, "merchant": {"look", "do merchant", "me merchant", "give merchant"},
         "quests": {"look", "give quests", "goods quests"}, "prices": set(),
         "owner": {*bank, *world, "no news", "quests look", "quests backup", "prices look", "prices backup"},
@@ -434,10 +443,85 @@ def strangers():
         return f"no for everybody without a key and for 20 kinds of nonsense, and of 40 newcomers at once {said.count(200)} were let in"
 
 
+def keys():
+    """A thief has somebody's key. After one call of the owner it is good for nothing, and the owner has all that they had."""
+    with Realm("keys") as r:
+        ana, bob, other = Player(r, "ana"), Player(r, "bob"), port()
+        r.how["gate"][3], first = other, r.door
+        r.alive["first gate"] = r.alive["gate"]
+        r.start("gate")
+        r.until(lambda: r.log("gate").count("gate: open") == 2, "a second gate")
+        def there(*what):
+            """Asks the other gate, which has changed no key."""
+            r.door = other
+            try: return r.http(*what)[0]
+            finally: r.door = first
+        r.rich("ana", 50, wood=10)
+        ana.act("walk", x=52, y=46)
+        r.until(lambda: ana.act("gather", x=52, y=46, n=1)[0] == 200, "wood")
+        r.until(lambda: ana.goods() == {"wood": 11}, "wood in the bank")
+        had, stolen, n = ana.me(), ana.key, 0
+        buy = lambda: {"id": f"theft-{n}", "good": "wood", "n": 1, "price": 1}
+        def tries(key, http=r.http):
+            """Whatever a key is for. A command that got through has another answer than 401."""
+            nonlocal n
+            out = []
+            for path, body in (("/me", None), ("/quests", None), ("/act/buy", buy()), ("/act/pay", {"id": f"pay-{n}", "to": "bob", "coins": 1}), ("/act/walk", {"x": 60, "y": 50}), ("/act/gather", {"id": f"pick-{n}", "x": 52, "y": 46})):
+                n += 1
+                out.append(http(path, body, key)[0])
+            return out
+        # A thief can do what the owner can, but not take the key away from them: the claim is not in it.
+        assert there("/act/walk", {"x": 52, "y": 46}, stolen) == 202
+        for claim in ("a guess of some thief", ana.claim + "!"): assert r.http("/key", {"name": "ana", "claim": claim, "key": stolen})[0] == 403
+        for body in ({"name": "ana", "claim": ana.claim, "key": bob.key}, {"name": "bob", "claim": bob.claim, "key": stolen}, {"name": "ana", "claim": ana.claim, "key": stolen[:-1]}, {"name": "ana", "claim": ana.claim}):
+            assert r.http("/key", body)[0] == 400, body
+        assert ana.me() == had
+        ana.new_key()
+        # At once, at the gate that changed it, and for all that goes to the bank at every gate.
+        assert set(tries(stolen)) == {401}
+        assert [there("/me", None, stolen), there("/act/buy", buy(), stolen)] == [401, 401]
+        since = time.time()
+        r.until(lambda: there("/act/walk", {"x": 52, "y": 46}, stolen) == 401, "a second gate that has heard of it", 5)
+        late = time.time() - since
+        assert ana.me() == had and bob.me()["coins"] == 200
+        # Asked again it ends nothing more, `join` gives the good one, and no made-up number helps.
+        for _ in range(2): assert r.http("/key", {"name": "ana", "claim": ana.claim, "key": stolen}) == (200, {"name": "ana", "key": ana.key})
+        assert r.http("/join", {"name": "ana", "claim": ana.claim})[1]["key"] == ana.key
+        name, turn, seal = ana.key.split(".")
+        assert turn == "1"
+        for key in (f"{name}.{seal}", f"{name}.0.{seal}", f"{name}.2.{seal}", f"{name}.01.{seal}", f"{name}.0.{stolen.split('.')[1]}", f"{name}.{turn}.{seal}.", f"{name}.99999999999999999999999.{seal}", "..", "."): assert r.http("/me", None, key)[0] == 401, key
+        # A thief who keeps on asking uses up nothing of the owner.
+        assert {r.http("/act/buy", buy(), stolen)[0] for _ in range(80)} == {401, 429}
+        assert r.http("/me", None, ana.key)[0] == 200 and r.http("/act/buy", {"id": "mine", "good": "wood", "n": 1, "price": 1}, ana.key)[0] == 202
+        assert ana.act("cancel", good="wood", order="mine")[0] in (200, 202)
+        # A new life of the bank and of the gate knows it as well. Without a bank, the gate goes by what it last heard, and does not guess.
+        r.kill_son("bank")
+        assert set(tries(stolen)) <= {401, 429} and ana.me()["coins"] == had["coins"]
+        assert r.http("/act/walk", {"x": 52, "y": 46}, ana.key)[0] == 202
+        r.alive["bank"].terminate(), r.alive["bank"].wait(10)
+        time.sleep(2.2)
+        assert r.http("/act/walk", {"x": 52, "y": 46}, ana.key)[0] == 202 and r.http("/act/walk", {"x": 60, "y": 50}, stolen)[0] == 401
+        assert r.http("/act/walk", {"x": 52, "y": 46}, bob.key)[0] == 503, "nobody has said yet whether that key is good"
+        assert r.http("/key", {"name": "ana", "claim": ana.claim, "key": ana.key})[0] == 503
+        r.start("bank")
+        r.until(lambda: r.http("/me", None, ana.key)[0] == 200, "the bank")
+        # Each new key is a write, so there are only so many.
+        said = []
+        for _ in range(8):
+            code, got = r.http("/key", {"name": "ana", "claim": ana.claim, "key": ana.key})
+            said.append(code)
+            if code == 200: ana.key = got["key"]
+        assert set(said) == {200, 429} and ana.me()["coins"] == had["coins"], said
+        assert bob.act("walk", x=1, y=1)[0] == 202
+        r.audit()
+        return f"a stolen key was refused everywhere after one call, by another gate {late:.1f} s later for walking and at once for money. The owner kept name, coins and wood, and a thief without the claim could change nothing"
+
+
 def idle(r, p, dice, stop, pause=0):
     """A player who does anything, for as long as it lasts."""
     while not stop.wait(pause):
         good = dice.choice(["wood", "plank", "stone"])
+        if dice.random() < 0.01: p.new_key()
         match dice.randrange(9):
             case 0: p.act("walk", x=dice.randrange(128), y=dice.randrange(96))
             case 1 | 2: p.act("gather", x=52, y=46, n=dice.randrange(1, 6))
@@ -482,7 +566,9 @@ def killed():
 
 
 def once_more(r, crowd):
-    """Sends the last things that everybody sent once more. Nothing may happen a second time."""
+    """Sends the last things that everybody sent once more. Nothing may happen a second time. And no key that ended has come back."""
+    ended = [(p, k) for p in crowd for k in p.ended]
+    assert ended and all(p.sure("/me", None, k)[0] == 401 for p, k in ended), "a key came back"
     then = {p.name: p.me() for p in crowd}
     money = r.audit()
     again = different = 0
@@ -1129,6 +1215,7 @@ def backups():
         r.audit()
         quiet(r, crowd)
         late, news = ana.goods()["stone"], r.ears.news()
+        ana.new_key()
         r.ears.over = True
         # Back to noon. The servers stay, and so do the map and the secret of the keys.
         for who in ("gate", "merchant", "quests", "prices", "world", "bank"):
@@ -1142,7 +1229,13 @@ def backups():
         for who in ("bank", "world", "quests", "prices", "gate"): r.start(who)
         for who in ("bank", "world", "quests", "prices", "gate"): r.until(lambda: r.log(who).count(f"{who}: open") == 2, who)
         r.audit()
+        # The bank of noon knows nothing of a key that ended later. So the old one is good again, until somebody ends it again.
+        assert r.http("/me", None, ana.key)[0] == 401
+        ana.key = ana.ended.pop()
         assert 0 < ana.goods()["stone"] < late, (ana.goods(), late)
+        old = ana.key
+        ana.new_key()
+        assert r.http("/me", None, old)[0] == 401
         # The next number says how far the bank had come, and the old news what was true then.
         Player(r, "zoe")
         r.until(lambda: any("Joined" in x["fact"] and x["fact"]["Joined"]["who"] == "zoe" for x in r.ears.all), "the news of zoe")
@@ -1150,7 +1243,7 @@ def backups():
         want = sum(x["fact"]["Given"]["n"] for x in news if x["n"] < first and "Given" in x["fact"] and x["fact"]["Given"]["who"] == "ana")
         # Stones to ana can still have been on their way to the stream.
         assert first < news[-1]["n"] and ana.goods()["stone"] == want, (first, news[-1]["n"], ana.goods(), want)
-        # Everybody has their key, and life goes on, also for those who read the news.
+        # Life goes on, also for those who read the news.
         def wood(): return next(t["have"] for t in ana.sure("/quests", None, ana.key)[1] if t["name"] == "first-wood")
         before = wood()
         ana.act("walk", x=52, y=46)
@@ -1167,7 +1260,7 @@ def backups():
         return f"a backup of {size['files']} files took the bank {size['ms']} ms while 12 players went on, and later the whole realm went back to it: {news[-1]['n'] - first + 1} facts were forgotten, ana had the {want} stones of that moment, and quests and prices counted on"
 
 
-ALL = (a_day, accounts, places, sights, budgets, quests, prices, payments, outsiders, strangers, killed, hangs, late_gifts, borders, races, void, backups)
+ALL = (a_day, accounts, places, sights, budgets, quests, prices, payments, outsiders, strangers, keys, killed, hangs, late_gifts, borders, races, void, backups)
 
 if __name__ == "__main__":
     subprocess.run(["blood", "build", "taram.main", "-o", PROGRAM], cwd=HERE, check=True, stdout=subprocess.DEVNULL)

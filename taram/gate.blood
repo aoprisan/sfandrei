@@ -4,6 +4,9 @@
 /// player ─▶ [http] ─▶ limiter ─▶ [workers] ─▶ NATS ─▶ bank or world
 /// ```
 ///
+/// A key is a name, the number of the key, and an HMAC of both. So nonsense is refused without asking anybody, and all that the bank keeps is
+/// which number is good. Whoever has the claim can end a key and gets the next one, and the key alone cannot.
+///
 /// It is the only one that asks who somebody is, and a player's request can only become one of the asks that are for players.
 namespace taram
 
@@ -32,8 +35,43 @@ const FREE_EVERY: u64 = 50_000_000
 /// Players that we count for at the same time. Beyond that those who have all their tries are forgotten.
 const COUNTED: u64 = 10_000
 
-struct Ledger { joins: Tries, paid: std.Map<str, Tries>, free: std.Map<str, Tries> }
-fn Ledger.new(now: u64) -> Ledger { Ledger { joins: Tries { left: JOINS, at: now }, paid: std.Map.new(), free: std.Map.new() } }
+/// New keys for one player. Each is a write to the bank's disk.
+const KEYS: u64 = 5
+const KEY_EVERY: u64 = 10_000_000_000
+
+/// So long the gate believes that a key is good before it asks the bank again. Only for what the bank does not see itself, such as walking.
+/// What this gate has changed it knows at once, so this is how late another gate may be.
+const BELIEVED: u64 = 2_000_000_000
+const OLD_KEY: str = "this key has ended: join again with your claim"
+
+/// `turn` was the good one at `at`.
+@derive(Copy)
+struct Known { turn: u64, at: u64 }
+@derive(Copy, Eq, Show)
+enum Belief { Good, Ended, Unsure }
+
+struct Ledger { joins: Tries, paid: std.Map<str, Tries>, free: std.Map<str, Tries>, keys: std.Map<str, Tries>, known: std.Map<str, Known> }
+fn Ledger.new(now: u64) -> Ledger { Ledger { joins: Tries { left: JOINS, at: now }, paid: std.Map.new(), free: std.Map.new(), keys: std.Map.new(), known: std.Map.new() } }
+
+/// What we know of a key, without asking. `silent` if the bank does not answer: then what we heard last counts, however long ago.
+fn Ledger.believes(l: Ledger, k: Key, now: u64, silent: bool) -> Belief {
+    let .Some(known) = l.known.lookup(k.who) else { return .Unsure }
+    if !silent && std.u64.saturating_sub(now, known.at) >= BELIEVED { return .Unsure }
+    if known.turn == k.turn { .Good } else if silent || known.turn > k.turn { .Ended } else { .Unsure }
+}
+/// The bank says that `turn` is the good one. What was asked earlier may come later, and does not count then.
+fn Ledger.heard(mut l: Ledger, who: str, turn: u64, at: u64) {
+    if l.known.lookup(who) is .Some(old) { if old.at > at { return } }
+    if l.known.len() >= COUNTED { for k in l.known.keys_view().to_vec() { if l.known.lookup(k) is .Some(old) { if std.u64.saturating_sub(at, old.at) >= BELIEVED { let _old = l.known.remove(k) } } } }
+    let _count = l.known.put(who.clone(), Known { turn, at })
+}
+/// Whether this player may have one more key. Only a change that worked is counted, or a thief who does not know the claim could use them up.
+fn Ledger.may_change(l: Ledger, who: str, now: u64) -> bool {
+    let .Some(t) = l.keys.lookup(who) else { return true }
+    let copy = t
+    copy.take(now, KEYS, KEY_EVERY)
+}
+fn Ledger.changed(mut l: Ledger, who: str, now: u64) { let _was_there = count_one(mut l.keys, who, now, KEYS, KEY_EVERY) }
 
 fn count_one(mut all: std.Map<str, Tries>, who: str, now: u64, most: u64, every: u64) -> bool {
     if all.len() >= COUNTED {
@@ -53,19 +91,34 @@ fn Ledger.may(mut l: Ledger, who: str, paid: bool, now: u64) -> bool {
 
 @derive(Eq, Show, std.Json)
 struct Newcomer { name: str, claim: str }
+/// Somebody who wants a new key in place of `key`.
+@derive(Eq, Show, std.Json)
+struct Robbed { name: str, claim: str, key: str }
 /// The answer to a newcomer. `key` goes into `Authorization: Bearer KEY`.
 @derive(Eq, Show, std.Json)
 struct Welcomed { name: str, key: str }
 
 fn sealed(secret: str, what: str) -> str { std.enc.hex_str(std.crypto.hmac_sha256(std.bytes.of_str(secret), std.bytes.of_str(what))) }
-fn key_for(secret: str, name: str) -> str { "$name.${sealed(secret, "key:$name")}" }
+/// The first key has no number in it, like all keys before there were numbers.
+fn key_for(secret: str, name: str, turn: u64) -> str { if turn == 0 { "$name.${sealed(secret, "key:$name")}" } else { "$name.$turn.${sealed(secret, "key:$name:$turn")}" } }
 
-/// Whose key this is, if it is one.
-fn who_has(secret: str, key: str) -> Option<str> {
-    let .Ok(dot) = (try key.find(".")) else { return .None }
-    let name = key[0..dot].clone()
-    if !is_name(name) || !std.crypto.ct_eq(std.bytes.of_str(key), std.bytes.of_str(key_for(secret, name))) { return .None }
-    .Some(name)
+@derive(Eq, Show)
+struct Key { who: str, turn: u64 }
+/// Each key has tries of its own, so an old one uses up nothing of the owner.
+fn Key.count(k: Key) -> str { "${k.who}.${k.turn}" }
+
+/// Whose key this is, if we have made it. It may have ended since: only the bank knows that.
+fn who_has(secret: str, key: str) -> Option<Key> {
+    let parts = key.split(".")
+    if parts.len() != 2 && parts.len() != 3 { return .None }
+    let name = parts[0].clone()
+    let turn: u64 = 0
+    if parts.len() == 3 {
+        let n: Option<u64> = try std.num.parse_u64(parts[1])
+        match n { .Some(n) => { turn = n }, .None => return .None }
+    }
+    if !is_name(name) || !std.crypto.ct_eq(std.bytes.of_str(key), std.bytes.of_str(key_for(secret, name, turn))) { return .None }
+    .Some(Key { who: name, turn })
 }
 
 const JOIN: u32 = 1
@@ -76,6 +129,7 @@ const MARKET: u32 = 5
 const WAGERS: u32 = 6
 const QUESTS_OF: u32 = 7
 const PRICES_OF: u32 = 8
+const KEY: u32 = 9
 
 /// Money goes before walking when it is tight. What was paid for must not wait for sightseers.
 layer Ranks: pricolici_http.Policy {
@@ -83,7 +137,7 @@ layer Ranks: pricolici_http.Policy {
         if meta.route_id == ACT {
             let act = req.param(0) ?? ""
             if act == "walk" { .Low } else if act == "gather" { .Normal } else { .Critical }
-        } else if meta.route_id == ME { .High } else { .Low }
+        } else if meta.route_id == KEY { .Critical } else if meta.route_id == ME { .High } else { .Low }
     }
     fn retry_after_secs() -> Option<u64> { .Some(1) }
 }
@@ -103,13 +157,14 @@ fn ask_world(c: vircolac.nats.Client, w: Wish, wait: std.time.Duration) -> Reply
 
 /// Brings a command to the bank. If the bank says that it belongs to a certain place, the world has to have seen the player there. So a command
 /// that can be given anywhere needs no world.
-fn bring(c: vircolac.nats.Client, who: str, command: Command) -> Reply needs { std.tasks.Tasks, std.sys.Stdio } {
-    let r = ask_bank(c, Ask.Do { who: who.clone(), command: command.clone(), seen: .Some("") }, wait())
+fn bring(c: vircolac.nats.Client, k: Key, command: Command) -> Reply needs { std.tasks.Tasks, std.sys.Stdio } {
+    let who = k.who
+    let r = ask_bank(c, Ask.Do { who: who.clone(), command: command.clone(), seen: .Some(""), turn: .Some(k.turn) }, wait())
     if r.status != WHERE_ARE_THEY { return r }
     let b = std.json.decode_bytes<Bound>(std.bytes.of_str(r.json)) catch { std.json.Bad { .. } => return no(502, "an answer that makes no sense") }
     let there = ask_world(c, Wish.At { who: who.clone(), kind: b.place.clone() }, wait())
     if there.status != 200 { return there }
-    ask_bank(c, Ask.Do { who: who.clone(), command: command.clone(), seen: .Some(b.place) }, wait())
+    ask_bank(c, Ask.Do { who: who.clone(), command: command.clone(), seen: .Some(b.place), turn: .Some(k.turn) }, wait())
 }
 
 fn said(r: Reply) -> http.Response {
@@ -128,17 +183,49 @@ fn enter(c: vircolac.nats.Client, secret: str, ledger: std.sync.Mutex<Ledger>, r
     if known.status == 404 && !(ledger.with { mut l => l.joins.take(std.sync.wait_clock_ns(), JOINS, JOIN_EVERY) }) { return no(429, "too many newcomers") }
     // The bank gets to see only what it needs to know it again.
     let r = ask_bank(c, Ask.Join { who: n.name.clone(), claim: sealed(secret, "claim:${n.name}:${n.claim}") }, std.time.seconds(3))
-    if r.status == 200 { yes(200, Welcomed { name: n.name.clone(), key: key_for(secret, n.name) }) } else { r }
+    welcomed(secret, n.name, r)
+}
+
+/// The key that the bank calls the good one, or its no.
+fn welcomed(secret: str, name: str, r: Reply) -> Reply {
+    if r.status != 200 { return r.clone() }
+    let t = std.json.decode_bytes<Turn>(std.bytes.of_str(r.json)) catch { std.json.Bad { .. } => return no(502, "an answer that makes no sense") }
+    yes(200, Welcomed { name: name.clone(), key: key_for(secret, name, t.turn) })
+}
+
+/// Ends a key and gives the next one. Whoever asks twice ends only one, because they say which.
+fn change(c: vircolac.nats.Client, secret: str, ledger: std.sync.Mutex<Ledger>, raw: [u8]) -> Reply needs { std.tasks.Tasks, std.sys.Stdio } {
+    let n = std.json.decode_bytes<Robbed>(raw) catch { std.json.Bad { .. } => return no(400, "it needs a name, its claim and the key that shall end") }
+    let k = match who_has(secret, n.key) { .Some(k) if k.who == n.name => k, _ => return no(400, "that is no key of this name") }
+    if !(ledger.with { mut l => l.may_change(k.who, std.sync.wait_clock_ns()) }) { return no(429, "too many new keys") }
+    let r = ask_bank(c, Ask.Rekey { who: k.who.clone(), claim: sealed(secret, "claim:${n.name}:${n.claim}"), turn: k.turn }, wait())
+    if r.status == 200 {
+        let now = std.sync.wait_clock_ns()
+        if (try std.json.decode_bytes<Turn>(std.bytes.of_str(r.json))) is .Ok(t) { ledger.with { mut l => { l.heard(k.who, t.turn, now); l.changed(k.who, now) } } }
+    }
+    welcomed(secret, k.who, r)
+}
+
+/// The no to a key that has ended, for what the bank does not see itself. While the bank is away, what it said last counts: nobody can end a
+/// key then, and players go on walking.
+fn turned_away(c: vircolac.nats.Client, ledger: std.sync.Mutex<Ledger>, k: Key) -> Option<Reply> needs { std.tasks.Tasks, std.sys.Stdio } {
+    let now = std.sync.wait_clock_ns()
+    match (ledger.with { mut l => l.believes(k, now, false) }) { .Good => return .None, .Ended => return .Some(no(401, OLD_KEY)), .Unsure => {} }
+    let r = ask_bank(c, Ask.Me { who: k.who.clone(), turn: .Some(k.turn) }, std.time.seconds(1))
+    if r.status == 200 { ledger.with { mut l => l.heard(k.who, k.turn, now) }; return .None }
+    if r.status != 503 && r.status != 504 { return .Some(r) }
+    match (ledger.with { mut l => l.believes(k, now, true) }) { .Good => .None, .Ended => .Some(no(401, OLD_KEY)), .Unsure => .Some(r) }
 }
 
 fn wait() -> std.time.Duration { std.time.seconds(3) }
 
 layer Doors(c: vircolac.nats.Client, secret: str, ledger: std.sync.Mutex<Ledger>): http.WorkerHandler needs { std.tasks.Tasks, std.sys.Stdio } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
-        let post = meta.route_id == JOIN || meta.route_id == ACT
+        let post = meta.route_id == JOIN || meta.route_id == ACT || meta.route_id == KEY
         // A page that is open in somebody's browser cannot send this kind of content by itself.
         if post && req.header("content-type") != .Some("application/json") { return .Reply(said(no(415, "it has to be application/json"))) }
         if meta.route_id == JOIN { return .Reply(said(enter(c, secret, ledger, req.body_bytes()))) }
+        if meta.route_id == KEY { return .Reply(said(change(c, secret, ledger, req.body_bytes()))) }
         if meta.route_id == REGION {
             let (x, y) = try { (std.num.parse_u64(req.param(0) ?? "")?, std.num.parse_u64(req.param(1) ?? "")?) } catch { std.Malformed { .. } => return .Reply(said(no(404, "there is no such region"))), std.Overflow { .. } => return .Reply(said(no(404, "there is no such region"))) }
             return .Reply(said(ask_world(c, Wish.See { x, y }, wait())))
@@ -147,16 +234,21 @@ layer Doors(c: vircolac.nats.Client, secret: str, ledger: std.sync.Mutex<Ledger>
         if meta.route_id == PRICES_OF { return .Reply(said(ask(c, PRICES_AT, std.json.encode(PriceOf { good: req.param(0) ?? "", span: req.param(1) ?? "" }), wait()))) }
         if meta.route_id == WAGERS { return .Reply(said(ask_bank(c, Ask.Wagers, wait()))) }
         // From here on it matters who it is.
-        let .Some(who) = who_has(secret, req.bearer() ?? "") else { return .Reply(said(no(401, "that is no key of ours")) ) }
+        let .Some(key) = who_has(secret, req.bearer() ?? "") else { return .Reply(said(no(401, "that is no key of ours")) ) }
         let act = if meta.route_id == ACT { req.param(0) ?? "" } else { "" }
         let paid = meta.route_id == ACT && act != "walk"
-        if !(ledger.with { mut l => l.may(who, paid, std.sync.wait_clock_ns()) }) { return .Reply(said(no(429, "not so fast"))) }
-        if meta.route_id == ME { return .Reply(said(ask_bank(c, Ask.Me { who }, wait()))) }
-        if meta.route_id == QUESTS_OF { return .Reply(said(ask(c, QUESTS_AT, std.json.encode(Curious { who }), wait()))) }
+        if !(ledger.with { mut l => l.may(key.count(), paid, std.sync.wait_clock_ns()) }) { return .Reply(said(no(429, "not so fast"))) }
+        let who = key.who.clone()
+        // The bank looks at the key itself, in the same moment in which it does something.
+        if meta.route_id == ME { return .Reply(said(ask_bank(c, Ask.Me { who, turn: .Some(key.turn) }, wait()))) }
+        if meta.route_id == QUESTS_OF {
+            if turned_away(c, ledger, key) is .Some(r) { return .Reply(said(r)) }
+            return .Reply(said(ask(c, QUESTS_AT, std.json.encode(Curious { who }), wait())))
+        }
         let sent = std.json.decode_bytes<Command>(req.body_bytes()) catch { std.json.Bad { .. } => return .Reply(said(no(400, "that is no command"))) }
         // The path says what it is, because the limiter goes by it.
         let command = Command { act, ..sent.clone() }
-        let r = if command.is_worldly() { ask_world(c, Wish.Do { who, command }, wait()) } else { bring(c, who, command) }
+        let r = if command.is_worldly() { turned_away(c, ledger, key) ?? ask_world(c, Wish.Do { who, command }, wait()) } else { bring(c, key, command) }
         .Reply(said(r))
     }
 }
@@ -165,6 +257,7 @@ layer Site: http.Exchange {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         let plan = http.BodyPlan.Worker { max_bytes: .Some(4096) }
         b.add_with_plan(.Post, "/join", JOIN, plan)?
+        b.add_with_plan(.Post, "/key", KEY, plan)?
         b.add_with_plan(.Post, "/act/{act}", ACT, plan)?
         b.add_with_plan(.Get, "/me", ME, plan)?
         b.add_with_plan(.Get, "/quests", QUESTS_OF, plan)?

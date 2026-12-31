@@ -41,6 +41,9 @@ fn Vault.gift(mut v: Vault, x: Gift, from: str) needs { std.sys.Fs, std.sys.Cloc
     for i in 0..x.goods.len() { v.say(wallet_of(x.who), "$from:$i:${x.id}", .Found { good: x.goods[i].good.clone(), n: x.goods[i].n, given: from == "g" })? }
 }
 
+/// The no to a key that is not the good one any more. A program comes without a key, by its account.
+fn spent(w: Wallet, turn: Option<u64>) -> Option<Reply> { if turn is .Some(t) && t != w.turn { .Some(no(401, OLD_KEY)) } else { .None } }
+
 /// Does what somebody asks. The answer is only given once it is on disk.
 fn Vault.answer(mut v: Vault, a: Ask) -> Reply needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
     let now = std.sys.Clock.wall().ns
@@ -49,10 +52,18 @@ fn Vault.answer(mut v: Vault, a: Ask) -> Reply needs { std.sys.Fs, std.sys.Clock
             if !is_name(who) || claim == "" { return no(400, "a name is 1 to 24 small letters, digits and -, and begins with a letter") }
             if v.wallet(who)?.is_none() { v.say(wallet_of(who), "join", .Join { claim: claim.clone() })? }
             let w = v.wallet(who)? ?? Wallet {}
-            if w.claim == claim { yes(200, mine(w, v.game)) } else { no(409, "somebody has this name") }
+            if w.claim == claim { yes(200, Turn { turn: w.turn }) } else { no(409, "somebody has this name") }
         },
-        .Do { who, command, seen } => {
+        .Rekey { who, claim, turn } => {
             let .Some(w) = v.wallet(who)? else { return no(404, "join first") }
+            // The key alone is not enough, or a thief could lock the owner out.
+            if w.claim != claim { return no(403, "that is not the claim of this name") }
+            if w.turn == turn { v.say(wallet_of(who), "key:$turn", .Rekey { turn })? }
+            yes(200, Turn { turn: (v.wallet(who)? ?? Wallet {}).turn })
+        },
+        .Do { who, command, seen, turn } => {
+            let .Some(w) = v.wallet(who)? else { return no(404, "join first") }
+            if spent(w, turn) is .Some(refused) { return refused }
             // Every letter costs room on the disk for good, so none is sent for what is known already.
             if w.receipt(command.id).is_some() { return v.outcome(who, command.id)? }
             if command.act == "cancel" {
@@ -68,7 +79,7 @@ fn Vault.answer(mut v: Vault, a: Ask) -> Reply needs { std.sys.Fs, std.sys.Clock
             v.say(wallet_of(who), "c:${command.id}", letter)?
             v.outcome(who, command.id)?
         },
-        .Me { who } => match v.wallet(who)? { .Some(w) => yes(200, mine(w, v.game)), .None => no(404, "join first") },
+        .Me { who, turn } => match v.wallet(who)? { .Some(w) => spent(w, turn) ?? yes(200, mine(w, v.game)), .None => no(404, "join first") },
         .Market { good } => if v.game.has_good(good) { yes(200, board(good, v.market(good)?)) } else { no(404, "there is no such good") },
         .Wagers => {
             let all: Vec<Slip> = []

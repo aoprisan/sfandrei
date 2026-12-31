@@ -101,7 +101,16 @@ One loop looks at the book of all regions, and not each region for itself: a dra
 
 ## Who is who
 
-A key is a name with an HMAC of it, so the gate looks nothing up and any number of gates could run. That a name belongs to somebody is decided by the bank, in the wallet: the first claim counts. The bank sees only an HMAC of the claim. Without a claim, a second `join` would hand out somebody else's key, and refusing it would lock out whoever lost the first answer.
+A key is a name with an HMAC of it, so the gate refuses made-up ones without asking anybody. That a name belongs to somebody is decided by the bank, in the wallet: the first claim counts. The bank sees only an HMAC of the claim. Without a claim, a second `join` would hand out somebody else's key, and refusing it would lock out whoever lost the first answer.
+
+**Keys have numbers.** The number is in the key and under the HMAC, and the wallet says which one is good. To end a key is to add one.
+
+- *No digests of keys in the bank.* With a number there is nothing to steal there, and a lost answer can be given again, because the gate makes the same key once more. A key made of dice would be gone.
+- *It takes the claim.* If the key were enough, a thief could be faster and lock the owner out.
+- *A request names the key that shall end.* So one that comes twice, or late, ends no key of today.
+- *The bank looks at the number in the same moment in which it does something.* So no money moves with an old key, however many gates there are.
+- *Walking never comes to the bank.* For that the gate asks, and believes the answer for 2 seconds. While the bank is away it goes by what it heard last, because then nobody can end a key either, and players should be able to go on walking. Whoever it has never heard of has to wait.
+- *Each key has its own tries.* A thief with an old key would else use up those of the owner.
 
 Players and programs speak to the bank in the same words, and only some of them are for players. The gate builds those itself, field by field, so nothing that a player sends can become one of the others.
 

@@ -63,6 +63,21 @@ test "a name belongs to who came first" {
     check_audit(p)
 }
 
+test "a key ends once, however often its end is asked for, and nothing else changes" {
+    let p = paper()
+    p.join("ana")
+    let before = p.wallet("ana")
+    for _i in 0..3 { p.tell("p.ana", .Rekey { turn: 0 }) }
+    assert p.wallet("ana") == Wallet { turn: 1, ..before }
+    p.tell("p.ana", .Rekey { turn: 5 })
+    assert p.wallet("ana").turn == 1
+    p.tell("p.ana", .Rekey { turn: 1 })
+    assert p.wallet("ana").turn == 2
+    // A wallet from before there were numbers.
+    assert std.json.decode_bytes<Wallet>(std.bytes.of_str("{\"claim\":\"c\",\"coins\":5}"))? == Wallet { claim: "c", coins: 5 }
+    check_audit(p)
+}
+
 test "an order gets the price that was there, and the rest of its own back" {
     let p = paper()
     p.join("ana"); p.join("ben")
