@@ -77,7 +77,7 @@ The first commands cost less than 5 KB each, and from about 25,000 on each adds 
 
 **2. A storm for taram**
 - An hour of random deaths every night, as the plant has, and a short one in CI. After each death the audit, and at the end a limit on the size of the folder. `just realm` kills only by its script, and is too short to see a disk fill up.
-- *Done when* it runs on its schedule and fails today for the right reason: the size of the folder. Until step 4 is done that limit only warns, or every night would be red.
+- *Done when* it runs on its schedule, the audit is right after each death, and it warns that the folder is too big. Step 4 turns that warning into a failure.
 
 **3. Backup and restore of the bank**, while it runs
 - [fehu](https://github.com/aoprisan/fehu) hands out a snapshot from one consistent moment. `kv` has snapshots, too, and strigoi would have to offer them.
