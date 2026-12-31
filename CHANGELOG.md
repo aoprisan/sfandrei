@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **taram's bank is some 1.7 times as fast**, with strigoi 0.8.0: 479 to 567 commands a second in place of 228 to 323, with 32 at once. All letters of a command wait for the disk once, together, and the answer still goes out only after that. No folder has to be converted.
+- **The plant has strigoi 0.8.0, too.** If a son died just before a flush and the power failed soon after, its journal could refuse to open, and somebody had to look at it. A plant of 0.16.0 goes on with its journal.
 - A new check, `tools/realm.py answered`: the bank is killed right after it has said yes, and what it said yes to is there.
 
 ## 0.16.0, 31 December 2026
