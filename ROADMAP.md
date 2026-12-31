@@ -5,7 +5,7 @@ Written on 31 December 2026, at 0.15.0. It says where the three applications sta
 ## In short
 
 1. **Retire usturoi.** It has answered its questions, and it cost 30% of each CI run. *Done on 31 December.*
-2. **Make taram's bank safe to run for long.** Its folder grew to 5.4 GB in 200,000 commands, and nearly all of that is garbage. Before the repair come a nightly storm, to prove it, and a backup, because the repair is the first thing that deletes from the bank's folder.
+2. **Make taram's bank safe to run for long.** Its folder grew to 5.4 GB in 200,000 commands, and nearly all of that was garbage. *Done.* Before the repair come a nightly storm, to prove it, and a backup, because the repair is the first thing that deletes from the bank's folder.
 3. **Then the rest of taram**: accounts for programs, keys, throughput, and only after those new features.
 4. **Keep sfandrei as it is**, the reference for all eight libraries, with small repairs.
 
@@ -84,8 +84,8 @@ The first commands cost less than 5 KB each, and from about 25,000 on each adds 
 - It needed nothing from strigoi: the bank copies its folder itself between two commands, and links the large files. `just realm` takes a backup under load and goes back to it, and the storm opens one from the middle of it.
 - *Done when* a copy taken under load opens elsewhere with the right audit, and the README says how to go back to one.
 
-**4. The bank's disk**
-- *The cheap way is enough.* With blobs turned off and nothing else, 200,000 commands left 17 MB, and never more than 43. That is in a branch of strigoi and waits for its release 0.7.3. Until then the bank's folder grows as before.
+**4. The bank's disk.** *Done, with strigoi 0.7.3.*
+- *The cheap way was enough.* With blobs turned off and nothing else, 200,000 commands left 18 MB, and never more than 44.
 - **First try the cheap way**: `kv` takes a `blob_threshold`, and strigoi opens it with the default of 1 KB. With a higher one the states stay in the tables, which `kv` compacts by itself. Nobody has tried what that does to size and speed.
 - **If that is not enough**, strigoi gets a way to collect garbage in an open `Crypt`, and the bank and the quests call it when they tidy. By size as well as by the hour, because a busy bank fills gigabytes in an hour. It must stay well under the 5 seconds after which the father kills, or be done in parts.
 - `kv` can refuse all work after a collection that failed, until it is opened again. The bank then has to end and leave the rest to its father.

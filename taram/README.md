@@ -235,7 +235,7 @@ Money rules that a player may want to know: you can give away only what you have
 - **No TLS.** The gate listens on 127.0.0.1 only. Something in front of it has to do that, and to limit single addresses.
 - **A key cannot be changed or taken away**, except all of them at once with a new secret. A new secret also makes all claims void, so everybody would lose their name.
 - **Somebody can come as many players.** All newcomers together are held to 2 a second, and what they get for a welcome comes out of a treasury that ends. They cannot pay it to one of them, but they can buy worthless things from that one at a high price, if nobody else offers the same for less, or lose bets to them. And what quests and merchants give them is theirs, so it can be paid on. A game that minds sets `welcome` to 0 and keeps such rewards small.
-- **The bank's folder grows, and faster the longer it runs**: 31 MB after 6,700 commands, and 5.4 GB after 203,000. Nearly all of it is garbage that nobody collects yet, and the [roadmap](../ROADMAP.md) says what is planned. Ids are forgotten after a week, old wagers and players never.
+- **The bank keeps every wager and every player for good.** What they replace takes no room for long: after 200,000 commands of 500 players the folder had 18 MB, and never more than 44. Ids are forgotten after a week, old wagers and players never.
 - **Many false players can still be a nuisance.** They can fill a wager, which takes 500 bets, and crowd the place where newcomers begin, which takes 500 bodies. It costs them stakes, and gives them nothing.
 - **Where everybody stands is worth less than money**: it is written every 2 seconds, and what a patch had left can be up to that old after a crash.
 - **A place counts only for players.** Programs speak to the bank directly, so a merchant trades from nowhere. And only the moment of the command counts: an offer stays in the book when its owner walks away.
@@ -261,6 +261,8 @@ Measured with `just load` on a shared virtual machine with 4 cores, where an fsy
 So the news costs a sixth to nearly a half, and most of that is one more write for each of its letters. The player has the answer before that. By these numbers, a bank would be busy with some 1200 players who each do something every 5 seconds. That is arithmetic, not a test: gate and world were not part of it, and another disk gives other numbers.
 
 The quests read about 1200 facts a second, measured on another day with the news that this test leaves behind. The bank made no more than some 400 commands a second then, so they keep up. The price history read about 4900 sales a second, measured once with 0.13.0.
+
+`tools/load.py long` sends 200,000 commands, looks at the folder all the while, and fails if it ever has 200 MB. It takes some 14 minutes.
 
 A wager with 3000 bets is paid out in about 0.2 seconds, and nobody else is served meanwhile.
 

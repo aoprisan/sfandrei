@@ -13,8 +13,7 @@ is counted as in `tools/realm.py`, and a new realm begins. It fails if
 - wallets, quests, prices and the news tell different stories
 - a son outlives its father, a program says that a person has to look, or something traps
 - somebody gets no answer for a minute
-
-It only warns if the bank's folder is larger than FOLDER_MB (default 100), as long as nothing gives disk back: see ROADMAP.md.
+- the bank's folder is larger than FOLDER_MB (default 100) at the end
 
 The seed fixes what the storm decides to do, but not how fast the programs are: the same seed gives a similar storm, not the same one. AT_ONCE
 says how many realms there are at a time, and KEEP is a folder for the logs of a realm that failed.
@@ -284,10 +283,8 @@ def one(name, seed, seconds):
         assert seconds < 30 or kinds >= {"walk", "gather", "buy", "sell", "make", "bet", "pay"} and sum(s.counts.values()) >= seconds / 15, f"the storm was too weak to prove anything: {kinds}, {s.counts}"
         tell(f"{name}: {sum(s.counts.values())} strikes: " + "; ".join(f"{k}: {v}" for k, v in sorted(s.counts.items())))
         tell(f"{name}: {n} commands, {again} of them sent again, and {len(s.gifts)} gifts and finds; {saved}. {story}")
-        if size > FOLDER_MB:
-            text = f"{name}: the bank's folder has {size:.0f} MB after {n} commands, and should stay under {FOLDER_MB}"
-            print(f"::warning title=The bank's folder::{text}" if "GITHUB_ACTIONS" in os.environ else f"warning: {text}", flush=True)
-        else: tell(f"{name}: the bank's folder has {size:.0f} MB")
+        tell(f"{name}: the bank's folder has {size:.0f} MB")
+        assert size <= FOLDER_MB, f"the bank's folder has {size:.0f} MB after {n} commands, and should stay under {FOLDER_MB}"
 
 
 def lane(i):
@@ -303,7 +300,7 @@ def lane(i):
                 keep.mkdir(parents=True, exist_ok=True)
                 for x in (realm.WORK / name).glob("*.log"): shutil.copy(x, keep)
             return False
-        # A folder can have a gigabyte.
+        # Two realms after the other need no more room than one.
         shutil.rmtree(realm.WORK / name, ignore_errors=True)
     return True
 
