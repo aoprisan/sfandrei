@@ -103,9 +103,12 @@ class Realm:
         return subprocess.run([PROGRAM, *(str(w) for w in what)], capture_output=True, text=True, timeout=wait, env=self.env("owner"))
 
     def denied(self):
-        """What the server did not let our own programs do. `tried` has the lines on which a script tried it."""
+        """What the server did not let our own programs do. `tried` has the lines on which a script tried it.
+
+        An answer may only go out on the line on which the question came in. If NATS died in between it is refused, and whoever asked asks
+        again with the same id. That is no permission that is missing."""
         if "nats" not in self.alive: return set()
-        return {(who, subject) for cid, who, subject in re.findall(r'cid:(\d+) .*Violation - User "(\w+)".*Subject "([^"]+)"', self.log("nats")) if cid not in self.tried}
+        return {(who, subject) for cid, who, subject in re.findall(r'cid:(\d+) .*Violation - User "(\w+)".*Subject "([^"]+)"', self.log("nats")) if cid not in self.tried and not subject.startswith("_INBOX.")}
 
     def grant(self, path):
         r = self.program("grant", "-", path, wait=60)
