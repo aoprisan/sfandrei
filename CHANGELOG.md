@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+**usturoi, the kitchen, is retired.** sfandrei does the same as in 0.15.0, and taram got a backup and accounts for its programs.
+
+- **Its code is at the tag `v0.15.0`**, and builds from there. What its trials found is in [ADR 0013](docs/adr/0013-what-the-kitchen-taught.md).
+- **The admin pages in `operator/` are for the plant only.** `SERVICE` is no longer read. Whoever runs a kitchen of 0.15.0 needs the pages of 0.15.0 as well.
+- **`just storm` in taram**: random deaths of its programs and servers while a crowd plays, 45 seconds in CI and an hour every night. It fails if the bank's folder has more than 100 MB at the end.
+- **The bank's folder no longer grows without end**, with strigoi 0.7.3: 18 MB after 200,000 commands, where it had 5.4 GB. A folder from before shrinks while the bank works. `tools/load.py long` in taram measures it.
+- **`taram backup NATS NAME`** copies the folders of prices, quests and bank while they run, which holds up the bank for some 15 ms, whatever its size. `taram forget-news NATS` is for the way back, and the [README](taram/README.md#backup-and-the-way-back) says how.
+- **[Accounts](taram/README.md#accounts) for the programs of taram**, in `taram/tools/nats.conf`. A merchant that somebody has broken into can spend its own budget and nothing more.
+- **Merchant and quests no longer fill their own budget.** The owner does, once, with `taram grant NATS FILE`, and they wait for it. In a realm from before, they have it already.
+- **Requests have other subjects**: `taram.bank.give.quests` and not `taram.bank`, see `taram/rights.blood`. So bring all programs of taram to this version together. A program of your own has to use the new ones, and `taram ask` finds them by itself.
+- **taram refuses to send a password for NATS to another machine**, because it speaks without TLS.
+- **[A roadmap](ROADMAP.md)** says what comes next.
+
+No folder has to be converted.
+
 ## 0.15.0, 30 December 2026
 
 **The admin pages show the way of data through each library**, for the plant, the kitchen and the game. The three applications themselves do the same as in 0.14.0.

@@ -9,7 +9,10 @@ usage: taram bank MQTT NATS GAME FOLDER   keeps everything of value, in FOLDER
        taram merchant NATS FILE           buys and sells as FILE says
        taram quests NATS GAME FILE FOLDER gives rewards as FILE says, and keeps in FOLDER how far everybody is
        taram prices NATS GAME FOLDER      keeps in FOLDER what every good has cost
+       taram grant NATS FILE              gives the merchant or the quests of FILE their budget, and a merchant its first goods
        taram ask NATS bank|world JSON     asks once, for a person or a script
+       taram backup NATS NAME             has prices, quests and bank copy their folders to FOLDER.backups/NAME
+       taram forget-news NATS             throws the news away, for a bank that comes from a backup
 
 MQTT is like 127.0.0.1:1883, with MQTT_USER and MQTT_PASSWORD. NATS is like nats://127.0.0.1:4222, or - for what is in NATS_URL.
 """
@@ -23,31 +26,35 @@ fn start(role: str, a: Vec<str>, signals: std.sys.SignalWatcher) -> u8
         if role == "bank" && a.len() == 4 {
             let .Some(at) = place(a[0], login) else { return WRONG }
             let .Some(game) = game_at(a[2]) else { return WRONG }
-            return bank(at, nats_at(a[1]), a[3], move game, signals, login)
+            let .Some(url) = nats_at(a[1]) else { return WRONG }
+            return bank(at, url, a[3], move game, signals, login)
         }
         if role == "world" && a.len() == 4 {
             let .Some(at) = place(a[0], login) else { return WRONG }
             let .Some(game) = game_at(a[2]) else { return WRONG }
-            return world(at, nats_at(a[1]), a[3], game, signals, login)
+            let .Some(url) = nats_at(a[1]) else { return WRONG }
+            return world(at, url, a[3], game, signals, login)
         }
+        // All others begin with NATS.
+        let .Some(url) = nats_at(if a.is_empty() { "" } else { a[0] }) else { return WRONG }
         if role == "gate" && a.len() == 3 {
             let port = std.num.parse_u64(a[1]) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
             if port == 0 || port > 65535 { std.sys.Stdio.eprintln("taram: ${a[1]} is no port"); return WRONG }
-            return gate(nats_at(a[0]), port.to_u16(), a[2], signals)
+            return gate(url, port.to_u16(), a[2], signals)
         }
         if role == "derby" && a.len() == 3 {
             let open_s = std.num.parse_u64(a[2]) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
             if open_s == 0 || open_s > 3600 { std.sys.Stdio.eprintln("taram: betting is open for 1 to 3600 seconds"); return WRONG }
-            return derby(nats_at(a[0]), a[1], open_s, signals)
+            return derby(url, a[1], open_s, signals)
         }
-        if role == "merchant" && a.len() == 2 { return merchant(nats_at(a[0]), a[1], signals) }
+        if role == "merchant" && a.len() == 2 { return merchant(url, a[1], signals) }
         if role == "quests" && a.len() == 4 {
             let .Some(game) = game_at(a[1]) else { return WRONG }
-            return quests(nats_at(a[0]), game, a[2], a[3], signals)
+            return quests(url, game, a[2], a[3], signals)
         }
         if role == "prices" && a.len() == 3 {
             let .Some(game) = game_at(a[1]) else { return WRONG }
-            return prices(nats_at(a[0]), game, a[2], signals)
+            return prices(url, game, a[2], signals)
         }
         std.sys.Stdio.eprintln(USAGE)
         WRONG
@@ -69,7 +76,12 @@ fn place(text: str, login: Login) -> Option<skeyti.Place> needs { std.sys.Stdio 
 
 /// The address of the NATS server. A `-` stands for `NATS_URL`, because everybody on this machine can read the arguments of a program, and
 /// the address may have a password in it.
-fn nats_at(text: str) -> str needs { std.sys.Env } { if text == "-" { std.sys.Env.var("NATS_URL") ?? "" } else { text.clone() } }
+/// Nothing if a password in it would leave this machine.
+fn nats_at(text: str) -> Option<str> needs { std.sys.Env, std.sys.Stdio } {
+    let url = if text == "-" { std.sys.Env.var("NATS_URL") ?? "" } else { text.clone() }
+    if !keeps_secret(url) { std.sys.Stdio.eprintln("taram: a password for NATS goes only to a server on this machine"); return .None }
+    .Some(url)
+}
 
 fn game_at(path: str) -> Option<Game> needs { std.sys.Fs, std.sys.Stdio } {
     let raw = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("taram: $path: ${kind.message()}"); return .None } }
@@ -80,7 +92,15 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, skeyti.NoStore() } {
         let a = std.os.args()
         if a.is_empty() { std.sys.Stdio.eprintln(USAGE); return WRONG }
-        if a[0] == "ask" && a.len() == 4 && (a[2] == "bank" || a[2] == "world") { return ask_once(nats_at(a[1]), "$ROOT.${a[2]}", a[3]) }
+        if ["ask", "grant", "backup", "forget-news"].any({ x => x == a[0] }) {
+            let .Some(url) = nats_at(if a.len() > 1 { a[1] } else { "" }) else { return WRONG }
+            if a[0] == "ask" && a.len() == 4 && (a[2] == "bank" || a[2] == "world") { return ask_once(url, a[2], a[3]) }
+            if a[0] == "grant" && a.len() == 3 { return grant(url, a[2]) }
+            if a[0] == "backup" && a.len() == 3 { return backup(url, a[2]) }
+            if a[0] == "forget-news" && a.len() == 2 { return forget_news(url) }
+            std.sys.Stdio.eprintln(USAGE)
+            return WRONG
+        }
         // Before any thread starts, so that all of them leave these signals to us.
         let signals = std.sys.Signals.open([.Int, .Term]) catch { _ => { std.sys.Stdio.eprintln("taram: no signals"); return 1 } }
         defer std.sys.SignalWatcher.close(move signals) ?? ()

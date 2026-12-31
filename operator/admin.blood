@@ -3,7 +3,6 @@ namespace consoleui
 
 @derive(Copy)
 pub struct Sample { value: u64, ms: u64 }
-pub struct Change { at: i64, text: str }
 
 priv fn record(mut m: Page, value: u64, ms: u64) {
     if m.samples.len() >= 120 { let _ = m.samples.try_remove(0) }
@@ -14,38 +13,6 @@ fn plant_sample(mut m: Page, p: Plant, ms: u64) {
     let count = 0u64
     for s in p.sites { if s.age <= 10000 && s.load is .Some(n) && n > 0 { count = count.saturating_add(n.to_u64()) } }
     record(mut m, count / 1000, ms)
-}
-
-priv fn changed(mut m: Page, at: i64, text: str) {
-    if m.events.len() >= 120 { let _ = m.events.try_remove(0) }
-    m.events.push(Change { at, text: text.clone() })
-}
-
-fn previous(r: Option<Rail>, job: str) -> str {
-    if r is .Some(old) {
-        for t in old.tickets { for b in t.bars { if b.job == job { return b.stage.clone() } } }
-    }
-    ""
-}
-
-fn kitchen_sample(mut m: Page, r: Rail, ms: u64) {
-    let active = 0u64
-    if m.rail is .Some(old) {
-        if old.life != r.life { changed(mut m, r.now, "Kitchen restarted · life ${r.life}") }
-        if old.orders != r.orders { changed(mut m, r.now, if r.orders { "Orders online" } else { "Orders offline" }) }
-    }
-    for i in 0..r.stations.len() {
-        if i >= r.names.len() { break }
-        if m.rail is .Some(old) && i < old.stations.len() && old.stations[i].alive == r.stations[i].alive { continue }
-        changed(mut m, r.now, "${r.names[i]} · ${if r.stations[i].alive { "online" } else { "offline" }}")
-    }
-    for t in r.tickets {
-        if t.off == 0 && t.served == 0 { active += 1 }
-        for b in t.bars {
-            if previous(m.rail, b.job) != b.stage { changed(mut m, r.now, "${t.id} · ${b.station} · ${b.dish} · ${b.stage}") }
-        }
-    }
-    record(mut m, active, ms)
 }
 
 fn metric(mut v: dreyri.View<Msg>, label: str, value: str) {
@@ -60,7 +27,7 @@ fn node(mut v: dreyri.View<Msg>, focus: str, name: str, state: str) {
 }
 
 priv fn chart(mut v: dreyri.View<Msg>, m: Page, timing: bool) {
-    let title = if timing { "API response · ms" } else if m.kitchen { "Active orders" } else { "Live meter total · kW" }
+    let title = if timing { "API response · ms" } else { "Live meter total · kW" }
     let peak = 1u64
     let last = 0u64
     for s in m.samples {
@@ -146,64 +113,9 @@ priv fn energy(mut v: dreyri.View<Msg>, m: Page, p: Plant) {
     }
 }
 
-priv fn service(mut v: dreyri.View<Msg>, m: Page, r: Rail) {
-    let busy = 0u64
-    let capacity = 0u64
-    let due = 0u64
-    for s in r.stations { busy += s.cooking }
-    for n in r.burners { capacity += n }
-    for t in r.tickets {
-        if t.served == 0 && t.off == 0 && t.ready < r.now { due += 1 }
-    }
-    if !r.orders { v.leaf("p", [("role", "alert")], "Order intake offline") }
-    v.el("div", [("class", "strip")]) { mut v =>
-        let served = 0u64
-        for t in r.tickets { if t.served > 0 && r.now - t.served < 60000 { served += 1 } }
-        metric(mut v, "Served · last 60s on rail", "$served")
-        metric(mut v, "Kitchen life", "${r.life}")
-        metric(mut v, "Burners busy", "$busy/$capacity")
-        metric(mut v, "Overdue", "$due")
-        if r.door is .Some(d) { metric(mut v, "Door occupancy", "${d.inside}/${d.places}") }
-    }
-    v.leaf("h2", [], "Door → NATS → Kitchen → Stations")
-    v.el("div", [("class", "nodes")]) { mut v =>
-        for i in 0..r.stations.len() {
-            if i >= r.names.len() { break }
-            let s = r.stations[i]
-            node(mut v, m.focus, r.names[i], if s.alive { "${s.celsius.to_i64()} °C" } else { "offline" })
-        }
-    }
-    v.el("section", []) { mut v =>
-        for i in 0..r.stations.len() {
-            if i >= r.names.len() || i >= r.burners.len() { break }
-            if m.focus != "" && m.focus != r.names[i] { continue }
-            let s = r.stations[i]
-            line(mut v, r.names[i], if s.alive { "${s.cooking}/${r.burners[i]} burners" } else { "No heartbeat" })
-            v.leaf("progress", [("max", "${r.burners[i]}"), ("value", "${s.cooking}"), ("aria-label", r.names[i].clone())], "")
-        }
-        if r.door is .Some(d) {
-            for a in d.apps { line(mut v, a.app, "${a.taken} admitted · ${a.refused} refused") }
-        }
-    }
-    for t in r.tickets {
-        if t.served > 0 || t.off > 0 { continue }
-        for b in t.bars {
-            if b.stage == "lost" || b.stage == "in doubt" {
-                v.leaf("p", [("role", "alert")], "${t.id} · check ${b.dish} at ${b.station} before answering")
-                if m.key != "" && !m.stale && !m.sending {
-                    for (word, label) in [("Again", "Cook again"), ("Ready", "It is ready"), ("Off", "Call order off")] {
-                        action(mut v, label, Choice { name: b.job.clone(), word: word.clone() })
-                    }
-                }
-            }
-        }
-    }
-}
-
 fn admin(mut v: dreyri.View<Msg>, m: Page) {
-    if m.plant.is_none() && m.rail.is_none() { return }
-    if m.plant is .Some(p) { energy(mut v, m, p) }
-    if m.rail is .Some(r) { service(mut v, m, r) }
+    let .Some(p) = m.plant else { return }
+    energy(mut v, m, p)
     v.el("div", [("class", "grid")]) { mut v =>
         chart(mut v, m, false)
         chart(mut v, m, true)
@@ -218,23 +130,13 @@ fn admin(mut v: dreyri.View<Msg>, m: Page) {
         }
         let query = std.text.lower(m.query)
         let count = 0u64
-        if m.rail is .Some(r) {
-            for i in 0..m.events.len() {
-                let e = m.events[m.events.len() - i - 1]
-                if query == "" || std.text.lower(e.text).contains(query) {
-                    line(mut v, "${(r.now - e.at) / 1000}s ago", e.text)
-                    count += 1
-                }
-            }
-        } else {
-            for i in 0..m.moves.len() {
-                let e = m.moves[m.moves.len() - i - 1]
-                let text = "${e.site} / ${e.kind} · ${e.text}"
-                if query == "" || std.text.lower(text).contains(query) {
-                    line(mut v, "${e.ago / 1000}s ago", text)
-                    count += 1
-                    if count >= 60 { break }
-                }
+        for i in 0..m.moves.len() {
+            let e = m.moves[m.moves.len() - i - 1]
+            let text = "${e.site} / ${e.kind} · ${e.text}"
+            if query == "" || std.text.lower(text).contains(query) {
+                line(mut v, "${e.ago / 1000}s ago", text)
+                count += 1
+                if count >= 60 { break }
             }
         }
         if count == 0 { v.leaf("p", [], "No matching events yet") }

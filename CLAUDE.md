@@ -21,9 +21,8 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - `tools/night.sh`: the demo and the end-to-end test. `tools/storm.py`: random deaths, short in CI and an hour every night.
 - `tools/show.sh`: the whole haunted plant with its page, to look at. `tools/demo.sh`: the pages with the made-up plant, for the web. `tools/crowd.py` (300 questions at once) and `tools/sign.py` (one request with any subject): for the night. `tools/operators.sh`: the NATS rules with an account for each person.
 - `docs/index.html`: the picture book about the libraries. Change it when a library's features change. It loads nothing from outside, fonts included, and `pages.yml` publishes it from `main`.
-- `operator/` (plant and kitchen) and `taram/web/` (game): the admin pages, with Dreyri. `flows.blood` draws the way of data through a library and is the same in both: change the one in `operator/` and run `just admin`. `ways.blood` says what there is to draw. A shape moves only for something that was counted (ADR 0009).
-- `usturoi/`: a second application, a package of its own with its own lock. Its README says what each file is and what the trials found. After a change there run `just ci` and `just orders` in it, and `just trials` after a change to `trials/` or `model/`.
-- `taram/`: a third application, a backend for open-world games, also a package of its own. After a change there run `just ci` and `just realm` in it. Its README says what each file is, and `DESIGN.md` why. **Value moves only inside letters, and a letter may never fail**: whatever does not fit is refused, and the value goes back with the refusal. A new way for coins or goods to move belongs in the property in `economy_tests.blood` and in the crowd of `tools/realm.py`.
+- `operator/` (plant) and `taram/web/` (game): the admin pages, with Dreyri. `flows.blood` draws the way of data through a library and is the same in both: change the one in `operator/` and run `just admin`. `ways.blood` says what there is to draw. A shape moves only for something that was counted (ADR 0009).
+- `taram/`: a second application, a backend for open-world games, a package of its own with its own lock. After a change there run `just ci`, `just realm` and `just storm` in it. Its README says what each file is, and `DESIGN.md` why. **Value moves only inside letters, and a letter may never fail**: whatever does not fit is refused, and the value goes back with the refusal. **A new request needs a subject in `rights.blood`, an account in `tools/nats.conf` and a line in `accounts` of `tools/realm.py`**, or the server drops it without a word. A new way for coins or goods to move belongs in the property in `economy_tests.blood` and in the crowd of `tools/realm.py`.
 
 ## Rules
 
@@ -45,7 +44,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - **No son waits longer than its beat.** A call to JetStream may take 700 ms, so beat between two of them.
 - **Do not claim that pricolici is better here than a fixed limit.** Nobody measured it.
 - **Opening the journal reads all of it.** So never once per run: ask an open `Crypt` with `fate`. Beat for each run all the same, and tidy every hour.
-- A new way to die belongs in `tools/storm.py`. Take the guarantee out in a copy and see the storm fail.
+- A new way to die belongs in `tools/storm.py`, or in the one of `taram/`. Take the guarantee out in a copy and see the storm fail.
 - Every channel is bounded, and the edge empties `wire` before it waits.
 - Network bytes are hostile: refuse by name, never trap, and never log payloads.
 - Commit messages say what changed and why. Do not tag without asking.

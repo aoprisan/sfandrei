@@ -7,6 +7,7 @@ import shutil
 import socket
 import threading
 import time
+import realm
 
 
 class Crowd:
@@ -64,13 +65,14 @@ class Counts:
         self.add("http.busy" if code == 503 else "http.often" if code == 429 else "http.late" if code == 504 else "http.answered")
 
 
-def hear_nats(port, counts, stopped):
+def hear_nats(game, counts, stopped):
     """Counts messages by subject. A payload is skipped by its length and never read."""
     while not stopped.wait(0.5):
         try:
-            with socket.create_connection(("127.0.0.1", port), 5) as s:
+            with socket.create_connection(("127.0.0.1", game.nats), 5) as s:
                 s.settimeout(1)
-                s.sendall(b'CONNECT {"verbose":false,"pedantic":false,"headers":true}\r\nSUB taram.> 1\r\nPING\r\n')
+                login = json.dumps({"verbose": False, "pedantic": False, "headers": True, "user": "script", "pass": realm.PASSWORDS})
+                s.sendall(b"CONNECT %s\r\nSUB taram.> 1\r\nPING\r\n" % login.encode())
                 rest = b""
                 while not stopped.is_set():
                     try:
@@ -133,7 +135,7 @@ def latest_race(http):
 def observe(game, players, crowd):
     counts = Counts()
     http = count_http(game, counts)
-    for work in ((hear_nats, game.nats, counts, crowd.stopped), (hear_mqtt, game, counts)):
+    for work in ((hear_nats, game, counts, crowd.stopped), (hear_mqtt, game, counts)):
         threading.Thread(target=work[0], args=work[1:], daemon=True).start()
     start = time.monotonic()
     events = collections.deque(maxlen=80)

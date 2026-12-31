@@ -31,6 +31,14 @@ A program that is told of a sale after the bank has written it down can miss it:
 - **It costs throughput**, see the README. Cheaper ways were a stream that may lose something, or numbers for each actor instead of one row for all. The first would have made every quest program ask the bank again, and the second would have made it hard to see that something is missing.
 - The stream's own check for doubles covers two minutes. That is why the number is in the message.
 
+## A backup
+
+The program that writes to a folder copies it, between two pieces of work. So no snapshot of the store is needed: the copy is what a sudden death at that moment would leave, and the storm shows that a bank gets up again from that. `kv` writes tables and blobs once and aside, so they are linked, and only the log, the manifest and strigoi's mark are copied. Link the log too, and the copy goes on changing: a test fails then.
+
+The bank comes last. What quests or prices know and the bank does not would never have happened, and they would take the next facts with these numbers for old and leave them out. The other way round they only miss a moment.
+
+This rests on how `kv` 0.0.28 writes its files. A new Blood has to pass that test before anybody trusts a backup.
+
 ## Payments, and the welcome
 
 Whoever comes gets coins, and nobody can tell whether a name is a person. With payments, a script could have come under a thousand names and sent all of it to one. So the welcome is for spending.
@@ -44,7 +52,7 @@ The first idea was to mark those coins and to spend them first. But then an orde
 
 ## Budgets
 
-`Fund` names the total and not what to add. Ids are forgotten after a week, and a program that funds itself at every start would else get more each week. For the same reason the merchant takes its first goods only if its wallet has never done anything, and the id of its present has the week of the sale in it.
+`Fund` names the total and not what to add. Ids are forgotten after a week, and whoever funds a program at every start would else give it more each week. For the same reason `taram grant` gives the merchant its first goods only if its wallet has never done anything, and the id of its present has the week of the sale in it.
 
 A reward that a budget cannot pay is refused before there is a letter, so the same id works once there is more in it. It is never paid in part.
 
@@ -97,9 +105,19 @@ A key is a name with an HMAC of it, so the gate looks nothing up and any number 
 
 Players and programs speak to the bank in the same words, and only some of them are for players. The gate builds those itself, field by field, so nothing that a player sends can become one of the others.
 
+## What a program may
+
+NATS knows accounts, and can only decide by subject. So the subject says what is asked and about whom, and it is computed from the request, in `rights.blood`. The bank computes it once more and refuses what does not fit. Without that, the merchant could say "fund me" under the subject for its own commands.
+
+- **No list of rights in the bank.** It would need to know who asks, and NATS does not tell it. A signature in each request would, and that is what accounts are for already.
+- **Nobody fills their own budget.** Merchant and quests did that at their start before, out of a file on their own disk, so the budget was only a promise. Now the owner does it, and they wait.
+- Coins and goods have different subjects, because a budget holds back only coins. The merchant needs no goods after its first ones.
+- Wagers and things belong to whoever may use the part of their name before the first `-`. A subject cannot be allowed by the beginning of a word, and a program needs many of both.
+- vircolac has one place for all answers, `_INBOX`, so programs can read those of others. They are about what players and markets have, and never about claims or keys.
+
 ## The gate's limit is fixed
 
-usturoi found no gain in a limit that follows latency. Here nobody tried, so it is the simpler one. Places are kept for money, because a player who cannot walk waits, and one whose bet does not come through before the close is wronged.
+A kitchen that was tried on these libraries found no gain in a limit that follows latency ([ADR 0013](../docs/adr/0013-what-the-kitchen-taught.md), one run each). Here nobody tried, so it is the simpler one. Places are kept for money, because a player who cannot walk waits, and one whose bet does not come through before the close is wronged.
 
 ## Places
 

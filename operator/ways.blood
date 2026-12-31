@@ -1,5 +1,5 @@
-/// The way of data through each of the eight libraries, for the plant and for the kitchen. Pure, and only from what the two
-/// services say. What they do not say is left out, not guessed.
+/// The way of data through each of the eight libraries, for the plant. Pure, and only from what its
+/// panel says. What it does not say is left out, not guessed.
 namespace consoleui
 
 /// Counts that the page keeps itself, because the service only lists what happened lately.
@@ -33,7 +33,7 @@ priv fn wrong(name: str, note: str, bad: bool) -> flows.Stop { flows.Stop { name
 priv fn goes(label: str, n: u64) -> flows.Lane { flows.Lane { label: label.clone(), total: .Some(n) } }
 priv fn returns(label: str, n: u64) -> flows.Lane { flows.Lane { label: label.clone(), total: .Some(n), back: true } }
 priv fn refused(label: str, n: u64) -> flows.Lane { flows.Lane { label: label.clone(), total: .Some(n), back: true, bad: true } }
-priv fn known(label: str, value: str = "") -> flows.Lane { flows.Lane { label: label.clone(), value: value.clone() } }
+priv fn known(label: str) -> flows.Lane { flows.Lane { label: label.clone() } }
 
 priv fn lives(l: Lives) -> str { "life ${l.life}, up ${l.up} s${if l.died == "" { "" } else { ", the last ended by ${l.died}" }}" }
 priv fn on(is: bool) -> str { if is { "connected" } else { "disconnected" } }
@@ -156,118 +156,8 @@ fn plant_ways(m: Page, p: Plant) -> Vec<flows.Flow> {
     all
 }
 
-/// What is new on the rail since the last look.
-fn count_rail(mut m: Page, r: Rail) {
-    for t in r.tickets {
-        let new = true
-        if m.rail is .Some(old) { for o in old.tickets { if o.id == t.id { new = false; if o.served == 0 && t.served > 0 { count(mut m.counts, "served") } } } }
-        if new { count(mut m.counts, "order") }
-        for b in t.bars {
-            let was = previous(m.rail, b.job)
-            if was == b.stage { continue }
-            if was == "" { count(mut m.counts, "guess") }
-            count(mut m.counts, "turn")
-            if b.stage == "cooking" { count(mut m.counts, "cooking") }
-            // A short dish can start and end between two looks.
-            if b.stage == "done" { count(mut m.counts, "done"); if was != "cooking" && b.began > 0 { count(mut m.counts, "cooking") } }
-        }
-    }
-}
-
-fn kitchen_ways(m: Page, r: Rail) -> Vec<flows.Flow> {
-    let all: Vec<flows.Flow> = []
-    let c = m.counts
-    let open = 0u64
-    let (waits, starts, cooking, done, doubt) = (0u64, 0u64, 0u64, 0u64, 0u64)
-    let latest: Option<Bar> = .None
-    for t in r.tickets {
-        if t.off > 0 || t.served > 0 { continue }
-        open += 1
-        for b in t.bars {
-            match b.stage {
-                "waits" | "held" | "queued" | "away" => waits += 1,
-                "starts" => starts += 1,
-                "cooking" => cooking += 1,
-                "done" => done += 1,
-                "lost" | "in doubt" => doubt += 1,
-                _ => (),
-            }
-            if latest is .Some(l) && l.start >= b.start { continue }
-            latest = .Some(b.clone())
-        }
-    }
-
-    all.push(flows.Flow {
-        lib: "vircolac", does: "NATS: orders wait in a stream until a cook has them on disk"
-        stops: [[stop("Apps", "through the door or straight in")], [library("Order stream", on(r.orders), !r.orders)], [stop("Kitchen", "$open orders on the rail")]]
-        lanes: [[known("Orders")], [goes("Orders taken", sum(c, ["order"]))]]
-    })
-
-    if r.door is .Some(d) {
-        let apps: Vec<flows.Stop> = [stop(a.app, "${a.inside} inside") for a in d.apps]
-        let (taken, turned) = (0u64, 0u64)
-        for a in d.apps { taken += a.taken; turned += a.refused }
-        all.push(flows.Flow {
-            lib: "pricolici", does: "Limiter: the house has so many places, and each app keeps some of its own"
-            stops: [apps, [library("Door", "${d.inside} of ${d.places} places taken", d.inside >= d.places)], [stop("Order stream")]]
-            lanes: [[known("Orders"), flows.Lane { label: "Turned away, last 10 s", value: "$turned", back: true, bad: turned > 0 }], [known("Let in, last 10 s", "$taken")]]
-        })
-        all.push(flows.Flow {
-            lib: "kvisl", does: "Streams: the last ten seconds at the door, counted anew every second"
-            stops: [[stop("Let in"), stop("Turned away"), stop("Left")], [library("Window", "10 seconds")], [stop("This page", "$taken in, $turned turned away"), stop("Whoever was turned away", "come back in ${d.wait} s")]]
-            lanes: [[known("What happens at the door")], [known("Once a second")]]
-        })
-    } else {
-        all.push(flows.Flow { lib: "pricolici", does: "Limiter: the house has so many places", stops: [[stop("Apps")], [library("Door", "no word from it", true)], [stop("Order stream")]], lanes: [[known("Orders")], [known("")]] })
-        all.push(flows.Flow { lib: "kvisl", does: "Streams: the last ten seconds at the door", stops: [[stop("Door")], [library("Window", "no word from the door", true)], [stop("This page")]], lanes: [[known("")], [known("")]] })
-    }
-
-    let (row, takes) = if latest is .Some(b) {
-        ([stop("Dish", b.dish), stop("Station", b.station), stop("Hour and queue", "when it was planned")], "${b.dish} takes ${b.takes * r.speed / 60000} min")
-    } else { ([stop("Dish"), stop("Station"), stop("Hour and queue")], "nothing is planned") }
-    all.push(flows.Flow {
-        lib: "transilvania", does: "Decision trees: how long a dish will take, so that all of an order end together"
-        stops: [row.to_vec(), [library("Forest", "trained with LightGBM")], [stop("Plan", takes)]]
-        lanes: [[known("One row")], [goes("Dishes planned", sum(c, ["guess"]))]]
-    })
-
-    let chefs: Vec<flows.Stop> = []
-    let heats: Vec<flows.Stop> = []
-    for i in 0..r.stations.len() {
-        if i >= r.names.len() || i >= r.burners.len() { break }
-        let s = r.stations[i]
-        chefs.push(flows.Stop { name: r.names[i].clone(), note: "${s.cooking} of ${r.burners[i]} burners", lib: true, bad: !s.alive })
-        heats.push(wrong(r.names[i], if s.alive { "${s.celsius.to_i64()} °C" } else { "offline" }, !s.alive))
-    }
-    all.push(flows.Flow {
-        lib: "leikari", does: "Actors: one chef for each station, and nobody else gives its burners away"
-        stops: [[stop("Dishes", "$waits wait")], chefs, [stop("Cooking", "$cooking dishes")]]
-        lanes: [[known("May I start?")], [goes("Burners given", sum(c, ["cooking"]))]]
-    })
-
-    all.push(flows.Flow {
-        lib: "strigoi", does: "Durable steps: every order is a run on disk, and no dish is started twice"
-        stops: [[stop("Orders", "$open open")], [library("Journals", "read by life ${r.life}")], [stop("Wait", "$waits"), stop("Start", "$starts"), stop("Cook", "$cooking"), stop("Done", "$done"), wrong("Nobody knows", "$doubt", doubt > 0)]]
-        lanes: [[goes("Orders", sum(c, ["order"])), returns("Served", sum(c, ["served"]))], [goes("Turns", sum(c, ["turn"]))]]
-    })
-
-    all.push(flows.Flow {
-        lib: "skeyti", does: "Sparkplug over MQTT: jobs go to the stations, and they say what they cook and how hot it is"
-        stops: [[stop("Kitchen", "the host")], [library("skeyti", "MQTT")], heats]
-        lanes: [[goes("Dishes started", sum(c, ["cooking"])), returns("Dishes done", sum(c, ["done"]))], [known("Jobs"), flows.Lane { label: "Heat and jobs", back: true }]]
-    })
-
-    all.push(flows.Flow {
-        lib: "draculea", does: "Processes: a father starts the kitchen again when it dies or hangs"
-        stops: [[library("Father", "after each death, another life")], [stop("Kitchen", "life ${r.life}"), wrong("Door", if r.door.is_some() { "has a father of its own" } else { "no word from it" }, r.door.is_none())]]
-        lanes: [[goes("Lives started", r.life), flows.Lane { label: "Signs of life", back: true }]]
-    })
-    all
-}
-
 fn ways(m: Page) -> Vec<flows.Flow> {
     if m.plant is .Some(p) { return plant_ways(m, p) }
-    if m.rail is .Some(r) { return kitchen_ways(m, r) }
     []
 }
 

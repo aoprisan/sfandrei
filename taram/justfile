@@ -12,6 +12,10 @@ ci:
 realm *names:
     tools/realm.py {{names}}
 
+# Random deaths while a crowd plays: `just storm 45`, or `just storm 45 SEED`
+storm *args:
+    tools/storm.py {{args}}
+
 # The whole realm on this machine, to look at, until Ctrl-C
 show:
     tools/show.py

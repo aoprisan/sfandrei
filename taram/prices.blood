@@ -11,7 +11,8 @@
 /// where the last life ended.
 namespace taram
 
-pub const PRICES_AT: str = "taram.prices"
+pub const PRICES_AT: str = "taram.prices.look"
+pub const PRICES_KEEP: str = "taram.prices.backup"
 
 /// The question of the gate. `span` is `minute`, `hour` or `day`.
 @derive(Eq, Show, std.Json)
@@ -102,6 +103,12 @@ pub fn Annals.save(mut a: Annals, between: () -> ()) needs { std.sys.Fs } fails 
     if a.mark != a.marked { keep_file("${a.dir}/bookmark.json", std.json.encode(a.mark))?; a.marked = a.mark }
 }
 
+/// Copies the folder with all that was heard.
+pub fn Annals.keep(mut a: Annals, name: str) -> Reply needs { std.sys.Fs } fails { Lost } {
+    a.save({ => () })?
+    keep_copy(a.dir, name)
+}
+
 pub fn Annals.answer(a: Annals, q: PriceOf) -> Reply {
     let .Some(i) = a.goods.find_index({ g => g == q.good }) else { return no(404, "there is no such good") }
     let .Some(s) = span_of(q.span) else { return no(404, "it is minute, hour or day") }
@@ -111,7 +118,7 @@ pub fn Annals.answer(a: Annals, q: PriceOf) -> Reply {
 enum Knock { Asked(vircolac.nats.Message), Told(vircolac.nats.Delivery), Lost(str) }
 
 fn asked_prices(c: vircolac.nats.Client, inbox: std.sync.Channel<Knock>) needs { std.sys.Stdio, std.sys.Process } {
-    let sub = c.subscribe(PRICES_AT, vircolac.nats.SubscribeOptions { capacity: 512 }) catch { e => { std.sys.Stdio.eprintln("prices: $e"); std.sys.Process.exit(1); return } }
+    let sub = c.subscribe("taram.prices.*", vircolac.nats.SubscribeOptions { capacity: 512 }) catch { e => { std.sys.Stdio.eprintln("prices: $e"); std.sys.Process.exit(1); return } }
     while sub.next() is .Some(m) { let _gone = inbox.send(.Asked(m)) }
     c.unsubscribe(move sub)
 }
@@ -144,7 +151,11 @@ fn keep_annals(mut a: Annals, c: vircolac.nats.Client, inbox: std.sync.Channel<K
         draculea.beat()
         match move inbox.recv_timeout(LOOK) {
             .Ok(.Asked(m)) => {
-                let r = match (try std.json.decode_bytes<PriceOf>(m.payload)) { .Ok(q) => a.answer(q), .Err(_) => no(400, "the prices do not understand") }
+                let r = if m.subject == PRICES_KEEP {
+                    match (try std.json.decode_bytes<Keep>(m.payload)) { .Ok(k) => a.keep(k.backup)?, .Err(_) => no(400, "the prices do not understand") }
+                } else {
+                    match (try std.json.decode_bytes<PriceOf>(m.payload)) { .Ok(q) => a.answer(q), .Err(_) => no(400, "the prices do not understand") }
+                }
                 let _told = try c.respond(m, std.bytes.of_str(std.json.encode(r)))
             },
             .Ok(.Told(d)) => {

@@ -1,0 +1,58 @@
+/// What the owner gives to a program of a game before it can begin. The programs themselves may not: whoever can fill their own budget has none.
+namespace taram
+
+/// The files of the merchant and of the quests have both.
+@derive(Eq, Show, std.Json)
+priv struct Grantee { name: str, budget: u64 }
+
+/// Waits until the owner has filled the budget `name`, which `enough` knows. False if the line is gone or somebody wants us to stop.
+fn await_budget(c: vircolac.nats.Client, me: str, name: str, path: str, signals: std.sys.SignalWatcher, enough: (Purse) -> bool) -> bool needs { std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Signals } {
+    let told = false
+    while !(c.status() is .Stopped(_)) {
+        let .Some(r) = bank_says(c, .Budget { name: name.clone() }, signals) else { return false }
+        if r.status == 200 { if (try std.json.decode_bytes<Purse>(std.bytes.of_str(r.json))) is .Ok(p) { if enough(p) { return true } } }
+        if !told { std.sys.Stdio.eprintln("$me: waits for its budget. The owner has to say: taram grant NATS $path"); told = true }
+        if !pause(1000, signals) { return false }
+    }
+    false
+}
+
+/// Asks as the owner, until the bank has said something. True if it was a yes.
+fn granted(c: vircolac.nats.Client, what: str, a: Ask) -> bool needs { std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
+    let r = no(504, "no answer")
+    for _try in 0..10 {
+        r = ask_bank(c, a, std.time.seconds(3))
+        if r.status < 500 { break }
+        std.sys.Clock.sleep(std.time.seconds(1))
+    }
+    if r.status != 200 { std.sys.Stdio.eprintln("taram: $what: ${r.json}") }
+    r.status == 200
+}
+
+/// Fills the budget of a merchant or of quests up to what their file says, and settles a merchant in. The same again changes nothing, also
+/// after months.
+fn grant(url: str, path: str) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+    let raw = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("taram: $path: ${kind.message()}"); return WRONG } }
+    let who = std.json.decode_bytes<Grantee>(raw) catch { std.json.Bad { .. } => { std.sys.Stdio.eprintln("taram: $path: it has no name and no budget"); return WRONG } }
+    let stall: Option<Stall> = .None
+    if (try std.json.decode_bytes<Stall>(raw)) is .Ok(s) {
+        if s.wrong() is .Some(why) { std.sys.Stdio.eprintln("taram: $path: $why"); return WRONG }
+        stall = .Some(s.clone())
+    }
+    on_a_line(url) { c =>
+        if !granted(c, "the budget", .Fund { name: who.name.clone(), total: who.budget }) { return 1 }
+        if stall is .Some(s) {
+            // No player can have this claim: the gate only ever sends the digest of one.
+            if !granted(c, "the name", .Join { who: s.name.clone(), claim: "program:${s.name}" }) { return 1 }
+            let r = ask_bank(c, .Me { who: s.name.clone() }, std.time.seconds(3))
+            let w = std.json.decode_bytes<Mine>(std.bytes.of_str(r.json)) catch { std.json.Bad { .. } => { std.sys.Stdio.eprintln("taram: its wallet: ${r.json}"); return 1 } }
+            // The bank forgets the id of a gift after a week. Whoever has traded has had it.
+            if w.receipts.is_empty() {
+                let goods: Vec<Stack> = [Stack { good: x.good.clone(), n: x.stock } for x in s.wares if x.stock > 0]
+                if !granted(c, "its first goods", .Give { gift: Gift { who: s.name.clone(), id: "start", coins: s.capital, goods, budget: s.name.clone() } }) { return 1 }
+            }
+        }
+        let _out = try std.sys.Stdio.write_out("${who.name} has its budget of ${who.budget}\n")
+        0
+    }
+}

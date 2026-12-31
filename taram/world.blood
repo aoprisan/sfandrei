@@ -172,13 +172,13 @@ fn tell_thing(b: Boxes, atlas: std.sync.Mutex<Atlas>, key: str, make: (move std.
 /// One of several that take what is asked, so that a slow stream does not hold up everybody.
 fn hand(b: Boxes, atlas: std.sync.Mutex<Atlas>, g: Game, c: vircolac.nats.Client, wishes: std.sync.Channel<vircolac.nats.Message>) needs { std.tasks.Tasks, std.sys.Clock } {
     while (try wishes.recv()) is .Ok(m) {
-        let r = match (try std.json.decode_bytes<Wish>(m.payload)) { .Ok(w) => serve(b, atlas, g, c, w), .Err(_) => no(400, "the world does not understand") }
+        let r = match (try std.json.decode_bytes<Wish>(m.payload)) { .Ok(w) => if w.subject() == m.subject { serve(b, atlas, g, c, w) } else { elsewhere(w.subject()) }, .Err(_) => no(400, "the world does not understand") }
         let _told = try c.respond(m, std.bytes.of_str(std.json.encode(r)))
     }
 }
 
 fn listen(c: vircolac.nats.Client, wishes: std.sync.Channel<vircolac.nats.Message>) needs { std.sys.Stdio, std.sys.Process } {
-    let sub = c.subscribe(WORLD, vircolac.nats.SubscribeOptions { capacity: 512 }) catch { e => { std.sys.Stdio.eprintln("world: $e"); std.sys.Process.exit(1); return } }
+    let sub = c.subscribe("$WORLD.>", vircolac.nats.SubscribeOptions { capacity: 512 }) catch { e => { std.sys.Stdio.eprintln("world: $e"); std.sys.Process.exit(1); return } }
     while sub.next() is .Some(m) { let _gone = wishes.send(m) }
     c.unsubscribe(move sub)
 }

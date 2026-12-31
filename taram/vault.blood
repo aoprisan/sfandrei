@@ -6,6 +6,7 @@ namespace taram
 
 pub linear struct Vault {
     priv crypt: strigoi.Crypt,
+    pub dir: str,
     pub game: Game,
     /// Who has letters that are due.
     priv ready: Vec<str>,
@@ -29,7 +30,7 @@ pub const LISTED: u64 = 40
 
 /// Opens the bank, and finishes what its last life left on the way.
 pub fn Vault.open(dir: str, move game: Game) -> Vault needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
-    let v = Vault { crypt: strigoi.Crypt.open(dir)?, game: move game, ready: [], timers: [], wagers: [], trades: [], changed: [], unheard: false }
+    let v = Vault { crypt: strigoi.Crypt.open(dir)?, dir: dir.clone(), game: move game, ready: [], timers: [], wagers: [], trades: [], changed: [], unheard: false }
     errdefer { Vault.drop(move v) }
     let old: Vec<(i64, str)> = []
     for t in v.crypt.tombs()? {

@@ -122,6 +122,8 @@ fn Vault.answer(mut v: Vault, a: Ask) -> Reply needs { std.sys.Fs, std.sys.Clock
             v.outcome(who, "charge:$id")?
         },
         .Audit => { let sum = v.audit()?; yes(if sum.ok { 200 } else { 500 }, sum) },
+        // This thread is the only one that writes to the folder.
+        .Backup { name } => keep_copy(v.dir, name),
     }
 }
 
@@ -160,7 +162,7 @@ fn bars(news: std.sync.Channel<kvisl.Stamped<Sold>>, goods: Vec<str>) needs { Ha
 
 /// Hands on whatever comes, and makes nobody wait if there is too much: the gate says so then.
 fn asks(c: vircolac.nats.Client, inbox: std.sync.Channel<Job>) needs { std.sys.Stdio, std.sys.Process } {
-    let sub = c.subscribe(BANK, vircolac.nats.SubscribeOptions { capacity: 512 }) catch { e => { std.sys.Stdio.eprintln("bank: $e"); std.sys.Process.exit(1); return } }
+    let sub = c.subscribe("$BANK.>", vircolac.nats.SubscribeOptions { capacity: 512 }) catch { e => { std.sys.Stdio.eprintln("bank: $e"); std.sys.Process.exit(1); return } }
     while sub.next() is .Some(m) { let _gone = inbox.send(.Asked(m)) }
     c.unsubscribe(move sub)
 }
@@ -215,7 +217,7 @@ fn counter(mut v: Vault, c: vircolac.nats.Client, inbox: std.sync.Channel<Job>, 
         if Hall.stuck() is .Some(who) { std.sys.Stdio.eprintln("bank: $who hangs") } else { draculea.beat() }
         match move inbox.recv_timeout(if v.has_news() && std.sync.wait_clock_ns() >= again { 0 } else { LOOK }) {
             .Ok(.Asked(m)) => {
-                let r = match (try std.json.decode_bytes<Ask>(m.payload)) { .Ok(a) => v.answer(a)?, .Err(_) => no(400, "the bank does not understand") }
+                let r = match (try std.json.decode_bytes<Ask>(m.payload)) { .Ok(a) => if a.subject() == m.subject { v.answer(a)? } else { elsewhere(a.subject()) }, .Err(_) => no(400, "the bank does not understand") }
                 // If this is lost, they ask again with the same id.
                 let _told = try c.respond(m, std.bytes.of_str(std.json.encode(r)))
             },

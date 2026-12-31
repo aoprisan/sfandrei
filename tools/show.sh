@@ -31,7 +31,7 @@ export NATS_URL="nats://127.0.0.1:$nats_port" LIMIT_KW=400 HAUNTED=1 HOUR="${HOU
 PANEL_PORT="$page_port" "$sfandrei" panel "127.0.0.1:$port" north south east 2> "$work/page" & panel=$!
 n=0; until grep -q 'open http' "$work/page"; do n=$((n + 1)); [ $n -lt 100 ] || { cat "$work/page" >&2; exit 1; }; sleep 0.1; done
 link=$(sed -n 's/.*open //p' "$work/page")
-API_PORT="$page_port" WEB_PORT="${WEB_PORT:-$((port + 3))}" SERVICE=sfandrei "$work/operator" & web=$!
+API_PORT="$page_port" WEB_PORT="${WEB_PORT:-$((port + 3))}" "$work/operator" & web=$!
 echo "Paste the control room link into the Dreyri page to unlock it."
 printf '\nThe control room  %s\nThe flow          %s\nCtrl-C ends it all.\n\n' "$link" "$(echo "$link" | sed 's|/#|/flow#|')"
 wait "$web"

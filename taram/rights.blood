@@ -1,0 +1,72 @@
+/// Who may ask what. Pure. The subject of a request says what is asked, and about whom, so the NATS server can decide who may ask it:
+///
+/// ```text
+/// taram.bank.do.ana         a command of ana, and also `join` and `me`
+/// taram.bank.look           markets, wagers and budgets
+/// taram.bank.wager.race     opens and settles wagers whose id is `race` or begins with `race-`
+/// taram.bank.give.quests    coins out of the budget `quests`
+/// taram.bank.goods.quests   the same, with goods, which come out of nothing
+/// taram.bank.fund.quests    fills that budget
+/// taram.bank.charge.ana     takes something from ana
+/// taram.bank.audit, taram.bank.backup
+/// taram.world.do.ana, taram.world.look
+/// taram.world.thing.lane    puts and moves things whose name is `lane` or begins with `lane-`
+/// ```
+///
+/// A subject is only worth something if it says the same as the request. So bank and world look at both, and refuse what does not fit.
+/// `tools/nats.conf` says which account may use which.
+namespace taram
+
+/// In place of a name where there is none, or none that could be a part of a subject. Only the owner may use it: a gift without a budget
+/// comes from the treasury.
+const NOBODY: str = "_"
+
+priv fn named(s: str) -> str { if is_name(s) { s.clone() } else { NOBODY } }
+/// What comes before the first `-`. Many wagers and things belong to one program, and a subject can have no other part of a word.
+priv fn family(s: str) -> str { if is_name(s) { s.split("-")[0].clone() } else { NOBODY } }
+
+/// Where this has to be asked.
+pub fn Ask.subject(a: Ask) -> str {
+    let what = match a {
+        .Join { who, .. } => "join.${named(who)}",
+        .Do { who, .. } => "do.${named(who)}",
+        .Me { who } => "me.${named(who)}",
+        .Market { .. } | .Wagers | .Budget { .. } => "look",
+        .Open { id, .. } => "wager.${family(id)}",
+        .Result { id, .. } => "wager.${family(id)}",
+        .Give { gift } => if gift.goods.is_empty() { "give.${named(gift.budget)}" } else { "goods.${named(gift.budget)}" },
+        .Fund { name, .. } => "fund.${named(name)}",
+        .Charge { who, .. } => "charge.${named(who)}",
+        .Audit => "audit",
+        .Backup { .. } => "backup",
+    }
+    "$BANK.$what"
+}
+
+/// Where this has to be asked.
+pub fn Wish.subject(w: Wish) -> str {
+    let what = match w {
+        .Do { who, .. } => "do.${named(who)}",
+        .Where { .. } | .At { .. } | .See { .. } | .Near { .. } => "look",
+        .Put { name, .. } => "thing.${family(name)}",
+        .Go { name, .. } => "thing.${family(name)}",
+        .Remove { name } => "thing.${family(name)}",
+    }
+    "$WORLD.$what"
+}
+
+/// The answer to whoever asks one thing under the name of another.
+pub fn elsewhere(subject: str) -> Reply { no(403, "that belongs to $subject") }
+
+/// Whether a password in this address stays on this machine. We speak NATS without TLS.
+pub fn keeps_secret(url: str) -> bool {
+    for part in url.split(",") {
+        let all = part.trim()
+        let at = all.split("@")
+        if at.len() < 2 { continue }
+        // What comes after the last @. A slash can only follow the server.
+        let host = at[at.len() - 1].split("/")[0].clone()
+        if !(host == "127.0.0.1" || host == "localhost" || host.starts_with("127.0.0.1:") || host.starts_with("localhost:")) { return false }
+    }
+    true
+}
