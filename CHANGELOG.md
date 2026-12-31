@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.17.0, 31 December 2026
 
-- **taram's bank is some 1.7 times as fast**, with strigoi 0.8.0: 479 to 567 commands a second in place of 228 to 323, with 32 at once. All letters of a command wait for the disk once, together, and the answer still goes out only after that. No folder has to be converted.
-- **The plant has strigoi 0.8.0, too.** If a son died just before a flush and the power failed soon after, its journal could refuse to open, and somebody had to look at it. A plant of 0.16.0 goes on with its journal.
-- A new check, `tools/realm.py answered`: the bank is killed right after it has said yes, and what it said yes to is there.
+**taram's bank is some 1.7 times as fast, and a journal opens again after a rare kind of crash**, both with strigoi 0.8.0.
+
+**Before you upgrade:** nothing has to be converted. A realm and a plant of 0.16.0 were killed in the middle of their work and went on with this version. The realm also went back to 0.16.0.
+
+- **taram's bank did 479 to 567 commands a second** in place of 228 to 323, with 32 at once. All letters of a command wait for the disk once, together, and the answer still goes out only after that. The goal was twice as many: the [roadmap](ROADMAP.md) says what is left.
+- **A journal opens after a crash and a power cut.** If a program died just before a flush and the power failed soon after, its journal could refuse to open, in the plant as well as in taram, and somebody had to look at it.
+- A new check, `tools/realm.py answered` in `taram/`: the bank is killed right after it has said yes, and what it said yes to is there.
 
 ## 0.16.0, 31 December 2026
 
