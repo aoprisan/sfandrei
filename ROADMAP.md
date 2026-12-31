@@ -119,7 +119,7 @@ fehu, a game economy server in Rust, has solved several of the things that taram
 
 - **The suspect was innocent.** Writing the whole state of an actor as JSON hardly shows. So receipts and offers under keys of their own would bring little.
 - **The first repair is made**, with strigoi 0.7.4: the search goes on where the last one ended. In three runs of `load.py` in turns, with 32 at once, the bank did some 280 commands a second in place of 190.
-- **The goal is twice as many as with 0.7.4**, with 32 at once and on the same day. Without any flush there were some 960 a second where 0.7.4 had 340, measured with a flush that does nothing, so three times is the wall. With 2 flushes for each command it would be about twice, by arithmetic. So the next step is one flush for all letters of a command. No answer may go out before it, and that needs something new in strigoi: several letters in one write.
+- **The second repair is made, too**, with strigoi 0.8.0: all letters of a command reach the disk together, and no answer goes out before. A command makes 2.8 flushes in place of 9.4. In three runs in turns, with 32 at once, the bank did 479 to 567 commands a second in place of 228 to 323. That is some 1.7 times as many, and the goal was twice. Without any flush at all it was 2.8 times, on another day, so flushes are no longer most of what is left.
 - fehu's way, one flush for many commands, would come after that. It brings more, but then a command has to wait for others.
 
 ## Later

@@ -37,6 +37,8 @@ fn Vault.outcome(mut v: Vault, who: str, id: str) -> Reply needs { std.sys.Fs } 
 
 /// `from` says who chose the id: `f` a player who found something, `g` a program. Neither can use up those of the other.
 fn Vault.gift(mut v: Vault, x: Gift, from: str) needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    let sheaf = v.crypt.gather()
+    defer v.crypt.bind(move sheaf)?
     if x.coins > 0 { v.say(if x.budget == "" { TREASURY } else { budget_of(x.budget) }, "$from:${x.who}:${x.id}", .Reward { who: x.who.clone(), coins: x.coins, id: x.id.clone() })? }
     for i in 0..x.goods.len() { v.say(wallet_of(x.who), "$from:$i:${x.id}", .Found { good: x.goods[i].good.clone(), n: x.goods[i].n, given: from == "g" })? }
 }

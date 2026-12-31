@@ -777,6 +777,22 @@ def hangs():
         return f"one that hangs was replaced after {', '.join(f'{t:.1f}' for t in took)} s, a gate without a bank says so, and all stop when they are asked to"
 
 
+def answered():
+    """What the bank has said yes to is there after its death, however soon that comes."""
+    with Realm("answered", "bank") as r:
+        for n in range(6):
+            who = f"p{n}"
+            assert r.ask("bank", {"Join": {"who": who, "claim": "x"}})[0] == 200
+            # The son alone, and at once. If the bank answered before its letters are on disk, they would go with it.
+            r.kill_son("bank")
+            code, w = r.ask("bank", {"Me": {"who": who}})
+            assert code == 200, (who, w)
+            # A father gives up after 5 deaths in a short time.
+            if n == 2: r.kill("bank"), r.start("bank"), r.until(lambda: r.ask("bank", "Audit")[0] == 200, "the bank")
+        r.audit()
+        return "6 newcomers were there although the bank was killed right after each yes"
+
+
 def late_gifts():
     """The bank is away while somebody gathers. What they picked waits in the stream."""
     with Realm("late_gifts") as r:
@@ -1328,7 +1344,7 @@ def backups():
         return f"a backup of {size['files']} files took the bank {size['ms']} ms while 12 players went on, and later the whole realm went back to it: {news[-1]['n'] - first + 1} facts were forgotten, ana had the {want} stones of that moment, and quests and prices counted on"
 
 
-ALL = (a_day, accounts, places, sights, budgets, quests, prices, payments, outsiders, strangers, keys, killed, hangs, late_gifts, borders, races, void, backups)
+ALL = (a_day, accounts, places, sights, budgets, quests, prices, payments, outsiders, strangers, keys, killed, answered, hangs, late_gifts, borders, races, void, backups)
 
 if __name__ == "__main__":
     subprocess.run(["blood", "build", "taram.main", "-o", PROGRAM], cwd=HERE, check=True, stdout=subprocess.DEVNULL)

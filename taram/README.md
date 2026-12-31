@@ -227,6 +227,7 @@ Whatever happened after the backup is gone, for everybody. Quests and prices wer
 `just realm` starts the real programs with real servers for each of these:
 
 - **The money adds up.** 24 players do whatever they like while all seven programs are killed, 25 times in all. After every death, and at the end, all coins in wallets, markets, wagers and the treasury are as many as there were at the start, and of each good there is as much as was made less what was used up.
+- **A yes stays.** The bank is killed right after it has answered, 6 times, and what it said yes to is there. With answers that go out before the flush, all of it was lost.
 - **A command that is sent again does nothing again.** At the end of that run the last ones are all sent a second time, and no wallet changes.
 - **A welcome cannot be given away.** A hundred false names try to pay one coin of it to somebody, also after an order that they took back, and nobody gets anything. Payments happen once, whoever died when.
 - **The news tells the same story as the wallets.** After that run its numbers have no gap, and each player has as much stone as the news says. Everybody who sold something to the merchant was greeted once, whoever died when.
@@ -277,17 +278,17 @@ Money rules that a player may want to know: you can give away only what you have
 
 ## How much one bank can take
 
-Measured with `just load` on a shared virtual machine with 4 cores, where an fsync takes 0.1 to 0.2 ms: 500 players who trade, make and take back, sent straight to the bank. Release build, 5 seconds each, three runs with each strigoi in turns.
+Measured with `just load` on a shared virtual machine with 4 cores, where an fsync takes 0.1 to 0.2 ms: 500 players who trade, make and take back, sent straight to the bank. Release build, 5 seconds each, three runs with each strigoi in turns, on 31 December.
 
-| Commands on their way at once | strigoi 0.7.3 | strigoi 0.7.4 |
+| Commands on their way at once | strigoi 0.7.4 | strigoi 0.8.0, one flush for all letters of a command |
 |---|---|---|
-| 1 | 279 to 312 a second | 347 to 388 a second, half within about 2.5 ms |
-| 8 | 234 to 261 | 336 to 354, half within about 23 ms |
-| 32 | 175 to 210 | 271 to 288, half within 110 to 118 ms |
+| 1 | 260 to 411 a second | 540 to 631 a second, half within about 1.6 ms |
+| 8 | 266 to 349 | 544 to 618, half within 12 to 14 ms |
+| 32 | 228 to 323 | 479 to 567, half within 54 to 65 ms |
 
-The same machine was up to a third faster on other days, so only numbers of one day can be compared. By these, a bank would be busy with some 1400 players who each do something every 5 seconds. That is arithmetic, not a test: gate and world were not part of it, and another disk gives other numbers.
+The same machine was up to a third faster on other days, so only numbers of one day can be compared. By these, a bank would be busy with some 2400 players who each do something every 5 seconds. That is arithmetic, not a test: gate and world were not part of it, and another disk gives other numbers.
 
-Most of the time goes into flushes, some 12 for each command. The [roadmap](../ROADMAP.md) says what may be done about it.
+A command makes some 3 flushes now, where it made 9, counted with 32 at once. The [roadmap](../ROADMAP.md) says where the rest of the time goes.
 
 The quests read about 1200 facts a second, measured on another day with the news that this test leaves behind. The bank made no more than some 400 commands a second then, so they keep up. `taram prices` reads about 2200 facts a second, measured twice. Before it kept the book it read only sales, and 4100 to 4800 of them.
 
