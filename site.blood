@@ -91,7 +91,7 @@ pub fn Site.outlook(s: Site, model: transilvania.BandForest, now: Moment, fixed:
 
 priv fn Site.ask(s: Site, model: transilvania.BandForest, at: Moment) -> Option<transilvania.Band> {
     let row: Vec<f32> = [at.hour.to_f32(), at.weekday.to_f32(), column(s.temperature), column(s.cloud)]
-    try { .Some(model.predict(row)?) } catch { _ => .None }
+    try { .Some(model.predict(row)?) } catch { transilvania.Width { .. } => .None, transilvania.Crossed { .. } => .None }
 }
 
 priv fn column(milli: Option<i64>) -> f32 { if milli is .Some(m) { (m.to_f64() / 1000.0).to_f32() } else { std.f32.NAN } }
@@ -100,7 +100,7 @@ priv fn column(milli: Option<i64>) -> f32 { if milli is .Some(m) { (m.to_f64() /
 /// alone, because one for three quantiles cannot be taken apart. So `today` also holds what the two models disagree about.
 pub fn Site.why(s: Site, reasons: transilvania.Forest, o: Outlook) -> Option<Why> {
     let row: Vec<f32> = [o.hour.to_f32(), o.weekday.to_f32(), column(s.temperature), column(s.cloud)]
-    let r = reasons.explain(row) catch { _ => return .None }
+    let r = reasons.explain(row) catch { transilvania.Width { .. } => return .None, transilvania.NoReasons { .. } => return .None }
     let moved: Vec<i64> = [whole(m.to_f64()) for m in r.columns]
     if moved.len() != 4 { return .None }
     let usual = whole(r.base.to_f64())

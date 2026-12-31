@@ -42,6 +42,9 @@ pub fn Outbox.sent(mut o: Outbox, slot: u64, ticket: u64) {
     o.slots[slot].flying = .Some(ticket)
 }
 
+/// The message of `slot` cannot be sent at all. It waits for a newer one, or for another connection.
+pub fn Outbox.skip(mut o: Outbox, slot: u64) { o.slots[slot].due = false }
+
 /// The topic of publish number `ticket`, while it is on its way.
 pub fn Outbox.topic(o: Outbox, ticket: u64) -> Option<str> {
     if o.slots.find_index({ s => s.flying == .Some(ticket) }) is .Some(i) { .Some(o.slots[i].message.topic.clone()) } else { .None }

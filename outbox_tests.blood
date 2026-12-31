@@ -32,6 +32,22 @@ test "nothing overtakes a message that is on its way" {
     assert o.message(0).payload == "2"
 }
 
+test "a message that cannot be sent holds up nobody, and is tried again when there is a new one or a new connection" {
+    let o = sfandrei.Outbox.new()
+    o.put(say("too long"))
+    o.put(sfandrei.Outgoing { topic: "u", payload: "2" })
+    o.skip(0)
+    assert o.next() == .Some(1)
+    o.sent(1, 1); o.ended(1, true)
+    assert o.next().is_none() && o.is_settled()
+    o.put_new(say("too long"))
+    assert o.next().is_none()
+    o.put_new(say("short"))
+    assert o.next() == .Some(0) && o.message(0).payload == "short"
+    o.skip(0); o.repeat_all()
+    assert o.next() == .Some(0)
+}
+
 /// One topic, with messages numbered from 1.
 @derive(Eq, Hash)
 struct Net {
@@ -84,7 +100,7 @@ fn post_step(m: Post, before: Net, a: Act) -> Option<Net> {
         .Send => {
             let .Some(slot) = s.outbox.next() else { return .None }
             s.tickets = s.tickets + 1
-            let n: u64 = try { std.num.parse_u64(s.outbox.message(slot).payload)? } catch { _ => 0 }
+            let n: u64 = try { std.num.parse_u64(s.outbox.message(slot).payload)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
             s.flight = .Some((s.tickets, n))
             s.outbox.sent(slot, s.tickets)
         },

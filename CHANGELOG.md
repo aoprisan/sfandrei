@@ -16,6 +16,9 @@
 - **Requests have other subjects**: `taram.bank.give.quests` and not `taram.bank`, see `taram/rights.blood`. So bring all programs of taram to this version together. A program of your own has to use the new ones, and `taram ask` finds them by itself.
 - **Players can end a key that somebody has stolen**, with `POST /key`, and keep name and coins. Keys from before stay good. Do not go back to an earlier version of taram afterwards: it forgets which keys have ended.
 - **taram refuses to send a password for NATS to another machine**, because it speaks without TLS.
+- **A state that the MQTT server never takes no longer holds up the others.** With a server that takes only small packets, `watch` fell silent at its first forecast, without a word. Now it says which one it cannot send, and goes on.
+- **When a program cannot start, it says why**, and `panel` names the file of the page that it cannot read.
+- **vircolac 0.16.5** in both applications: it waits before it asks a NATS server again that refuses or throws us out.
 - **[A roadmap](ROADMAP.md)** says what comes next.
 
 No folder has to be converted.

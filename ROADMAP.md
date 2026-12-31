@@ -92,8 +92,8 @@ The first commands cost less than 5 KB each, and from about 25,000 on each adds 
 - Either way it takes a release of strigoi. A long run joins `tools/load.py`, and the README of taram gets the true numbers.
 - *Done when* 200,000 commands leave less than 200 MB, the storm of step 2 passes with its limit on, and the audit is right after each death.
 
-**5. Small repairs**, at any time and each on its own
-- `blood lint` for the root package in `just ci` and in CI, after the 33 warnings are fixed or allowed one by one.
+**5. Small repairs**, at any time and each on its own. *Done on 31 December.*
+- `blood lint` for the root package in `just ci` and in CI, after the 33 warnings are fixed or allowed one by one. All are fixed. One of them hid a fault: a state that the MQTT server never takes, such as one that is too large, held up all others for good.
 - vircolac 0.16.5 in both applications. It waits before it asks a server again that refuses, which matters when NATS restarts.
 
 ## Next, in taram

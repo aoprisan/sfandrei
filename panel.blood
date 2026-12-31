@@ -139,11 +139,11 @@ pub fn Panel.note(mut p: Panel, m: skeyti.Message, at: u64) {
     let .Some((site, leaf)) = address(p.names, m.topic) else { return }
     match leaf {
         "forecast" => {
-            let f: Option<Forecast> = try { .Some(std.json.decode_bytes<Forecast>(m.payload)?) } catch { _ => .None }
+            let f: Option<Forecast> = try { .Some(std.json.decode_bytes<Forecast>(m.payload)?) } catch { std.json.Bad { .. } => .None }
             if f is .Some(_) { p.seen[site].forecast = f }
         },
         "activation" => {
-            let a = std.json.decode_bytes<Activation>(m.payload) catch { _ => return }
+            let a = std.json.decode_bytes<Activation>(m.payload) catch { std.json.Bad { .. } => return }
             if slot_of(p.names[site], a.run).is_none() || p.seen[site].now == .Some(a.clone()) { return }
             let same = p.seen[site].now is .Some(old) && old.run == a.run && old.stage == a.stage
             if !same {
@@ -193,7 +193,7 @@ pub fn Panel.wish(mut p: Panel, w: Wish, at: u64) -> Result<(), str> {
 }
 
 /// The next answer to send. It is ours from here on.
-pub fn Panel.next(mut p: Panel) -> Option<Wish> { if p.wishes.is_empty() { .None } else { try { .Some(p.wishes.remove(0)?) } catch { _ => .None } } }
+pub fn Panel.next(mut p: Panel) -> Option<Wish> { if p.wishes.is_empty() { .None } else { try { .Some(p.wishes.remove(0)?) } catch { std.NotFound {} => .None } } }
 
 /// `state` is `ok`, `refused` or `unknown`.
 pub fn Panel.became(mut p: Panel, w: Wish, state: str, why: str, at: u64) {

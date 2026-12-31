@@ -41,6 +41,10 @@ pub struct Login { priv user: Option<str>, priv password: Option<str> }
 /// belongs to the whole process.
 pub fn Login.read() -> Login needs { std.sys.Env } { Login { user: std.sys.Env.var("MQTT_USER"), password: std.sys.Env.var("MQTT_PASSWORD") } }
 
+/// Why there is no client. Nothing in it is secret.
+@derive(Eq, Show)
+pub struct NoWire { pub why: str }
+
 /// `who` is `watch`, `act` or `world`. The server says `offline` for it when it vanishes.
 ///
 /// If the file with the certificates is gone, this waits for it. The father has read it once, so somebody is about
@@ -49,7 +53,7 @@ pub fn Login.read() -> Login needs { std.sys.Env } { Login { user: std.sys.Env.v
 /// No `FileStore`: skeyti would send an open order again after a restart, behind strigoi's back. Whether an
 /// order goes out twice is for the journal alone to decide (ADR 0002).
 pub fn Wire.open(server: Server, who: str, move filters: Vec<skeyti.Subscription>) -> Wire
-    needs { std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.TlsRoots, std.sys.Random, skeyti.Store } fails { skeyti.EncodeError, skeyti.RestoreError, std.Malformed, std.sys.IoError }
+    needs { std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.TlsRoots, std.sys.Random, skeyti.Store } fails { NoWire }
 {
     Wire.start(server, who, "sfandrei-$who", true, Login.read(), move filters)?
 }
@@ -57,14 +61,14 @@ pub fn Wire.open(server: Server, who: str, move filters: Vec<skeyti.Subscription
 /// Like [[Wire.open]] for somebody who only listens. The server hears no status, and there may be several, so each has
 /// an id of its own: MQTT throws a client out when another one comes with the same.
 pub fn Wire.overhear(server: Server, who: str, login: Login, move filters: Vec<skeyti.Subscription>) -> Wire
-    needs { std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.TlsRoots, std.sys.Random, skeyti.Store } fails { skeyti.EncodeError, skeyti.RestoreError, std.Malformed, std.sys.IoError, std.os.Errno }
+    needs { std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.TlsRoots, std.sys.Random, skeyti.Store } fails { NoWire, std.os.Errno }
 {
     let mark = std.enc.hex_str(std.sys.Random.bytes(6)?)
     Wire.start(server, who, "sfandrei-$who-$mark", false, login, move filters)?
 }
 
 priv fn Wire.start(server: Server, who: str, id: str, speaks: bool, login: Login, move filters: Vec<skeyti.Subscription>) -> Wire
-    needs { std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.TlsRoots, std.sys.Random, skeyti.Store } fails { skeyti.EncodeError, skeyti.RestoreError, std.Malformed, std.sys.IoError }
+    needs { std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.TlsRoots, std.sys.Random, skeyti.Store } fails { NoWire }
 {
     let password: Option<Vec<u8>> = if login.password is .Some(p) { .Some(std.bytes.of_str(p)) } else { .None }
     let status = "$ROOT/$who"
@@ -91,7 +95,12 @@ priv fn Wire.start(server: Server, who: str, id: str, speaks: bool, login: Login
             }
         }
     }
-    let client = skeyti.Client.new(skeyti.Place.parse(server.address)?, skeyti.ClientOptions { session, backoff, tls: move tls })?
+    let place = skeyti.Place.parse(server.address) catch { std.Malformed { .. } => fail NoWire { why: "${server.address} is no address" } }
+    let client = skeyti.Client.new(place, skeyti.ClientOptions { session, backoff, tls: move tls }) catch {
+        std.sys.IoError { kind, .. } => fail NoWire { why: kind.message() },
+        skeyti.RestoreError.Damaged | skeyti.RestoreError.OtherVersion { .. } | skeyti.RestoreError.OtherClient | skeyti.RestoreError.NeedsMqtt5 => fail NoWire { why: "the saved session cannot be used" },
+        e => fail NoWire { why: "$e" },
+    }
     let outbox = Outbox.new()
     if !filters.is_empty() {
         // The queue is empty, so only a filter that makes no sense is left as a reason, and the names of sites are checked.
@@ -109,7 +118,7 @@ pub fn Wire.is_online(w: Wire) -> bool { w.client.is_online() }
 pub fn Wire.is_stopped(w: Wire) -> bool { w.client.is_stopped() }
 
 /// The oldest message that has come and not been taken.
-pub fn Wire.take(mut w: Wire) -> Option<Heard> { if w.heard.is_empty() { .None } else { try { .Some(w.heard.remove(0)?) } catch { _ => .None } } }
+pub fn Wire.take(mut w: Wire) -> Option<Heard> { if w.heard.is_empty() { .None } else { try { .Some(w.heard.remove(0)?) } catch { std.NotFound {} => .None } } }
 
 /// Tells the server that a message is dealt with. Our next life does not hear it again even without this,
 /// because the session is a clean one: what it must hear is retained, or is asked again.
@@ -120,10 +129,12 @@ pub fn Wire.turn(mut w: Wire) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, st
     while w.outbox.next() is .Some(slot) {
         let m = w.outbox.message(slot)
         let ticket = try {
-            w.client.publish(skeyti.Message { topic: m.topic, payload: std.bytes.of_str(m.payload), qos: 1, retain: true })?
+            w.client.publish(skeyti.Message { topic: m.topic.clone(), payload: std.bytes.of_str(m.payload), qos: 1, retain: true })?
         } catch {
-            // The queue is full. The message stays due.
-            _ => break,
+            // It stays due, until there is room again.
+            skeyti.PublishError.QueueFull | skeyti.PublishError.Offline => break,
+            // It would be refused every time, and hold up all that is behind it. The next state may fit.
+            e => { complain(w.who, "cannot send ${m.topic}: $e"); w.outbox.skip(slot); continue },
         }
         w.outbox.sent(slot, ticket.number())
     }
@@ -162,7 +173,7 @@ pub fn Wire.deliver(mut w: Wire, topic: str, payload: str) -> Sent
     needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, skeyti.Store }
 {
     let message = skeyti.Message { topic: topic.clone(), payload: std.bytes.of_str(payload), qos: 2 }
-    let ticket = try { w.client.publish(message)? } catch { _ => return .Never }
+    let ticket = try { w.client.publish(message)? } catch { e => { complain(w.who, "cannot send $topic: $e"); return .Never } }
     w.order = .Some((ticket.number(), .None))
     loop {
         draculea.beat()
@@ -189,5 +200,5 @@ pub fn Wire.close(move w: Wire) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, 
 
 /// Whether we were asked to stop. If that cannot be found out, the answer is yes.
 pub fn is_asked(signals: std.sys.SignalWatcher) -> bool needs { std.sys.Signals } {
-    try { std.sys.Signals.try_recv(signals)?.is_some() } catch { _ => true }
+    try { std.sys.Signals.try_recv(signals)?.is_some() } catch { std.sys.IoError { .. } => true }
 }
