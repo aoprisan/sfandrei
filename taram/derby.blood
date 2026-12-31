@@ -40,11 +40,14 @@ fn insist(c: vircolac.nats.Client, subject: str, what: str, ms: u64, signals: st
     .None
 }
 
+fn insist_bank(c: vircolac.nats.Client, a: Ask, ms: u64, signals: std.sys.SignalWatcher) -> Option<Reply> needs { std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Signals } { insist(c, a.subject(), std.json.encode(a), ms, signals) }
+fn insist_world(c: vircolac.nats.Client, w: Wish, ms: u64, signals: std.sys.SignalWatcher) -> Option<Reply> needs { std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Signals } { insist(c, w.subject(), std.json.encode(w), ms, signals) }
+
 fn lane(i: u64) -> str { "lane-${i + 1}" }
 
 /// How far the beast in lane `i` is, in thousandths of a tile.
 fn place_of(c: vircolac.nats.Client, i: u64) -> Option<u64> needs { std.tasks.Tasks, std.sys.Stdio } {
-    let r = ask(c, WORLD, std.json.encode(Wish.Where { who: "thing:${lane(i)}" }), std.time.millis(SHORT))
+    let r = ask_world(c, .Where { who: "thing:${lane(i)}" }, std.time.millis(SHORT))
     if r.status != 200 { return .None }
     let g = std.json.decode_bytes<Going>(std.bytes.of_str(r.json)) catch { std.json.Bad { .. } => return .None }
     .Some(g.x)
@@ -73,7 +76,7 @@ fn run_race(c: vircolac.nats.Client, all: Vec<Beast>, mud: u64, signals: std.sys
             if legs[i] <= leg {
                 let k = 2 * (i * LEGS + leg)
                 let speed = all[i].speed(leg, mud, luck[k].to_u64() * 256 + luck[k + 1].to_u64())
-                if ask(c, WORLD, std.json.encode(Wish.Go { name: lane(i), x: BEYOND, y: LANE + i, speed }), std.time.millis(SHORT)).status == 202 { legs[i] = leg + 1 }
+                if ask_world(c, .Go { name: lane(i), x: BEYOND, y: LANE + i, speed }, std.time.millis(SHORT)).status == 202 { legs[i] = leg + 1 }
             }
         }
         let first: u64 = 0
@@ -92,7 +95,7 @@ fn meeting(c: vircolac.nats.Client, forest: transilvania.Forest, open_s: u64, si
     let all = field(d[0..FIELD])
     let mud = d[FIELD].to_u64() % 3
     for i in 0..all.len() {
-        let .Some(r) = insist(c, WORLD, std.json.encode(Wish.Put { name: lane(i), kind: all[i].name.clone(), x: START, y: LANE + i, speed: 0 }), 10_000, signals) else { return true }
+        let .Some(r) = insist_world(c, .Put { name: lane(i), kind: all[i].name.clone(), x: START, y: LANE + i, speed: 0 }, 10_000, signals) else { return true }
         if r.status != 202 { std.sys.Stdio.eprintln("derby: this map has no room for a track"); return false }
     }
     let guess: Vec<f64> = [forest.predict_f64(row(all, i, mud)) catch { transilvania.Width { .. } => 0.0 } for i in 0..all.len()]
@@ -102,13 +105,13 @@ fn meeting(c: vircolac.nats.Client, forest: transilvania.Forest, open_s: u64, si
     let closes = (now + open_s * 1000).to_i64() * 1_000_000
     let picks: Vec<Pick> = [Pick { name: all[i].name.clone(), chance: chances[i] } for i in 0..all.len()]
     let wager = Ask.Open { id: id.clone(), title: "The race over ${FINISH - START} tiles, mud $mud", picks, closes, due: closes + 120_000_000_000 }
-    let .Some(r) = insist(c, BANK, std.json.encode(wager), 10_000, signals) else { return true }
+    let .Some(r) = insist_bank(c, wager, 10_000, signals) else { return true }
     if r.status != 200 { std.sys.Stdio.eprintln("derby: $id: ${r.json}"); return true }
     std.sys.Stdio.eprintln("derby: $id: ${std.text.join([b.name.clone() for b in all], ", ")}")
     // Nobody runs before betting is closed, or the last to bet would know more than the first.
     if !pause(open_s * 1000 + 500, signals) { return true }
     let .Some(winner) = run_race(c, all, mud, signals) else { std.sys.Stdio.eprintln("derby: $id came to no end"); return true }
-    let .Some(paid) = insist(c, BANK, std.json.encode(Ask.Result { id: id.clone(), winner }), 60_000, signals) else { return true }
+    let .Some(paid) = insist_bank(c, .Result { id: id.clone(), winner }, 60_000, signals) else { return true }
     std.sys.Stdio.eprintln("derby: $id: ${all[winner].name} wins, ${paid.status}")
     true
 }

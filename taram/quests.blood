@@ -13,7 +13,8 @@
 /// somebody dies. A reward is written down in the same step that ends the quest, and crossed out when the bank has said yes.
 namespace taram
 
-pub const QUESTS_AT: str = "taram.quests"
+pub const QUESTS_AT: str = "taram.quests.look"
+pub const QUESTS_KEEP: str = "taram.quests.backup"
 
 /// The question of the gate: how far is `who`?
 @derive(Eq, Show, std.Json)
@@ -99,7 +100,7 @@ priv fn Diaries.hand_out(mut d: Diaries, c: vircolac.nats.Client) -> bool needs 
         let _first = try d.creditors.remove(0)
         for g in d.of(who)?.owed {
             draculea.beat()
-            let r = ask(c, BANK, std.json.encode(Ask.Give { gift: g.clone() }), std.time.millis(SHORT))
+            let r = ask_bank(c, .Give { gift: g.clone() }, std.time.millis(SHORT))
             if r.status == 200 { d.paid(who, g.id)?; continue }
             // To the end of the queue: a smaller reward for somebody else may still be in the budget.
             if !d.creditors.any({ x => x == who }) { d.creditors.push(who.clone()) }
@@ -111,7 +112,7 @@ priv fn Diaries.hand_out(mut d: Diaries, c: vircolac.nats.Client) -> bool needs 
 }
 
 fn asked_quests(c: vircolac.nats.Client, inbox: std.sync.Channel<Errand>) needs { std.sys.Stdio, std.sys.Process } {
-    let sub = c.subscribe(QUESTS_AT, vircolac.nats.SubscribeOptions { capacity: 512 }) catch { e => { std.sys.Stdio.eprintln("quests: $e"); std.sys.Process.exit(1); return } }
+    let sub = c.subscribe("taram.quests.*", vircolac.nats.SubscribeOptions { capacity: 512 }) catch { e => { std.sys.Stdio.eprintln("quests: $e"); std.sys.Process.exit(1); return } }
     while sub.next() is .Some(m) { let _gone = inbox.send(.Asked(m)) }
     c.unsubscribe(move sub)
 }
@@ -143,9 +144,10 @@ fn keep_diaries(mut d: Diaries, c: vircolac.nats.Client, inbox: std.sync.Channel
         if std.u64.saturating_sub(now, tidied) > TIDY { let _n = d.crypt.forget_ids(std.time.seconds(7 * 86400))?; tidied = now }
         match move inbox.recv_timeout(if !d.creditors.is_empty() && now >= again { 0 } else { LOOK }) {
             .Ok(.Asked(m)) => {
-                let r = match (try std.json.decode_bytes<Curious>(m.payload)) {
-                    .Ok(x) if is_name(x.who) => yes(200, d.of(x.who)?.tasks(d.q, wall_ms())),
-                    _ => match (try std.json.decode_bytes<Keep>(m.payload)) { .Ok(k) => keep_copy(d.dir, k.backup), .Err(_) => no(400, "the quests do not understand") },
+                let r = if m.subject == QUESTS_KEEP {
+                    match (try std.json.decode_bytes<Keep>(m.payload)) { .Ok(k) => keep_copy(d.dir, k.backup), .Err(_) => no(400, "the quests do not understand") }
+                } else {
+                    match (try std.json.decode_bytes<Curious>(m.payload)) { .Ok(x) if is_name(x.who) => yes(200, d.of(x.who)?.tasks(d.q, wall_ms())), _ => no(400, "the quests do not understand") }
                 }
                 let _told = try c.respond(m, std.bytes.of_str(std.json.encode(r)))
             },
@@ -186,9 +188,7 @@ fn quests(url: str, game: Game, path: str, dir: str, signals: std.sys.SignalWatc
                 scope {
                     let io = fork { c.run() }
                     defer c.close(move io)
-                    let funded = bank_says(c, .Fund { name: name.clone(), total: budget }, signals)
-                    let ok = if funded is .Some(r) { if r.status != 200 { std.sys.Stdio.eprintln("quests: the budget: ${r.json}"); std.sys.Process.exit(WRONG) }; r.status == 200 } else { false }
-                    if ok {
+                    if await_budget(c, "quests", name, path, signals, { p => p.granted >= budget }) {
                         let js = vircolac.nats.JetStream { limit: std.time.seconds(2) }
                         // From the beginning: the diaries know what they have seen. And one at a time, or a fact that comes again after a crash
                         // would come after newer ones, and look as if it had been seen.

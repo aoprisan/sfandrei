@@ -45,7 +45,7 @@ class Told:
     def __init__(self, r): self.realm, self.read, self.seen = r, 0, {}
 
     def news(self):
-        line = realm.Line(self.realm.nats, "in.*")
+        line = realm.Line(self.realm, "in.*")
         def answer(subject, what):
             line.ask(subject, what)
             got = line.heard(10)
@@ -80,7 +80,7 @@ class Storm:
 
     def pile(self):
         """Work for the bank, as much as keeps it busy for a moment."""
-        line, self.asked = realm.Line(self.r.nats, "in.*"), {}
+        line, self.asked = realm.Line(self.r, "in.*"), {}
         for n in range(20):
             for subject in ("taram.bank", "taram.found"):
                 g = {"who": self.dice.choice(QUIET), "id": f"storm-{len(self.gifts)}", "coins": 0, "goods": [{"good": "stone", "n": 1}]}
@@ -113,7 +113,7 @@ class Storm:
         while self.open and time.time() < end:
             self.look()
             try:
-                line, self.asked = realm.Line(self.r.nats, "in.*"), {}
+                line, self.asked = realm.Line(self.r, "in.*"), {}
                 for k, (subject, what) in list(self.open.items())[:100]: self.asked[f"in.{line.ask(subject, what)}"] = k
                 until = time.time() + 5
                 while self.asked and time.time() < until: self.confirmed(line, 1)
@@ -142,7 +142,7 @@ class Storm:
     def back_up(self):
         """While everybody plays, and now and then while the bank is about to die. Whatever has its name afterwards has to be whole."""
         self.backups += 1
-        p = subprocess.Popen([str(realm.PROGRAM), "backup", f"nats://127.0.0.1:{self.r.nats}", f"b-{self.backups}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        p = subprocess.Popen([str(realm.PROGRAM), "backup", "-", f"b-{self.backups}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.r.env("owner"))
         if self.whole() and self.dice.random() < 0.5:
             time.sleep(self.dice.uniform(0, 0.03))
             self.fell("bank", "orphan", self.r.son("bank"))
@@ -215,7 +215,7 @@ class Storm:
         end = time.time() + patience
         while time.time() < end:
             self.look()
-            try: p = subprocess.run([str(realm.PROGRAM), "ask", f"nats://127.0.0.1:{self.r.nats}", "bank", '"Audit"'], capture_output=True, text=True, timeout=20)
+            try: p = self.r.program("ask", "-", "bank", '"Audit"')
             except subprocess.TimeoutExpired: continue
             a = json.loads(p.stdout) if p.stdout else None
             # It says 500 when it does not add up, and then it must not get a second try.

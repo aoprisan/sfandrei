@@ -98,15 +98,18 @@ fn ask(c: vircolac.nats.Client, subject: str, what: str, wait: std.time.Duration
     std.json.decode_bytes<Reply>(m.payload) catch { std.json.Bad { .. } => no(502, "an answer that makes no sense") }
 }
 
+fn ask_bank(c: vircolac.nats.Client, a: Ask, wait: std.time.Duration) -> Reply needs { std.tasks.Tasks, std.sys.Stdio } { ask(c, a.subject(), std.json.encode(a), wait) }
+fn ask_world(c: vircolac.nats.Client, w: Wish, wait: std.time.Duration) -> Reply needs { std.tasks.Tasks, std.sys.Stdio } { ask(c, w.subject(), std.json.encode(w), wait) }
+
 /// Brings a command to the bank. If the bank says that it belongs to a certain place, the world has to have seen the player there. So a command
 /// that can be given anywhere needs no world.
 fn bring(c: vircolac.nats.Client, who: str, command: Command) -> Reply needs { std.tasks.Tasks, std.sys.Stdio } {
-    let r = ask(c, BANK, std.json.encode(Ask.Do { who: who.clone(), command: command.clone(), seen: .Some("") }), wait())
+    let r = ask_bank(c, Ask.Do { who: who.clone(), command: command.clone(), seen: .Some("") }, wait())
     if r.status != WHERE_ARE_THEY { return r }
     let b = std.json.decode_bytes<Bound>(std.bytes.of_str(r.json)) catch { std.json.Bad { .. } => return no(502, "an answer that makes no sense") }
-    let there = ask(c, WORLD, std.json.encode(Wish.At { who: who.clone(), kind: b.place.clone() }), wait())
+    let there = ask_world(c, Wish.At { who: who.clone(), kind: b.place.clone() }, wait())
     if there.status != 200 { return there }
-    ask(c, BANK, std.json.encode(Ask.Do { who: who.clone(), command: command.clone(), seen: .Some(b.place) }), wait())
+    ask_bank(c, Ask.Do { who: who.clone(), command: command.clone(), seen: .Some(b.place) }, wait())
 }
 
 fn said(r: Reply) -> http.Response {
@@ -120,11 +123,11 @@ fn enter(c: vircolac.nats.Client, secret: str, ledger: std.sync.Mutex<Ledger>, r
     if !is_name(n.name) { return no(400, "a name is 1 to 24 small letters, digits and -, and begins with a letter") }
     if n.claim.len() < 16 || n.claim.len() > 200 { return no(400, "a claim is a secret of your own: 16 to 200 characters that nobody can guess") }
     // Only newcomers count, so that nobody can keep those out who want their key again.
-    let known = ask(c, BANK, std.json.encode(Ask.Me { who: n.name.clone() }), wait())
+    let known = ask_bank(c, Ask.Me { who: n.name.clone() }, wait())
     if known.status != 200 && known.status != 404 { return known }
     if known.status == 404 && !(ledger.with { mut l => l.joins.take(std.sync.wait_clock_ns(), JOINS, JOIN_EVERY) }) { return no(429, "too many newcomers") }
     // The bank gets to see only what it needs to know it again.
-    let r = ask(c, BANK, std.json.encode(Ask.Join { who: n.name.clone(), claim: sealed(secret, "claim:${n.name}:${n.claim}") }), std.time.seconds(3))
+    let r = ask_bank(c, Ask.Join { who: n.name.clone(), claim: sealed(secret, "claim:${n.name}:${n.claim}") }, std.time.seconds(3))
     if r.status == 200 { yes(200, Welcomed { name: n.name.clone(), key: key_for(secret, n.name) }) } else { r }
 }
 
@@ -138,22 +141,22 @@ layer Doors(c: vircolac.nats.Client, secret: str, ledger: std.sync.Mutex<Ledger>
         if meta.route_id == JOIN { return .Reply(said(enter(c, secret, ledger, req.body_bytes()))) }
         if meta.route_id == REGION {
             let (x, y) = try { (std.num.parse_u64(req.param(0) ?? "")?, std.num.parse_u64(req.param(1) ?? "")?) } catch { std.Malformed { .. } => return .Reply(said(no(404, "there is no such region"))), std.Overflow { .. } => return .Reply(said(no(404, "there is no such region"))) }
-            return .Reply(said(ask(c, WORLD, std.json.encode(Wish.See { x, y }), wait())))
+            return .Reply(said(ask_world(c, Wish.See { x, y }, wait())))
         }
-        if meta.route_id == MARKET { return .Reply(said(ask(c, BANK, std.json.encode(Ask.Market { good: req.param(0) ?? "" }), wait()))) }
+        if meta.route_id == MARKET { return .Reply(said(ask_bank(c, Ask.Market { good: req.param(0) ?? "" }, wait()))) }
         if meta.route_id == PRICES_OF { return .Reply(said(ask(c, PRICES_AT, std.json.encode(PriceOf { good: req.param(0) ?? "", span: req.param(1) ?? "" }), wait()))) }
-        if meta.route_id == WAGERS { return .Reply(said(ask(c, BANK, std.json.encode(Ask.Wagers), wait()))) }
+        if meta.route_id == WAGERS { return .Reply(said(ask_bank(c, Ask.Wagers, wait()))) }
         // From here on it matters who it is.
         let .Some(who) = who_has(secret, req.bearer() ?? "") else { return .Reply(said(no(401, "that is no key of ours")) ) }
         let act = if meta.route_id == ACT { req.param(0) ?? "" } else { "" }
         let paid = meta.route_id == ACT && act != "walk"
         if !(ledger.with { mut l => l.may(who, paid, std.sync.wait_clock_ns()) }) { return .Reply(said(no(429, "not so fast"))) }
-        if meta.route_id == ME { return .Reply(said(ask(c, BANK, std.json.encode(Ask.Me { who }), wait()))) }
+        if meta.route_id == ME { return .Reply(said(ask_bank(c, Ask.Me { who }, wait()))) }
         if meta.route_id == QUESTS_OF { return .Reply(said(ask(c, QUESTS_AT, std.json.encode(Curious { who }), wait()))) }
         let sent = std.json.decode_bytes<Command>(req.body_bytes()) catch { std.json.Bad { .. } => return .Reply(said(no(400, "that is no command"))) }
         // The path says what it is, because the limiter goes by it.
         let command = Command { act, ..sent.clone() }
-        let r = if command.is_worldly() { ask(c, WORLD, std.json.encode(Wish.Do { who, command }), wait()) } else { bring(c, who, command) }
+        let r = if command.is_worldly() { ask_world(c, Wish.Do { who, command }, wait()) } else { bring(c, who, command) }
         .Reply(said(r))
     }
 }
@@ -264,7 +267,6 @@ fn gate(url: str, port: u16, path: str, signals: std.sys.SignalWatcher) -> u8
     end
 }
 
-/// Asks the bank or the world once, for a person at the keyboard and for scripts. 0 if the answer is a good one.
 /// Does `work` with a line of its own to the server, for a person or a script.
 fn on_a_line(url: str, work: (vircolac.nats.Client) -> u8) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } {
     provide { vircolac.Transport.Tcp } {
@@ -286,7 +288,7 @@ fn backup(url: str, name: str) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.P
     on_a_line(url) { c =>
         let failed: u8 = 0
         let keep = std.json.encode(Keep { backup: name.clone() })
-        for (who, subject, what) in [("prices", PRICES_AT, keep.clone()), ("quests", QUESTS_AT, keep.clone()), ("bank", BANK, std.json.encode(Ask.Backup { name: name.clone() }))] {
+        for (who, subject, what) in [("prices", PRICES_KEEP, keep.clone()), ("quests", QUESTS_KEEP, keep.clone()), ("bank", "$BANK.backup", std.json.encode(Ask.Backup { name: name.clone() }))] {
             let r = ask(c, subject, what, std.time.seconds(30))
             if r.status != 200 { failed = 1 }
             let _out = try std.sys.Stdio.write_out("$who ${r.status} ${r.json}\n")
@@ -300,16 +302,24 @@ fn backup(url: str, name: str) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.P
 fn forget_news(url: str) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } {
     on_a_line(url) { c =>
         // A bank at work would tell on, and nobody would know what is missing.
-        if ask(c, BANK, std.json.encode(Ask.Wagers), std.time.seconds(2)).status != 503 { std.sys.Stdio.eprintln("taram: stop the bank first"); return 1 }
+        if ask_bank(c, Ask.Wagers, std.time.seconds(2)).status != 503 { std.sys.Stdio.eprintln("taram: stop the bank first"); return 1 }
         let js = vircolac.nats.JetStream { limit: std.time.seconds(5) }
         js.delete_stream(c, NEWS_STREAM) catch { e => { std.sys.Stdio.eprintln("taram: the news: $e"); return 1 } }
         0
     }
 }
 
-fn ask_once(url: str, subject: str, what: str) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } {
+/// Where this has to be asked. What is no request goes where the owner may ask, and gets its no there.
+fn subject_of(whom: str, what: str) -> str {
+    let raw = std.bytes.of_str(what)
+    if whom == "world" { match (try std.json.decode_bytes<Wish>(raw)) { .Ok(w) => w.subject(), .Err(_) => "$WORLD.look" } }
+    else { match (try std.json.decode_bytes<Ask>(raw)) { .Ok(a) => a.subject(), .Err(_) => "$BANK.look" } }
+}
+
+/// Asks the bank or the world once, for a person at the keyboard and for scripts. 0 if the answer is a good one.
+fn ask_once(url: str, whom: str, what: str) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } {
     on_a_line(url) { c =>
-        let r = ask(c, subject, what, std.time.seconds(5))
+        let r = ask(c, subject_of(whom, what), what, std.time.seconds(5))
         std.sys.Stdio.eprintln("${r.status}")
         let _out = try std.sys.Stdio.write_out("${r.json}\n")
         if r.status < 300 { 0 } else { 1 }

@@ -54,7 +54,7 @@ The same news comes over MQTT, always as the whole state of a topic and retained
 ## Your own game
 
 1. Write a game file. `taram` says what is wrong with it. [`valley.json`](games/valley.json) is a second one, with **places**: planks are made only at a sawmill and traded only at the market. `at` in a recipe and `market` name the kind of place, and there may be several of a kind. Without them everything goes anywhere, as in the meadow.
-2. For everything else write a program in any language that can speak NATS. It sends JSON to `taram.bank` and `taram.world`, as [`words.blood`](words.blood) describes, and `taram ask` does the same from a shell:
+2. For everything else write a program in any language that can speak NATS. It sends the JSON of [`words.blood`](words.blood) to the subject that [`rights.blood`](rights.blood) names for it, such as `taram.bank.give.quests`, and `taram ask` does the same from a shell:
 
 ```sh
 taram ask $NATS world '{"Put": {"name": "dragon", "kind": "dragon", "x": 60, "y": 40, "speed": 3000, "reach": 5}}'
@@ -73,6 +73,39 @@ taram ask $NATS bank '{"Give": {"gift": {"who": "ana", "id": "quest-1", "coins":
 ```
 
 Without a budget the coins still come out of the treasury, as before.
+
+**Merchant and quests wait until the owner has given them their budget**, before or after they start:
+
+```sh
+taram grant $NATS games/stall.json     # its budget, its wallet and its first goods
+taram grant $NATS games/quests.json    # its budget
+```
+
+The same again brings nothing, unless the file says a larger budget now.
+
+## Accounts
+
+Without accounts, whoever reaches the NATS server is master of the realm. [`tools/nats.conf`](tools/nats.conf) has one for each program and one for the owner, and says how to start the server with it. A `-` in place of the address takes it from `NATS_URL`, so that no password stands in the list of processes:
+
+```sh
+NATS_URL=nats://merchant:$MERCHANT_PASSWORD@127.0.0.1:4222 taram merchant - games/stall.json
+```
+
+| Account | May |
+|---|---|
+| `gate` | act for every player and look, but give nothing |
+| `derby` | open and settle wagers called `race-…`, and move things called `lane-…` |
+| `merchant` | trade with its own wallet, and give coins out of its own budget |
+| `quests` | give coins out of its budget, and goods |
+| `prices` | read the news and answer |
+| `world` | say who found what |
+| `bank` | hear what the bank is asked, and tell the news |
+| `owner` | ask for everything, which includes budgets, charges, audit and backup |
+
+- The subject says what is asked and about whom. The server checks who may use it, and bank and world refuse a request that says something else than its subject.
+- **Every program can read the answers to the others**, because all of them come to `_INBOX`. It cannot ask or answer in their name.
+- **A program that gives goods can give any number of them.** Only coins have budgets. And `world` can say that somebody found anything, coins included.
+- NATS goes without TLS here, so a password goes only to a server on this machine.
 
 **The news** tells programs what happened in the bank: who joined, found, made, sold, paid, staked or won something, and what programs gave and took. It is the JetStream stream `TARAM_NEWS`, with a subject for each kind, such as `taram.news.sold`. Read it with a durable consumer of your own:
 
@@ -184,6 +217,7 @@ Whatever happened after the backup is gone, for everybody. Quests and prices wer
 - A race is run and paid. If nobody reports a result in time, everybody gets the stake back, even if the bank was dead at that moment.
 - Strangers who take the MQTT names of bank and world, or a player who sends commands as fast as they can, stop nobody else.
 - **A realm goes back to a backup.** It is taken while 12 players play. Later all of it goes back: the audit is right, a player has exactly the stones that the news had told of up to that moment, all keys work, and quests and prices count on.
+- **Each account can do what it is for and nothing else.** Every account tries every kind of request, and what it may is written down a second time in the script. Requests under the subject of something else are refused. All other checks run with these accounts as well, and fail if one of them lacks something.
 - 20 kinds of nonsense and wrong keys are refused by name, nobody dies of them, and of many newcomers at once only some are let in.
 
 `just storm` has no script. While 24 players do whatever they like, it kills, freezes and stops all seven programs, their fathers and both servers at random, and half of it is for the bank, most often in the middle of a pile of work. After most strikes the bank has to add up, at the first answer. In the calm at the end, and every ten minutes in a long storm, everything is counted as in `just realm`, each gift and each find must have arrived exactly once, and a new realm begins. It also takes backups, some while the bank is being killed, and in the end another bank has to add up on the last one. CI has 45 seconds of it and every night an hour. If it fails it prints its seed: `just storm 45 SEED` gives a similar storm. **It warns that the bank's folder is over 100 MB, and in a long storm that is so**: see below.
@@ -197,7 +231,7 @@ Money rules that a player may want to know: you can give away only what you have
 ## What is missing
 
 - **One machine, one bank.** The bank does one thing after the other and writes each to disk. See below for how much that is.
-- **Whoever reaches the NATS server is master of the realm.** Keep it on 127.0.0.1 or give it accounts. `tools/mosquitto.acl` lets players listen to MQTT and nothing else; without it they could publish lies there.
+- **Without [accounts](#accounts), whoever reaches the NATS server is master of the realm.** `tools/mosquitto.acl` lets players listen to MQTT and nothing else; without it they could publish lies there.
 - **No TLS.** The gate listens on 127.0.0.1 only. Something in front of it has to do that, and to limit single addresses.
 - **A key cannot be changed or taken away**, except all of them at once with a new secret. A new secret also makes all claims void, so everybody would lose their name.
 - **Somebody can come as many players.** All newcomers together are held to 2 a second, and what they get for a welcome comes out of a treasury that ends. They cannot pay it to one of them, but they can buy worthless things from that one at a high price, if nobody else offers the same for less, or lose bets to them. And what quests and merchants give them is theirs, so it can be paid on. A game that minds sets `welcome` to 0 and keeps such rewards small.
@@ -232,9 +266,9 @@ A wager with 3000 bets is paid out in about 0.2 seconds, and nobody else is serv
 
 ## Files
 
-- Pure: `game.blood` (the game file), `letters.blood` (what actors of the bank say to each other), `wallet.blood`, `market.blood`, `wager.blood`, `budget.blood`, `audit.blood`; `news.blood` (what happened); `region.blood` and `atlas.blood` (the map), `sight.blood` (who comes and goes); `words.blood` (what goes over NATS), `shown.blood` (over MQTT); `race.blood` (rules of the races); `stall.blood` (the merchant's prices); `quest.blood` (what counts for a quest); `price.blood` (the bars of the price history).
-- `vault.blood`: the bank on disk. `backup.blood`: a copy of a folder while its program runs. `bank.blood`, `world.blood`, `gate.blood`, `derby.blood`, `merchant.blood`, `quests.blood`, `prices.blood`: the programs. `herald.blood`: MQTT, with `outbox.blood` from sfandrei. `father.blood`: starts each program, and again when it dies or hangs. `pulse.blood`: who of its loops still works, asked before every beat.
-- `tools/realm.py`: the checks. `tools/storm.py`: random deaths. `tools/show.py`: the realm to look at. `tools/load.py`: how much the bank can take. `model/train.py` makes the model and LightGBM's own answers; do not edit those by hand.
+- Pure: `game.blood` (the game file), `letters.blood` (what actors of the bank say to each other), `wallet.blood`, `market.blood`, `wager.blood`, `budget.blood`, `audit.blood`; `news.blood` (what happened); `region.blood` and `atlas.blood` (the map), `sight.blood` (who comes and goes); `words.blood` (what goes over NATS), `rights.blood` (under which subject), `shown.blood` (over MQTT); `race.blood` (rules of the races); `stall.blood` (the merchant's prices); `quest.blood` (what counts for a quest); `price.blood` (the bars of the price history).
+- `vault.blood`: the bank on disk. `backup.blood`: a copy of a folder while its program runs. `bank.blood`, `world.blood`, `gate.blood`, `derby.blood`, `merchant.blood`, `quests.blood`, `prices.blood`: the programs. `herald.blood`: MQTT, with `outbox.blood` from sfandrei. `grant.blood`: what the owner gives to merchant and quests. `father.blood`: starts each program, and again when it dies or hangs. `pulse.blood`: who of its loops still works, asked before every beat.
+- `tools/nats.conf`, `tools/mosquitto.acl`: the accounts. `tools/realm.py`: the checks. `tools/storm.py`: random deaths. `tools/show.py`: the realm to look at. `tools/load.py`: how much the bank can take. `model/train.py` makes the model and LightGBM's own answers; do not edit those by hand.
 - [`DESIGN.md`](DESIGN.md): why it is built like this.
 
 It is a package of its own, with its own `package.lock`, so sfandrei does not depend on anything here.

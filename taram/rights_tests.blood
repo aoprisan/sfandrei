@@ -1,0 +1,33 @@
+namespace taram.tests
+
+fn all_asks(who: str) -> Vec<taram.Ask> {
+    let gift = taram.Gift { who: who.clone(), id: "x", coins: 1, budget: who.clone() }
+    [
+        .Join { who: who.clone(), claim: "c" }, .Do { who: who.clone(), command: taram.Command {} }, .Me { who: who.clone() }, .Market { good: who.clone() }, .Wagers,
+        .Open { id: who.clone(), title: "", picks: [], closes: 0, due: 0 }, .Result { id: who.clone(), winner: 0 }, .Give { gift: gift.clone() },
+        .Give { gift: taram.Gift { goods: [taram.Stack { good: "wood", n: 1 }], ..gift } }, .Fund { name: who.clone(), total: 1 }, .Budget { name: who.clone() },
+        .Charge { who: who.clone(), id: "x", coins: 1, goods: [] }, .Audit, .Backup { name: who.clone() },
+    ]
+}
+
+test "a subject says what is asked" {
+    let want = ["join.race-1", "do.race-1", "me.race-1", "look", "look", "wager.race", "wager.race", "give.race-1", "goods.race-1", "fund.race-1", "look", "charge.race-1", "audit", "backup"]
+    assert [a.subject() for a in all_asks("race-1")] == ["taram.bank.$w" for w in want]
+    let things: Vec<taram.Wish> = [.Put { name: "lane-3", kind: "", x: 0, y: 0, speed: 0 }, .Go { name: "lane-3", x: 0, y: 0, speed: 0 }, .Remove { name: "lane-3" }]
+    for t in things { assert t.subject() == "taram.world.thing.lane" }
+    let looks: Vec<taram.Wish> = [.Where { who: "ana" }, .At { who: "ana", kind: "" }, .See { x: 0, y: 0 }, .Near { x: 0, y: 0, reach: 1 }]
+    for l in looks { assert l.subject() == "taram.world.look" }
+    assert (taram.Wish.Do { who: "ana", command: taram.Command {} }).subject() == "taram.world.do.ana"
+}
+
+test "no name gets into a subject that it could change" {
+    for bad in ["", "*", ">", "a.b", "a b", "a\r\nPUB x", "Ana", "-", "-race", "_", "thing:lane", "a>"] {
+        for a in all_asks(bad) { assert a.subject().split(".").len() <= 4 && (a.subject().ends_with("._") || a.subject().split(".").len() == 3) }
+        assert (taram.Wish.Remove { name: bad.clone() }).subject() == "taram.world.thing._"
+    }
+}
+
+test "a password does not leave this machine" {
+    for good in ["nats://127.0.0.1:4222", "nats://far.example:4222", "nats://a:b@127.0.0.1:4222", "nats://a:b@localhost", "nats://t@127.0.0.1:1/", ""] { assert taram.keeps_secret(good) }
+    for bad in ["nats://a:b@far.example:4222", "nats://t@far.example", "nats://a:b@127.0.0.1.example:4222", "nats://127.0.0.1:4222,nats://a:b@far.example", "nats://a:b@127.0.0.1@far.example", "nats://a:b@127.0.0.1x"] { assert !taram.keeps_secret(bad) }
+}

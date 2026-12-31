@@ -43,7 +43,7 @@ if __name__ == "__main__":
     curl -H 'Authorization: Bearer {you.key}' {site}/quests
     curl -H 'Authorization: Bearer {you.key}' -H 'Content-Type: application/json' -d '{{"id": "1", "x": 52, "y": 46}}' {site}/act/walk
     curl -H 'Authorization: Bearer {you.key}' -H 'Content-Type: application/json' -d '{{"id": "2", "x": 52, "y": 46, "n": 5}}' {site}/act/gather
-    {realm.PROGRAM} ask nats://127.0.0.1:{r.nats} bank '"Audit"'
+    {realm.PROGRAM} ask {r.at('owner')} bank '"Audit"'
 
 What everybody can hear over MQTT:
 """, flush=True)

@@ -1,16 +1,17 @@
 /// What the programs say to each other over NATS, and what players say to the gate. Pure.
 ///
 /// ```text
-/// taram.bank    Ask     the gate for players, and programs of a game
-/// taram.world   Wish    the same
-/// taram.quests  Curious the gate: how far is a player with the quests?
-/// taram.prices  PriceOf the gate: what has a good cost?
+/// taram.bank.>  Ask     the gate for players, and programs of a game
+/// taram.world.> Wish    the same
+/// taram.quests.look    Curious  the gate: how far is a player with the quests?
+/// taram.prices.look    PriceOf  the gate: what has a good cost?
+/// taram.quests.backup, taram.prices.backup  Keep  the owner
 /// taram.found   Gift    into a stream: what the world owes a player
 /// taram.news.*  News    a stream from the bank: what happened
 /// taram.seen.*  Sighting  a stream from the world: who came where
 /// ```
 ///
-/// Whoever reaches the NATS server may say anything here. Only the gate asks who somebody is.
+/// The rest of a subject says what is asked, see `rights.blood`. The NATS server knows who may ask it, and only the gate knows who a player is.
 namespace taram
 
 pub const BANK: str = "taram.bank"

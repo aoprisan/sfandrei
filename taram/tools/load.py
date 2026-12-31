@@ -52,10 +52,9 @@ def main(seconds, players):
     for _ in range(200): os.write(f, b"x" * 512); os.fsync(f)
     print(f"{os.cpu_count()} cores; one fsync takes {(time.perf_counter() - start) * 5:.2f} ms; {players} players")
     with realm.Realm("load", "bank") as r:
-        line, dice = realm.Line(r.nats, "in.*"), random.Random(7)
+        line, dice = realm.Line(r, "in.*"), random.Random(7)
         # Before the players get what there is.
-        line.ask("taram.bank", {"Fund": {"name": "quests", "total": 100000}})
-        line.heard(5)
+        r.grant(realm.QUESTS)
         names = [f"p{n}" for n in range(players)]
         all_of(line, ({"Join": {"who": w, "claim": "x"}} for w in names))
         _, said = all_of(line, ({"Give": {"gift": {"who": w, "id": "start", "coins": 5000 if players <= 1000 else 0, "goods": [{"good": g, "n": 500} for g in GOODS]}}} for w in names))

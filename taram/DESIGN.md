@@ -52,7 +52,7 @@ The first idea was to mark those coins and to spend them first. But then an orde
 
 ## Budgets
 
-`Fund` names the total and not what to add. Ids are forgotten after a week, and a program that funds itself at every start would else get more each week. For the same reason the merchant takes its first goods only if its wallet has never done anything, and the id of its present has the week of the sale in it.
+`Fund` names the total and not what to add. Ids are forgotten after a week, and whoever funds a program at every start would else give it more each week. For the same reason `taram grant` gives the merchant its first goods only if its wallet has never done anything, and the id of its present has the week of the sale in it.
 
 A reward that a budget cannot pay is refused before there is a letter, so the same id works once there is more in it. It is never paid in part.
 
@@ -104,6 +104,16 @@ One loop looks at the book of all regions, and not each region for itself: a dra
 A key is a name with an HMAC of it, so the gate looks nothing up and any number of gates could run. That a name belongs to somebody is decided by the bank, in the wallet: the first claim counts. The bank sees only an HMAC of the claim. Without a claim, a second `join` would hand out somebody else's key, and refusing it would lock out whoever lost the first answer.
 
 Players and programs speak to the bank in the same words, and only some of them are for players. The gate builds those itself, field by field, so nothing that a player sends can become one of the others.
+
+## What a program may
+
+NATS knows accounts, and can only decide by subject. So the subject says what is asked and about whom, and it is computed from the request, in `rights.blood`. The bank computes it once more and refuses what does not fit. Without that, the merchant could say "fund me" under the subject for its own commands.
+
+- **No list of rights in the bank.** It would need to know who asks, and NATS does not tell it. A signature in each request would, and that is what accounts are for already.
+- **Nobody fills their own budget.** Merchant and quests did that at their start before, out of a file on their own disk, so the budget was only a promise. Now the owner does it, and they wait.
+- Coins and goods have different subjects, because a budget holds back only coins. The merchant needs no goods after its first ones.
+- Wagers and things belong to whoever may use the part of their name before the first `-`. A subject cannot be allowed by the beginning of a word, and a program needs many of both.
+- vircolac has one place for all answers, `_INBOX`, so programs can read those of others. They are about what players and markets have, and never about claims or keys.
 
 ## The gate's limit is fixed
 

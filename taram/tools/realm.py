@@ -12,6 +12,9 @@ WORK = pathlib.Path(tempfile.mkdtemp(prefix="taram-"))
 NATS = os.environ.get("NATS_SERVER", "nats-server")
 MOSQUITTO = shutil.which("mosquitto") or "/usr/sbin/mosquitto"
 PASSWORD = "only for this test"
+# For NATS, where it cannot have a space.
+PASSWORDS = "OnlyForThisTest"
+ACCOUNTS = ("bank", "world", "gate", "derby", "merchant", "quests", "prices", "owner")
 PROGRAM = WORK / "taram"
 GAME = HERE / "games" / "meadow.json"
 STALL = HERE / "games" / "stall.json"
@@ -34,7 +37,7 @@ def port():
 
 
 class Realm:
-    def __init__(self, name, *roles, betting=4, roles_later=(), game=GAME):
+    def __init__(self, name, *roles, betting=4, roles_later=(), game=GAME, quests_name="quests"):
         self.dir = WORK / name
         self.dir.mkdir()
         self.mqtt, self.nats, self.door = port(), port(), port()
@@ -42,10 +45,16 @@ class Realm:
         # Everybody may listen, and only bank and world may speak.
         subprocess.run(["mosquitto_passwd", "-c", "-b", self.dir / "passwords", "taram", PASSWORD], check=True, stderr=subprocess.DEVNULL)
         (self.dir / "mosquitto.conf").write_text(f"listener {self.mqtt} 127.0.0.1\nallow_anonymous true\npassword_file {self.dir / 'passwords'}\nacl_file {HERE / 'tools' / 'mosquitto.acl'}\nuser {getpass.getuser()}\n")
-        m, n = f"127.0.0.1:{self.mqtt}", f"nats://127.0.0.1:{self.nats}"
+        # The accounts as they are for everybody, and one more that may do anything, for what these scripts look at and break.
+        conf = (HERE / "tools" / "nats.conf").read_text()
+        assert conf.count("  users: [\n") == 1
+        conf = re.sub(r"(give\.|goods\.|quests-)quests", rf"\1{quests_name}", conf)
+        (self.dir / "nats.conf").write_text(conf.replace("  users: [\n", f"  users: [\n    {{ user: script, password: {PASSWORDS} }}\n"))
+        # The address with the password is in the environment of each program.
+        m, n = f"127.0.0.1:{self.mqtt}", "-"
         self.how = {
             "mosquitto": [MOSQUITTO, "-c", self.dir / "mosquitto.conf"],
-            "nats": [NATS, "-js", "-sd", self.dir / "js", "-a", "127.0.0.1", "-p", self.nats],
+            "nats": [NATS, "-c", self.dir / "nats.conf", "-p", self.nats],
             "bank": [PROGRAM, "bank", m, n, game, self.dir / "vault"],
             "world": [PROGRAM, "world", m, n, game, self.dir / "map.json"],
             "gate": [PROGRAM, "gate", n, self.door, self.dir / "secret"],
@@ -54,6 +63,7 @@ class Realm:
             "quests": [PROGRAM, "quests", n, game, QUESTS, self.dir / "diaries"],
             "prices": [PROGRAM, "prices", n, game, self.dir / "prices"],
         }
+        self.tried = set()
         self.roles, self.ears = roles or ("bank", "world", "gate"), None
         self.later = roles_later
 
@@ -63,6 +73,9 @@ class Realm:
             for p in (self.mqtt, self.nats): self.until(lambda: self.open(p), "a server")
             if self.later: self.ears = Ears(self)
             for r in self.roles + self.later: self.start(r)
+            # A budget may come before or after the program that waits for it.
+            for r, path in (("merchant", STALL), ("quests", QUESTS)):
+                if r in self.roles + self.later: self.grant(path)
             for r in self.roles + self.later: self.until(lambda: f"{r}: open" in self.log(r), r)
         except BaseException: self.__exit__(); raise
         return self
@@ -71,10 +84,32 @@ class Realm:
         if self.ears: self.ears.over = True
         for p in self.alive.values(): p.kill()
         for p in self.alive.values(): p.wait()
+        # A program that lacks a permission says little about it: it waits for an answer that never comes.
+        if _ and not _[0]: assert not (missing := self.denied()), f"tools/nats.conf is too narrow: {missing}"
 
     def start(self, name):
         with open(self.dir / f"{name}.log", "a") as log:
-            self.alive[name] = subprocess.Popen([str(a) for a in self.how[name]], stdout=log, stderr=log, cwd=HERE, env={**os.environ, "MQTT_USER": "taram", "MQTT_PASSWORD": PASSWORD})
+            self.alive[name] = subprocess.Popen([str(a) for a in self.how[name]], stdout=log, stderr=log, cwd=HERE, env=self.env(name))
+
+    def at(self, who): return f"nats://{who}:{PASSWORDS}@127.0.0.1:{self.nats}"
+
+    def env(self, who):
+        """Everybody gets the password of their own account, and only the server gets all of them."""
+        if who == "nats": return {**os.environ, "NATS_STORE": str(self.dir / "js"), **{f"{a.upper()}_PASSWORD": PASSWORDS for a in ACCOUNTS}}
+        return {**os.environ, "NATS_URL": self.at(who), "MQTT_USER": "taram", "MQTT_PASSWORD": PASSWORD}
+
+    def program(self, *what, wait=20):
+        """What the owner says at the keyboard."""
+        return subprocess.run([PROGRAM, *(str(w) for w in what)], capture_output=True, text=True, timeout=wait, env=self.env("owner"))
+
+    def denied(self):
+        """What the server did not let our own programs do. `tried` has the lines on which a script tried it."""
+        if "nats" not in self.alive: return set()
+        return {(who, subject) for cid, who, subject in re.findall(r'cid:(\d+) .*Violation - User "(\w+)".*Subject "([^"]+)"', self.log("nats")) if cid not in self.tried}
+
+    def grant(self, path):
+        r = self.program("grant", "-", path, wait=60)
+        assert r.returncode == 0, r.stderr
 
     def log(self, name): return (self.dir / f"{name}.log").read_text()
 
@@ -107,7 +142,7 @@ class Realm:
 
     def ask(self, whom, what):
         """What a game's own program could ask."""
-        r = subprocess.run([PROGRAM, "ask", f"nats://127.0.0.1:{self.nats}", whom, json.dumps(what)], capture_output=True, text=True, timeout=20)
+        r = self.program("ask", "-", whom, json.dumps(what))
         assert r.stdout, r.stderr
         return int(r.stderr.split()[0]), json.loads(r.stdout)
 
@@ -130,18 +165,34 @@ class Realm:
         assert code == 200, w
 
 
+def subject_of(whom, what):
+    """Where this has to be asked: what `rights.blood` says, written a second time."""
+    kind, x = (what, {}) if isinstance(what, str) else next(iter(what.items()))
+    family = lambda name: name.split("-")[0]
+    if whom == "taram.world": return f"{whom}." + (f"do.{x['who']}" if kind == "Do" else f"thing.{family(x['name'])}" if kind in ("Put", "Go", "Remove") else "look")
+    if kind in ("Join", "Do", "Me", "Charge"): return f"{whom}.{kind.lower()}.{x['who']}"
+    if kind in ("Open", "Result"): return f"{whom}.wager.{family(x['id'])}"
+    if kind == "Give": return f"{whom}.{'goods' if x['gift'].get('goods') else 'give'}.{x['gift'].get('budget') or '_'}"
+    if kind == "Fund": return f"{whom}.fund.{x['name']}"
+    return f"{whom}.{kind.lower() if kind in ('Audit', 'Backup') else 'look'}"
+
+
 class Line:
     """Just enough NATS to ask many things at once, or to listen."""
-    def __init__(self, port, subject):
-        self.s = socket.create_connection(("127.0.0.1", port), 5)
+    def __init__(self, realm, subject, who="script"):
+        self.s = socket.create_connection(("127.0.0.1", realm.nats), 5)
         self.s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        self.rest, self.n = b"", 0
-        self.s.sendall(b'CONNECT {"verbose":false,"pedantic":false,"headers":true}\r\nSUB %s 1\r\nPING\r\n' % subject.encode())
+        # What the server forbids goes into `refused`.
+        self.rest, self.n, self.refused = b"", 0, []
+        login = json.dumps({"verbose": False, "pedantic": False, "headers": True, "user": who, "pass": PASSWORDS})
+        self.s.sendall(b"CONNECT %s\r\nSUB %s 1\r\nPING\r\n" % (login.encode(), subject.encode()))
         while b"PONG\r\n" not in self.rest: self.rest += self.s.recv(65536)
+        self.cid = str(json.loads(self.rest[5:self.rest.find(b"\r\n")])["client_id"])
         self.rest = b""
 
     def ask(self, subject, what):
         self.n += 1
+        if subject in ("taram.bank", "taram.world"): subject = subject_of(subject, what)
         raw = json.dumps(what).encode()
         self.s.sendall(b"PUB %s in.%d %d\r\n%s\r\n" % (subject.encode(), self.n, len(raw), raw))
         return self.n
@@ -163,6 +214,10 @@ class Line:
                 self.s.sendall(b"PONG\r\n")
                 self.rest = self.rest[end + 2:]
                 continue
+            if head[0] == b"-ERR" and b"Permissions" in head[1]:
+                self.refused.append(self.rest[:end].decode())
+                self.rest = self.rest[end + 2:]
+                continue
             assert head[0] in (b"MSG", b"HMSG"), self.rest[:200]
             size, skip = int(head[-1]), int(head[-2]) if head[0] == b"HMSG" else 0
             if len(self.rest) < end + 4 + size: break
@@ -175,7 +230,7 @@ class Ears(threading.Thread):
     """Hears all news as it is said, with what is said twice."""
     def __init__(self, realm):
         super().__init__(daemon=True)
-        self.line, self.all, self.over = Line(realm.nats, "taram.news.*"), [], False
+        self.line, self.all, self.over = Line(realm, "taram.news.*"), [], False
         self.start()
 
     def run(self):
@@ -243,6 +298,96 @@ def a_day():
         return "gathered, sawed, sold to another player at the seller's price, and the audit is right"
 
 
+def accounts():
+    """Every account tries everything. What it may is written down here a second time, so that a slip in nats.conf does not pass."""
+    gift = lambda budget, *goods: {"Give": {"gift": {"who": "ana", "id": f"try-{budget}", "coins": 1, "goods": list(goods), "budget": budget}}}
+    wood, command = {"good": "wood", "n": 1}, {"id": "try", "act": "cancel", "good": "wood", "order": "none"}
+    bank = {
+        "join ana": {"Join": {"who": "ana", "claim": "x"}}, "do ana": {"Do": {"who": "ana", "command": command}}, "me ana": {"Me": {"who": "ana"}},
+        "do merchant": {"Do": {"who": "merchant", "command": command}}, "me merchant": {"Me": {"who": "merchant"}}, "look": "Wagers",
+        "race": {"Open": {"id": "race-1", "title": "", "picks": [], "closes": 0, "due": 0}}, "a result": {"Result": {"id": "race-1", "winner": 0}},
+        "another wager": {"Result": {"id": "final", "winner": 0}}, "give": gift(""), "give quests": gift("quests"), "give merchant": gift("merchant"),
+        "goods": gift("", wood), "goods quests": gift("quests", wood), "goods merchant": gift("merchant", wood),
+        "fund quests": {"Fund": {"name": "quests", "total": 100001}}, "fund merchant": {"Fund": {"name": "merchant", "total": 20001}},
+        "charge ana": {"Charge": {"who": "ana", "id": "try", "coins": 1, "goods": []}}, "audit": "Audit", "backup": {"Backup": {"name": "Bad name"}},
+    }
+    world = {
+        "walk ana": {"Do": {"who": "ana", "command": {"id": "w", "act": "walk", "x": 1, "y": 1}}}, "look around": {"See": {"x": 0, "y": 0}},
+        "lane": {"Remove": {"name": "lane-9"}}, "dragon": {"Remove": {"name": "dragon"}},
+    }
+    # Publishing where only a program of ours may, and calls to JetStream that would break something.
+    raw = {
+        "found": "taram.found", "news": "taram.news.sold", "seen": "taram.seen.came", "answer": "_INBOX.anybody", "no news": "$JS.API.STREAM.DELETE.TARAM_NEWS", "no finds": "$JS.API.STREAM.PURGE.TARAM",
+        "no quests": "$JS.API.CONSUMER.DELETE.TARAM_NEWS.quests-quests", "a finder": "$JS.API.CONSUMER.MSG.NEXT.TARAM.bank", "quests look": "taram.quests.look", "quests backup": "taram.quests.backup", "prices look": "taram.prices.look", "prices backup": "taram.prices.backup",
+    }
+    ears = {"bank": "taram.bank.>", "world": "taram.world.>", "quests": "taram.quests.*", "prices": "taram.prices.*", "news": "taram.news.*", "all": ">"}
+    may = {
+        "bank": {"news", "a finder"}, "world": {"found", "seen"},
+        "gate": {"join ana", "do ana", "me ana", "do merchant", "me merchant", "look", "walk ana", "look around", "quests look", "prices look"},
+        "derby": {"look around", "lane", "race", "a result"}, "merchant": {"look", "do merchant", "me merchant", "give merchant"},
+        "quests": {"look", "give quests", "goods quests"}, "prices": set(),
+        "owner": {*bank, *world, "no news", "quests look", "quests backup", "prices look", "prices backup"},
+    }
+    assert set(may) == set(ACCOUNTS)
+    # Neither quests nor prices are at work, or what is said in their names would get to them.
+    with Realm("accounts", "bank", "world", "gate", "merchant", "derby") as r:
+        r.grant(QUESTS)
+        ana, tried = Player(r, "ana"), 0
+        supply = r.audit()["supply"]
+        def refuses(who, listen, send):
+            line = Line(r, listen, who)
+            r.tried.add(line.cid)
+            line.s.sendall(send + b"PING\r\n")
+            # The server says no before it answers the PING.
+            got = b""
+            while b"PONG\r\n" not in got: got += line.s.recv(65536)
+            line.s.close()
+            return b"Permissions Violation" in got
+        # The owner comes last: what they may do is real, and deletes the news.
+        for who in ACCOUNTS:
+            for name, subject in [(n, subject_of("taram.bank", x)) for n, x in bank.items()] + [(n, subject_of("taram.world", x)) for n, x in world.items()] + list(raw.items()):
+                if (who, name) == ("owner", "no news"): continue
+                # Only a no from the server counts here, so what is said makes no sense to anybody.
+                refused = refuses(who, "_INBOX.x", b"PUB %s 1\r\n?\r\n" % subject.encode())
+                assert refused == (name not in may[who]), f"{who} {'may not' if refused else 'may'}: {name}, {subject}"
+                tried += 1
+            for name, subject in ears.items():
+                refused = refuses(who, "_INBOX.x", b"SUB %s 2\r\n" % subject.encode())
+                assert refused == (name != who), f"{who} {'may not' if refused else 'may'} listen to {subject}"
+                tried += 1
+        # Whoever has no account or a wrong password does not get in.
+        for login in ({}, {"user": "merchant", "pass": "wrong"}):
+            with socket.create_connection(("127.0.0.1", r.nats), 5) as s:
+                s.sendall(b"CONNECT %s\r\nPING\r\n" % json.dumps({"verbose": False, **login}).encode())
+                got = b""
+                while more := s.recv(4096): got += more
+                assert b"Authorization Violation" in got and b"PONG" not in got, got
+        # A subject that one may use, and a request that belongs to another. The bank and the world look at both.
+        lies = [("merchant", f"taram.bank.{at}.merchant", x) for at in ("do", "me", "give") for x in bank.values() if subject_of("taram.bank", x) != f"taram.bank.{at}.merchant"]
+        lies += [("derby", "taram.bank.wager.race", x) for x in bank.values() if subject_of("taram.bank", x) != "taram.bank.wager.race"]
+        lies += [("derby", "taram.world.thing.lane", x) for n, x in world.items() if n != "lane"] + [("quests", "taram.bank.give.quests", gift("quests", wood)), ("quests", "taram.bank.give.quests", gift("merchant"))]
+        coins = ana.me()["coins"]
+        for who, subject, what in lies:
+            line = Line(r, "_INBOX.lies.*", who)
+            raw_json = json.dumps(what).encode()
+            line.s.sendall(b"PUB %s _INBOX.lies.1 %d\r\n%s\r\n" % (subject.encode(), len(raw_json), raw_json))
+            got = line.heard(5)
+            assert got and got[0][1]["status"] == 403, (who, subject, what, got)
+            line.s.close()
+        assert ana.me()["coins"] == coins and ana.goods() == {} and r.audit()["supply"] == supply
+        # What is allowed works, up to the end of the budget and not one coin beyond.
+        assert r.ask("bank", {"Budget": {"name": "merchant"}})[1]["coins"] == 10000
+        # A password goes nowhere else.
+        far = subprocess.run([PROGRAM, "ask", "nats://owner:secret@192.0.2.1:4222", "bank", '"Audit"'], capture_output=True, text=True, timeout=5)
+        assert far.returncode == 2 and "only to a server on this machine" in far.stderr and "secret" not in far.stderr, far
+        # The same grant again brings nothing.
+        r.grant(STALL)
+        assert r.ask("bank", {"Budget": {"name": "merchant"}})[1] == {"name": "merchant", "granted": 20000, "coins": 10000}
+        for x in ("bank", "world", "gate", "merchant", "derby"): assert r.log(x).count(": open") == 1, f"{x} died"
+        r.audit()
+        return f"eight accounts tried {tried} things, and could do what they are for and nothing else; {len(lies)} requests under a subject for something else were refused"
+
+
 def strangers():
     with Realm("strangers") as r:
         ana = Player(r, "ana")
@@ -273,7 +418,8 @@ def strangers():
         for whom in ("bank", "world"): assert r.ask(whom, {"Nonsense": {}})[0] == 400
         with socket.create_connection(("127.0.0.1", r.nats), 5) as s:
             s.recv(4096)
-            s.sendall(b"PUB taram.found 3\r\n{}}\r\nPUB taram.bank 2\r\n\xff\xff\r\nPING\r\n")
+            login = json.dumps({"verbose": False, "user": "script", "pass": PASSWORDS})
+            s.sendall(b"CONNECT %s\r\nPUB taram.found 3\r\n{}}\r\nPUB taram.bank.audit 2\r\n\xff\xff\r\nPING\r\n" % login.encode())
             while b"PONG" not in s.recv(4096): pass
         r.until(lambda: "makes no sense" in r.log("bank"), "a refused gift")
         r.audit()
@@ -365,7 +511,7 @@ def ledger(r, crowd):
         return not waits
     r.until(over, "the end of the races", 20)
     # All stone out of the book. Not through the gate, which would take its time.
-    line = Line(r.nats, "in.*")
+    line = Line(r, "in.*")
     back = [(p.name, body["id"]) for p in crowd for act, body, _, _ in p.done if act in ("buy", "sell") and body["good"] == "stone"]
     # The bank lets some 500 wait and no more, so a part of them at a time.
     for i in range(0, len(back), 100):
@@ -652,7 +798,7 @@ def budgets():
         r.until(lambda: sum(x["state"] == "Working" for x in r.ask("bank", {"Me": {"who": "merchant"}})[1]["receipts"]) == 6, "two offers for each ware")
         assert r.ask("bank", {"Budget": {"name": "merchant"}})[1]["coins"] == 9990
         # Without the stream the bank goes on, and the news waits for a new one.
-        line = Line(r.nats, "in.*")
+        line = Line(r, "in.*")
         line.ask("$JS.API.STREAM.DELETE.TARAM_NEWS", {})
         r.until(lambda: line.heard(1), "the end of the stream")
         begin = time.time()
@@ -740,7 +886,7 @@ def quests():
         r.until(lambda: bob.goods().get("tonic") == 1 and not task(bob, "trader")["owed"], "a reward for what was done meanwhile")
         # All facts once more, for a consumer that has lost its place.
         r.kill("quests")
-        line = Line(r.nats, "in.*")
+        line = Line(r, "in.*")
         line.ask("$JS.API.CONSUMER.DELETE.TARAM_NEWS.quests-quests", {})
         r.until(lambda: any(x.get("success") for _, x in line.heard(1)), "the end of the consumer")
         coins = [p.me()["coins"] for p in (ana, bob)]
@@ -759,6 +905,7 @@ def quests():
     richer.write_text(json.dumps({**book, "budget": 100}))
     with Realm("poor", "bank", "gate") as r:
         r.how["quests"][4] = poor
+        r.grant(poor)
         r.start("quests")
         ana, bob = Player(r, "ana"), Player(r, "bob")
         r.rich("ana", wood=40), r.rich("bob", wood=40)
@@ -766,6 +913,7 @@ def quests():
         r.until(lambda: sorted(p.me()["coins"] for p in (ana, bob)) == [200, 225] and "has to wait" in r.log("quests"), "one reward of two")
         r.alive["quests"].terminate(), r.alive["quests"].wait(10)
         r.how["quests"][4] = richer
+        r.grant(richer)
         r.start("quests")
         r.until(lambda: [p.me()["coins"] for p in (ana, bob)] == [225, 225], "the other reward")
         r.audit()
@@ -807,13 +955,13 @@ def prices():
         sale("plank", 5, 11)
         r.until(lambda: same_prices(r), "the same after a second reading", 10)
         # Without the stream it goes on with what it has.
-        line = Line(r.nats, "in.*")
+        line = Line(r, "in.*")
         line.ask("$JS.API.STREAM.DELETE.TARAM_NEWS", {})
         r.until(lambda: line.heard(1), "the end of the stream")
         sale("plank", 5, 10)
         r.until(lambda: same_prices(r), "prices out of a new stream", 30)
         # The same folder is for one program only.
-        second = subprocess.run([str(a) for a in r.how["prices"]], capture_output=True, text=True, timeout=20)
+        second = subprocess.run([str(a) for a in r.how["prices"]], capture_output=True, text=True, timeout=20, env=r.env("prices"))
         assert second.returncode == 3 and "another one works" in second.stderr, second
         # A new bank counts from the start. Mixing it with the old one would be wrong, so somebody has to look.
         r.audit()
@@ -849,7 +997,7 @@ def payments():
         assert [ana.act("pay", to=t, coins=c)[0] for t, c in (("ana", 1), ("bob", 0), ("bob", 21), ("bob", 2**63))] == [409] * 4
         assert cid.act("pay", to="bob", coins=30)[0] == 200 and bob.me()["got"] == [{"from": "cid", "coins": 30}]
         # Many come under false names, straight to the bank, and try to give their welcome to one.
-        line = Line(r.nats, "in.*")
+        line = Line(r, "in.*")
         def each(what):
             n = sum(line.ask("taram.bank", what(f"f{i}")) > 0 for i in range(100))
             out = []
@@ -872,7 +1020,7 @@ class Watch(threading.Thread):
     """Listens to who comes and goes, as a shop would, and keeps only who is where."""
     def __init__(self, realm):
         super().__init__(daemon=True)
-        self.line, self.there, self.all, self.over = Line(realm.nats, "taram.seen.*"), {}, [], False
+        self.line, self.there, self.all, self.over = Line(realm, "taram.seen.*"), {}, [], False
         self.start()
 
     def run(self):
@@ -896,8 +1044,9 @@ def sights():
     game = json.loads((HERE / "games" / "valley.json").read_text())
     tour = WORK / "tour.json"
     tour.write_text(json.dumps({"name": "tour", "budget": 1000, "quests": [{"name": "market", "title": "See the market", "deed": "Visit", "place": "market", "coins": 7}, {"name": "dragon", "title": "Meet the dragon", "deed": "Visit", "place": "thing:dragon", "coins": 9, "after": "market"}]}))
-    with Realm("sights", game=HERE / "games" / "valley.json") as r:
+    with Realm("sights", game=HERE / "games" / "valley.json", quests_name="tour") as r:
         r.how["quests"][4] = tour
+        r.grant(tour)
         r.start("quests")
         w, dice = Watch(r), random.Random(5)
         crowd = [Player(r, f"p{n}") for n in range(8)]
@@ -918,7 +1067,7 @@ def sights():
         r.until(lambda: not w.there.get("dragon"), "the end of the dragon", 10)
         # Everybody walks about between the places, and the world and the stream are gone now and then.
         spots = [(p["kind"], p["x"], p["y"], p["reach"]) for p in game["places"]]
-        line = Line(r.nats, "in.*")
+        line = Line(r, "in.*")
         for i in range(24):
             for p in crowd:
                 _, x, y, _ = dice.choice(spots)
@@ -949,9 +1098,9 @@ def sights():
 
 def backups():
     """A copy of everything while everybody plays. Later the whole realm goes back to it."""
-    def program(*what): return subprocess.run([PROGRAM, *what], capture_output=True, text=True, timeout=100)
+    def program(*what): return r.program(*what, wait=100)
     with Realm("backups", "bank", "world", "gate", "merchant", roles_later=("quests", "prices")) as r:
-        at, dice, stop = f"nats://127.0.0.1:{r.nats}", random.Random(3), threading.Event()
+        at, dice, stop = "-", random.Random(3), threading.Event()
         crowd = [Player(r, f"p{n}") for n in range(12)]
         ana = Player(r, "ana")
         for p in crowd: r.rich(p.name, 1000, wood=100, plank=50, stone=50)
@@ -1015,7 +1164,7 @@ def backups():
         return f"a backup of {size['files']} files took the bank {size['ms']} ms while 12 players went on, and later the whole realm went back to it: {news[-1]['n'] - first + 1} facts were forgotten, ana had the {want} stones of that moment, and quests and prices counted on"
 
 
-ALL = (a_day, places, sights, budgets, quests, prices, payments, outsiders, strangers, killed, hangs, late_gifts, borders, races, void, backups)
+ALL = (a_day, accounts, places, sights, budgets, quests, prices, payments, outsiders, strangers, killed, hangs, late_gifts, borders, races, void, backups)
 
 if __name__ == "__main__":
     subprocess.run(["blood", "build", "taram.main", "-o", PROGRAM], cwd=HERE, check=True, stdout=subprocess.DEVNULL)

@@ -85,6 +85,7 @@ The first commands cost less than 5 KB each, and from about 25,000 on each adds 
 - *Done when* a copy taken under load opens elsewhere with the right audit, and the README says how to go back to one.
 
 **4. The bank's disk**
+- *The cheap way is enough.* With blobs turned off and nothing else, 200,000 commands left 17 MB, and never more than 43. That is in a branch of strigoi and waits for its release 0.7.3. Until then the bank's folder grows as before.
 - **First try the cheap way**: `kv` takes a `blob_threshold`, and strigoi opens it with the default of 1 KB. With a higher one the states stay in the tables, which `kv` compacts by itself. Nobody has tried what that does to size and speed.
 - **If that is not enough**, strigoi gets a way to collect garbage in an open `Crypt`, and the bank and the quests call it when they tidy. By size as well as by the hour, because a busy bank fills gigabytes in an hour. It must stay well under the 5 seconds after which the father kills, or be done in parts.
 - `kv` can refuse all work after a collection that failed, until it is opened again. The bank then has to end and leave the rest to its father.
@@ -101,7 +102,7 @@ fehu, a game economy server in Rust, has solved several of the things that taram
 
 | | What | From fehu | Done when |
 |---|---|---|---|
-| **6** | **Accounts for programs.** Today whoever reaches NATS is master of the realm | Scopes for each service | The merchant cannot fund itself or name a race's winner, and `realm` tries it. The plant's `tools/nats.conf` shows how, but all requests to the bank share one subject, so that has to be split first |
+| **6** | **Accounts for programs.** *Done on 31 December.* Before, whoever reached NATS was master of the realm | Scopes for each service | The merchant cannot fund itself or name a race's winner, and `realm` tries it. Requests to the bank shared one subject, so that was split first. Programs can still read each other's answers |
 | **7** | **Keys that can be changed and taken away**, one by one, without making all claims void | Digests of keys, not keys. fehu cannot rotate a player's key either, so that part is new | A stolen key is dead after one call, and its owner keeps name and coins |
 | **8** | **Find where the bank's time goes**, and only then set a goal | See below | A profile says what a command spends its time on, and this file has a number to aim at, or the reason why there is none |
 | **9** | **What came in and went out each day**, by reason | Its research puts it next, too | A file or an endpoint with a row for each day and reason, made from the news |
