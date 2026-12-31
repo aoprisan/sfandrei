@@ -4,9 +4,10 @@
 /// taram.bank.>  Ask     the gate for players, and programs of a game
 /// taram.world.> Wish    the same
 /// taram.quests.look    Curious  the gate: how far is a player with the quests?
+/// taram.contests.look  Curious  the gate: who leads, and where is a player?
 /// taram.prices.look    PriceOf  the gate: what has a good cost?
 /// taram.prices.book    BookOf   the owner: what came in and went out?
-/// taram.quests.backup, taram.prices.backup  Keep  the owner
+/// taram.quests.backup, taram.contests.backup, taram.prices.backup  Keep  the owner
 /// taram.found   Gift    into a stream: what the world owes a player
 /// taram.news.*  News    a stream from the bank: what happened
 /// taram.seen.*  Sighting  a stream from the world: who came where

@@ -1,0 +1,166 @@
+/// The contests: follows the news, keeps a table for each contest, and pays the best. A game can have them without writing a program.
+///
+/// ```text
+/// taram.news.* ────▶ [follow] ──┐
+///                               ├─▶ inbox ─▶ [arena] ─▶ replies, a file once a second, prizes ─▶ bank
+/// NATS requests ───▶ [ask] ─────┘
+/// ```
+///
+/// Like the prices it keeps one whole file, with the number of the last fact in it, and reads on from there. A prize is only asked for when
+/// the round that it comes from is safe on disk, so another life cannot find another winner.
+namespace taram
+
+pub const CONTESTS_AT: str = "taram.contests.look"
+pub const CONTESTS_KEEP: str = "taram.contests.backup"
+
+pub linear struct Stadium {
+    priv lock: std.sys.Fs.Lock,
+    priv dir: str,
+    pub q: Contests,
+    pub arena: Arena,
+    /// Whether the file says less than `arena`.
+    priv fresh: bool,
+}
+
+pub fn Stadium.open(dir: str, move q: Contests, now: u64) -> Stadium needs { std.sys.Fs } fails { Lost } {
+    let there = std.sys.Fs.exists(dir) catch { std.sys.IoError { kind, .. } => fail file_failed(dir, kind) }
+    if !there { std.sys.Fs.create_dir(dir) catch { std.sys.IoError { kind, .. } => fail file_failed(dir, kind) } }
+    let got = std.sys.Fs.try_lock_path("$dir/contests") catch { std.sys.IoError { kind, .. } => fail file_failed(dir, kind) }
+    let .Some(lock) = move got else { fail .Taken }
+    let s = Stadium { lock: move lock, dir: dir.clone(), q: move q, arena: Arena {}, fresh: true }
+    errdefer { Stadium.close(move s) }
+    s.arena = recall<Arena>("$dir/contests.json")? ?? Arena {}
+    s.arena.prepare(s.q, now)
+    // Before anything counts, so that the next life knows when it began.
+    s.save()?
+    s
+}
+
+pub fn Stadium.close(move s: Stadium) needs { std.sys.Fs } {
+    let Stadium { lock, .. } = move s
+    std.sys.Fs.Lock.release(move lock)
+}
+
+pub fn Stadium.hear(mut s: Stadium, x: News, time: u64) fails { Lost } { if s.arena.hear(s.q, x, time)? { s.fresh = true } }
+
+pub fn Stadium.save(mut s: Stadium) needs { std.sys.Fs } fails { Lost } {
+    if !s.fresh { return }
+    let path = "${s.dir}/contests.json"
+    std.sys.Fs.write_durable(path, std.bytes.of_str(std.json.encode(s.arena)), .Stable) catch { std.sys.IoError { kind, .. } => fail file_failed(path, kind) }
+    s.fresh = false
+}
+
+pub fn Stadium.keep(mut s: Stadium, name: str) -> Reply needs { std.sys.Fs } fails { Lost } {
+    s.save()?
+    keep_copy(s.dir, name)
+}
+
+/// Where to read on. The first time that is where the first contest began to count.
+priv fn Stadium.start(s: Stadium) -> vircolac.nats.Start {
+    if s.arena.mark.time > 0 { return s.arena.mark.start() }
+    let first = std.u64.MAX
+    for t in s.arena.tracks { first = std.num.min(first, t.since) }
+    Bookmark { time: first * 1_000_000 }.start()
+}
+
+/// Asks the bank for one prize. False if it is better to wait a while.
+priv fn Stadium.hand_out(mut s: Stadium, c: vircolac.nats.Client) -> bool needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { Lost } {
+    if s.arena.owed.is_empty() { return true }
+    s.save()?
+    let g = s.arena.owed[0].clone()
+    let _first = try s.arena.owed.remove(0)
+    let r = ask_bank(c, .Give { gift: g.clone() }, std.time.millis(SHORT))
+    s.fresh = true
+    if r.status == 200 { return true }
+    // To the end of the queue: a smaller prize may still be in the budget.
+    s.arena.owed.push(g.clone())
+    std.sys.Stdio.eprintln("contests: ${g.id} for ${g.who} has to wait: ${r.json}")
+    false
+}
+
+fn asked_contests(c: vircolac.nats.Client, inbox: std.sync.Channel<Knock>) needs { std.sys.Stdio, std.sys.Process } {
+    let sub = c.subscribe("taram.contests.*", vircolac.nats.SubscribeOptions { capacity: 512 }) catch { e => { std.sys.Stdio.eprintln("contests: $e"); std.sys.Process.exit(1); return } }
+    while sub.next() is .Some(m) { let _gone = inbox.send(.Asked(m)) }
+    c.unsubscribe(move sub)
+}
+
+fn keep_stadium(mut s: Stadium, c: vircolac.nats.Client, inbox: std.sync.Channel<Knock>, signals: std.sys.SignalWatcher) -> u8
+    needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals } fails { Lost }
+{
+    let (wrote, again) = (std.sync.wait_clock_ns(), 0u64)
+    while !(c.status() is .Stopped(_)) {
+        if asked_to_stop(signals) { s.save()?; return 0 }
+        draculea.beat()
+        match move inbox.recv_timeout(if !s.arena.owed.is_empty() && std.sync.wait_clock_ns() >= again { 0 } else { LOOK }) {
+            .Ok(.Asked(m)) => {
+                let r = if m.subject == CONTESTS_KEEP {
+                    match (try std.json.decode_bytes<Keep>(m.payload)) { .Ok(k) => s.keep(k.backup)?, .Err(_) => no(400, "the contests do not understand") }
+                } else {
+                    match (try std.json.decode_bytes<Curious>(m.payload)) { .Ok(x) if x.who == "" || is_name(x.who) => yes(200, s.arena.tables(s.q, x.who, wall_ms())), _ => no(400, "the contests do not understand") }
+                }
+                let _told = try c.respond(m, std.bytes.of_str(std.json.encode(r)))
+            },
+            .Ok(.Told(d)) => {
+                match (try std.json.decode_bytes<News>(d.message.payload)) {
+                    // Not on disk yet, and the next life begins where the file ends.
+                    .Ok(x) => { s.hear(x, d.time)?; let _told = try d.ack(c) },
+                    .Err(_) => { std.sys.Stdio.eprintln("contests: news that makes no sense"); let _told = try d.reject(c, "no news") },
+                }
+            },
+            .Ok(.Lost(why)) => { std.sys.Stdio.eprintln("contests: the news: $why"); break },
+            .Err(_) => (),
+        }
+        if std.sync.wait_clock_ns() >= again && !s.hand_out(c)? { again = std.sync.wait_clock_ns() + 5 * skeyti.SECOND }
+        let now = std.sync.wait_clock_ns()
+        if std.u64.saturating_sub(now, wrote) > WRITE { s.save()?; wrote = now }
+    }
+    s.save()?
+    1
+}
+
+fn contests(url: str, game: Game, path: str, dir: str, signals: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.sys.Fs, std.sys.Random, std.tasks.Tasks }
+{
+    let raw = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("contests: $path: ${kind.message()}"); return WRONG } }
+    let q = match read_contests(raw, game) { .Ok(q) => q.clone(), .Err(why) => { std.sys.Stdio.eprintln("contests: $path: $why"); return WRONG } }
+    let name = q.name.clone()
+    let budget = q.budget
+    let me = "contests-$name"
+    let s = Stadium.open(dir, move q, wall_ms()) catch { l => return say_lost("contests", l) }
+    defer Stadium.close(move s)
+    let inbox: std.sync.Channel<Knock> = std.sync.Channel.new(64)
+    provide { vircolac.Transport.Tcp } {
+        while pause(0, signals) {
+            try {
+                let c = vircolac.nats.Client.open(url, vircolac.nats.Options { name: "taram contests", discover: false })?
+                defer vircolac.nats.Client.release(move c)
+                scope {
+                    let io = fork { c.run() }
+                    defer c.close(move io)
+                    if await_budget(c, "contests", name, path, signals, { p => p.granted >= budget }) {
+                        let js = vircolac.nats.JetStream { limit: std.time.seconds(2) }
+                        // The last life read further than its file says, so this one needs a consumer that begins earlier. It has the same name, because
+                        // the account may have only this one. If it could not be deleted, creating it fails.
+                        let _gone = try js.delete_consumer(c, NEWS_STREAM, me)
+                        // All facts, also those that count for nothing: they show that a round is over and that none is missing. One at a time, to
+                        // keep them in order.
+                        js.create_consumer(c, NEWS_STREAM, vircolac.nats.ConsumerConfig {
+                            name: me.clone(), durable: false, inactive_threshold: .Some(std.time.seconds(30)), start: s.start(), filters: ["$NEWS_ROOT.*"],
+                            ack_wait: .Some(std.time.seconds(5)), max_ack_pending: .Some(1),
+                        })?
+                        let asking = fork { asked_contests(c, inbox) }
+                        let following = fork { follow_facts(c, me, inbox) }
+                        std.sys.Stdio.eprintln("contests: open")
+                        let end: u8 = try { keep_stadium(mut s, c, inbox, signals)? } catch { l => say_lost("contests", l) }
+                        std.sys.Process.exit(end)
+                        std.tasks.Task.join_ok(move asking)
+                        std.tasks.Task.join_ok(move following)
+                    }
+                }
+            } catch { e => std.sys.Stdio.eprintln("contests: $e") }
+            if !pause(1000, signals) { break }
+        }
+    }
+    std.sync.Channel.release(move inbox)
+    0
+}

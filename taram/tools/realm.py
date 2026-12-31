@@ -14,11 +14,12 @@ MOSQUITTO = shutil.which("mosquitto") or "/usr/sbin/mosquitto"
 PASSWORD = "only for this test"
 # For NATS, where it cannot have a space.
 PASSWORDS = "OnlyForThisTest"
-ACCOUNTS = ("bank", "world", "gate", "derby", "merchant", "quests", "prices", "owner")
+ACCOUNTS = ("bank", "world", "gate", "derby", "merchant", "quests", "contests", "prices", "owner")
 PROGRAM = WORK / "taram"
 GAME = HERE / "games" / "meadow.json"
 STALL = HERE / "games" / "stall.json"
 QUESTS = HERE / "games" / "quests.json"
+CONTESTS = HERE / "games" / "contests.json"
 
 
 GIVEN, ONE_AT_A_TIME = set(), threading.Lock()
@@ -37,7 +38,7 @@ def port():
 
 
 class Realm:
-    def __init__(self, name, *roles, betting=4, roles_later=(), game=GAME, quests_name="quests"):
+    def __init__(self, name, *roles, betting=4, roles_later=(), game=GAME, quests_name="quests", rounds=None):
         self.dir = WORK / name
         self.dir.mkdir()
         self.mqtt, self.nats, self.door = port(), port(), port()
@@ -63,6 +64,14 @@ class Realm:
             "quests": [PROGRAM, "quests", n, game, QUESTS, self.dir / "diaries"],
             "prices": [PROGRAM, "prices", n, game, self.dir / "prices"],
         }
+        # The contests of the game take hours. With `rounds` they take so many seconds.
+        self.contests = CONTESTS
+        if rounds:
+            self.contests, book = self.dir / "contests.json", json.loads(CONTESTS.read_text())
+            book["contests"].append({"name": "carpenters", "title": "Saw the most planks", "deed": "Make", "good": "plank", "prizes": [15]})
+            for x in book["contests"]: x["every_s"], x["from_s"] = rounds, 3
+            self.contests.write_text(json.dumps(book))
+        self.how["contests"] = [PROGRAM, "contests", n, game, self.contests, self.dir / "contests"]
         self.tried = set()
         self.roles, self.ears = roles or ("bank", "world", "gate"), None
         self.later = roles_later
@@ -74,7 +83,7 @@ class Realm:
             if self.later: self.ears = Ears(self)
             for r in self.roles + self.later: self.start(r)
             # A budget may come before or after the program that waits for it.
-            for r, path in (("merchant", STALL), ("quests", QUESTS)):
+            for r, path in (("merchant", STALL), ("quests", QUESTS), ("contests", self.contests)):
                 if r in self.roles + self.later: self.grant(path)
             for r in self.roles + self.later: self.until(lambda: f"{r}: open" in self.log(r), r)
         except BaseException: self.__exit__(); raise
@@ -351,9 +360,9 @@ def accounts():
         "join ana": {"Join": {"who": "ana", "claim": "x"}}, "do ana": {"Do": {"who": "ana", "command": command}}, "me ana": {"Me": {"who": "ana"}}, "key ana": {"Rekey": {"who": "ana", "claim": "x", "turn": 0}},
         "do merchant": {"Do": {"who": "merchant", "command": command}}, "me merchant": {"Me": {"who": "merchant"}}, "look": "Wagers",
         "race": {"Open": {"id": "race-1", "title": "", "picks": [], "closes": 0, "due": 0}}, "a result": {"Result": {"id": "race-1", "winner": 0}},
-        "another wager": {"Result": {"id": "final", "winner": 0}}, "give": gift(""), "give quests": gift("quests"), "give merchant": gift("merchant"),
+        "another wager": {"Result": {"id": "final", "winner": 0}}, "give": gift(""), "give quests": gift("quests"), "give merchant": gift("merchant"), "give contests": gift("contests"), "goods contests": gift("contests", wood),
         "goods": gift("", wood), "goods quests": gift("quests", wood), "goods merchant": gift("merchant", wood),
-        "fund quests": {"Fund": {"name": "quests", "total": 100001}}, "fund merchant": {"Fund": {"name": "merchant", "total": 20001}},
+        "fund quests": {"Fund": {"name": "quests", "total": 100001}}, "fund merchant": {"Fund": {"name": "merchant", "total": 20001}}, "fund contests": {"Fund": {"name": "contests", "total": 100001}},
         "charge ana": {"Charge": {"who": "ana", "id": "try", "coins": 1, "goods": []}}, "audit": "Audit", "backup": {"Backup": {"name": "Bad name"}},
     }
     world = {
@@ -363,18 +372,18 @@ def accounts():
     # Publishing where only a program of ours may, and calls to JetStream that would break something.
     raw = {
         "found": "taram.found", "news": "taram.news.sold", "seen": "taram.seen.came", "answer": "_INBOX.anybody", "no news": "$JS.API.STREAM.DELETE.TARAM_NEWS", "no finds": "$JS.API.STREAM.PURGE.TARAM",
-        "no quests": "$JS.API.CONSUMER.DELETE.TARAM_NEWS.quests-quests", "a finder": "$JS.API.CONSUMER.MSG.NEXT.TARAM.bank", "quests look": "taram.quests.look", "quests backup": "taram.quests.backup", "prices look": "taram.prices.look", "prices backup": "taram.prices.backup", "prices book": "taram.prices.book",
+        "no quests": "$JS.API.CONSUMER.DELETE.TARAM_NEWS.quests-quests", "no contests": "$JS.API.CONSUMER.DELETE.TARAM_NEWS.contests-contests", "contests look": "taram.contests.look", "contests backup": "taram.contests.backup", "a finder": "$JS.API.CONSUMER.MSG.NEXT.TARAM.bank", "quests look": "taram.quests.look", "quests backup": "taram.quests.backup", "prices look": "taram.prices.look", "prices backup": "taram.prices.backup", "prices book": "taram.prices.book",
     }
-    ears = {"bank": "taram.bank.>", "world": "taram.world.>", "quests": "taram.quests.*", "prices": "taram.prices.*", "news": "taram.news.*", "all": ">"}
+    ears = {"bank": "taram.bank.>", "world": "taram.world.>", "quests": "taram.quests.*", "contests": "taram.contests.*", "prices": "taram.prices.*", "news": "taram.news.*", "all": ">"}
     may = {
         "bank": {"news", "a finder"}, "world": {"found", "seen"},
-        "gate": {"join ana", "do ana", "me ana", "key ana", "do merchant", "me merchant", "look", "walk ana", "look around", "quests look", "prices look"},
+        "gate": {"join ana", "do ana", "me ana", "key ana", "do merchant", "me merchant", "look", "walk ana", "look around", "quests look", "contests look", "prices look"},
         "derby": {"look around", "lane", "race", "a result"}, "merchant": {"look", "do merchant", "me merchant", "give merchant"},
-        "quests": {"look", "give quests", "goods quests"}, "prices": set(),
-        "owner": {*bank, *world, "no news", "quests look", "quests backup", "prices look", "prices backup", "prices book"},
+        "quests": {"look", "give quests", "goods quests"}, "contests": {"look", "give contests", "no contests"}, "prices": set(),
+        "owner": {*bank, *world, "no news", "quests look", "quests backup", "contests look", "contests backup", "prices look", "prices backup", "prices book"},
     }
     assert set(may) == set(ACCOUNTS)
-    # Neither quests nor prices are at work, or what is said in their names would get to them.
+    # Neither quests, contests nor prices are at work, or what is said in their names would get to them.
     with Realm("accounts", "bank", "world", "gate", "merchant", "derby") as r:
         r.grant(QUESTS)
         ana, tried = Player(r, "ana"), 0
@@ -410,7 +419,7 @@ def accounts():
         # A subject that one may use, and a request that belongs to another. The bank and the world look at both.
         lies = [("merchant", f"taram.bank.{at}.merchant", x) for at in ("do", "me", "give") for x in bank.values() if subject_of("taram.bank", x) != f"taram.bank.{at}.merchant"]
         lies += [("derby", "taram.bank.wager.race", x) for x in bank.values() if subject_of("taram.bank", x) != "taram.bank.wager.race"]
-        lies += [("derby", "taram.world.thing.lane", x) for n, x in world.items() if n != "lane"] + [("quests", "taram.bank.give.quests", gift("quests", wood)), ("quests", "taram.bank.give.quests", gift("merchant"))]
+        lies += [("derby", "taram.world.thing.lane", x) for n, x in world.items() if n != "lane"] + [("quests", "taram.bank.give.quests", gift("quests", wood)), ("quests", "taram.bank.give.quests", gift("merchant")), ("contests", "taram.bank.give.contests", gift("contests", wood)), ("contests", "taram.bank.give.contests", gift("quests"))]
         coins = ana.me()["coins"]
         for who, subject, what in lies:
             line = Line(r, "_INBOX.lies.*", who)
@@ -430,7 +439,7 @@ def accounts():
         assert r.ask("bank", {"Budget": {"name": "merchant"}})[1] == {"name": "merchant", "granted": 20000, "coins": 10000}
         for x in ("bank", "world", "gate", "merchant", "derby"): assert r.log(x).count(": open") == 1, f"{x} died"
         r.audit()
-        return f"eight accounts tried {tried} things, and could do what they are for and nothing else; {len(lies)} requests under a subject for something else were refused"
+        return f"nine accounts tried {tried} things, and could do what they are for and nothing else; {len(lies)} requests under a subject for something else were refused"
 
 
 def strangers():
@@ -573,7 +582,7 @@ def idle(r, p, dice, stop, pause=0):
 
 def killed():
     """A crowd plays while all programs die again and again. Then everything is counted."""
-    with Realm("killed", "bank", "world", "gate", "derby", roles_later=("merchant", "quests", "prices")) as r:
+    with Realm("killed", "bank", "world", "gate", "derby", roles_later=("merchant", "quests", "contests", "prices"), rounds=10) as r:
         dice = random.Random(int(os.environ.get("SEED", "7")))
         crowd = [Player(r, f"p{n}") for n in range(24)]
         for p in crowd: r.rich(p.name, 1000, wood=100, plank=50, stone=50)
@@ -581,7 +590,7 @@ def killed():
         with concurrent.futures.ThreadPoolExecutor(len(crowd)) as pool:
             jobs = [pool.submit(idle, r, p, random.Random(dice.random()), stop) for p in crowd]
             # A father gives up after 5 deaths in a short time, which is what he is for.
-            dead = ["bank"] * 5 + ["world"] * 4 + ["gate"] * 3 + ["derby"] * 2 + ["merchant"] * 3 + ["quests"] * 4 + ["prices"] * 4
+            dead = ["bank"] * 5 + ["world"] * 4 + ["gate"] * 3 + ["derby"] * 2 + ["merchant"] * 3 + ["quests"] * 4 + ["contests"] * 4 + ["prices"] * 4
             dice.shuffle(dead)
             try:
                 for who in dead:
@@ -596,7 +605,7 @@ def killed():
         n = sum(len(p.done) for p in crowd)
         kinds = {a for p in crowd for a, _, c, _ in p.done if c < 300}
         assert kinds >= {"walk", "gather", "buy", "sell", "make", "stop", "bet", "pay"}, kinds
-        story += quest_book(r, crowd) + price_book(r)
+        story += quest_book(r, crowd) + price_book(r) + contest_book(r)
         return f"{len(dead)} deaths ({', '.join(f'{dead.count(x)} {x}' for x in sorted(set(dead)))}), {n} commands of {len(crowd)} players, {again} of them sent again: not a coin and not a plank too many or too few. {story}"
 
 
@@ -699,6 +708,48 @@ def quest_book(r, crowd):
     done = sum(not id.startswith("quest-daily") for _, id in paid)
     assert done, "nobody did a quest"
     return f", and {done} quests were done and paid once each"
+
+
+def judged(news, c, since, skip=("merchant",)):
+    """What a contest should have come to, counted from the news by other code than ours: its prizes, its last round and its table."""
+    of = lambda at: (at - c.get("from_s", 0) * 1000) // (c["every_s"] * 1000)
+    best = lambda runs: sorted(((-n, at, who) for who, (n, at) in runs.items() if n > 0))
+    runs, now, prizes, last = {}, of(since), [], None
+    for x in news:
+        if x["at"] < since or of(x["at"]) < now: continue
+        if of(x["at"]) > now:
+            won = [(who, f"contest-{c['name']}-{now}-{i + 1}", coins) for i, (coins, (_, _, who)) in enumerate(zip(c["prizes"], best(runs)))]
+            last = {"ended": ((now + 1) * c["every_s"] + c.get("from_s", 0)) * 1000, "void": False, "winners": [{"who": who, "n": runs[who][0], "coins": coins} for who, _, coins in won]}
+            prizes += won
+            now, runs = of(x["at"]), {who: r for who, r in runs.items() if r[0] < 0}
+        kind, f = next(iter(x["fact"].items()))
+        moves = []
+        if kind == "Found" and c["deed"] == "Find" and c.get("good", f["good"]) == f["good"]: moves = [(f["who"], f["n"])]
+        if kind == "Made" and c["deed"] == "Make": moves = [(f["who"], sum(s["n"] for s in f["goods"] if c.get("good", s["good"]) == s["good"]))]
+        if kind == "Sold" and c["deed"] == "Sell" and c["good"] == f["good"] and f["seller"] != f["buyer"]: moves = [(f["seller"], f["n"]), (f["buyer"], -f["n"])]
+        for who, n in moves:
+            if who in skip or not n: continue
+            had, at = runs.get(who, (0, 0))
+            runs[who] = had + n, x["n"] if n > 0 else at
+    return prizes, last, [{"place": i + 1, "who": who, "n": -n} for i, (n, _, who) in enumerate(best(runs)[:10])]
+
+
+def contest_book(r, patience=60):
+    """Every prize has to be what the news says, and paid once."""
+    book, end = json.loads(pathlib.Path(r.contests).read_text())["contests"], time.time() + patience
+    while True:
+        code, tables = r.http("/contests")
+        news = r.ears.news()
+        paid = sorted((f["who"], f["id"], f["coins"]) for x in news for k, f in x["fact"].items() if k == "Rewarded" and f["budget"] == "contests")
+        if code == 200:
+            want = [judged(news, c, next(t["since"] for t in tables if t["name"] == c["name"])) for c in book]
+            good = paid == sorted(w for prizes, _, _ in want for w in prizes) and all((t["last"], t["best"]) == w[1:] for t, w in zip(tables, want))
+            if good: break
+        # A prize may still be on its way, and is news itself.
+        assert time.time() < end, (code, tables, code == 200 and want, paid)
+        time.sleep(0.5)
+    assert paid, "nobody won anything"
+    return f", and {len(paid)} prizes of contests went to who the news says, once each"
 
 
 SPANS = {"minute": 60_000, "hour": 3_600_000, "day": 86_400_000}
@@ -1016,6 +1067,68 @@ def budgets():
         return "a budget paid what was in it and no coin more, twice asked was once paid, and buying back from the merchant cost something, and news waited for a stream that was gone"
 
 
+def contests():
+    """A contest of sellers: two friends who sell to each other, a bank that is away when the time is up, and news that is lost."""
+    with Realm("contests", "bank", "world", "gate", roles_later=("contests",), rounds=12) as r:
+        ana, ben, x, y = (Player(r, n) for n in ("ana", "ben", "xan", "yan"))
+        for p in (ana, x, y): r.rich(p.name, 1000, plank=100)
+        r.rich("ben", 1000)
+        table = lambda key=None: next(t for t in r.http("/contests", key=key)[1] if t["name"] == "sellers")
+        def sale(who, to, n):
+            price = 3
+            assert who.act("sell", good="plank", n=n, price=price)[0] in (200, 202) and to.act("buy", good="plank", n=n, price=price)[0] in (200, 202)
+        def begin():
+            """Waits for a new round, so that there is time for all of it."""
+            r.until(lambda: table()["left"] > 11000 or (table()["over"] and sale(ana, ben, 1)), "a new round")
+        begin()
+        sale(ana, ben, 5)
+        for _ in range(3): sale(x, y, 90), sale(y, x, 90)
+        def there():
+            mine = {p.name: table(p.key)["you"] for p in (ana, ben, x, y)}
+            return mine["ana"]["place"] == 1 and mine["ana"]["n"] >= 5 and mine["ben"]["n"] == -mine["ana"]["n"] and mine["xan"]["n"] == mine["yan"]["n"] == 0
+        r.until(there, "the table", 8)
+        assert table()["you"] is None and r.http("/contests", key="ana.nonsense")[0] == 401
+        # The time is up while the bank is dead. Nobody knows whether it had a sale to tell of, so nobody has won yet.
+        ends, coins = table()["ends"], ana.me()["coins"]
+        r.alive["bank"].kill(), r.alive["bank"].wait()
+        r.until(lambda: table()["over"], "the end of the round", 15)
+        time.sleep(1.5)
+        assert table()["ends"] == ends and (table()["last"] or {"ended": 0})["ended"] < ends, table()
+        r.start("bank"), r.kill_son("contests")
+        assert table()["ends"] == ends
+        r.until(lambda: r.http("/me", None, ana.key)[0] == 200, "the bank")
+        # Anything that happens now shows that all before it was heard.
+        Player(r, "zoe")
+        r.until(lambda: table()["last"] and table()["last"]["ended"] == ends, "the winners")
+        won = table()["last"]
+        assert [w["who"] for w in won["winners"]] == ["ana"] and not won["void"], won
+        r.until(lambda: ana.me()["coins"] == coins + 100, "the prize")
+        story = contest_book(r)
+        # One fact is lost while the contests are away. The round is void, and the one after it is a good one again.
+        begin()
+        sale(ana, ben, 2)
+        r.until(lambda: table(ana.key)["you"]["n"] >= 2, "the sale")
+        r.alive["contests"].terminate(), r.alive["contests"].wait(10)
+        sale(ana, ben, 3)
+        line = Line(r, "in.*")
+        r.until(lambda: any("Sold" in f and f["Sold"]["n"] == 3 for f in (n["fact"] for n in r.ears.all)), "the news of it")
+        line.ask("$JS.API.STREAM.INFO.TARAM_NEWS", {})
+        last = line.heard(5)[0][1]["state"]["last_seq"]
+        line.ask("$JS.API.STREAM.MSG.DELETE.TARAM_NEWS", {"seq": last})
+        assert line.heard(5)[0][1]["success"]
+        line.s.close()
+        Player(r, "yve")
+        r.start("contests")
+        r.until(lambda: r.log("contests").count("contests: open") == 3, "the contests")
+        coins, ends = ana.me()["coins"], table()["ends"]
+        r.until(lambda: table()["over"], "the end of the round", 15)
+        Player(r, "una")
+        r.until(lambda: table()["last"]["ended"] == ends, "its end")
+        assert table()["last"] == {"ended": ends, "void": True, "winners": []} and ana.me()["coins"] == coins, table()
+        r.audit()
+        return "two friends who sold to each other got nowhere, nobody won before the bank was back to say that this was all, the prize came once, and a round with lost news was void" + story
+
+
 def places():
     """A game in which planks are made at a sawmill and sold at the market, and nowhere else."""
     with Realm("places", game=HERE / "games" / "valley.json") as r:
@@ -1322,7 +1435,7 @@ def sights():
 def backups():
     """A copy of everything while everybody plays. Later the whole realm goes back to it."""
     def program(*what): return r.program(*what, wait=100)
-    with Realm("backups", "bank", "world", "gate", "merchant", roles_later=("quests", "prices")) as r:
+    with Realm("backups", "bank", "world", "gate", "merchant", roles_later=("quests", "contests", "prices"), rounds=10) as r:
         at, dice, stop = "-", random.Random(3), threading.Event()
         crowd = [Player(r, f"p{n}") for n in range(12)]
         ana = Player(r, "ana")
@@ -1338,9 +1451,9 @@ def backups():
             try:
                 time.sleep(4)
                 kept = program("backup", at, "noon")
-                assert kept.returncode == 0 and [l.split()[:2] for l in kept.stdout.splitlines()] == [["prices", "200"], ["quests", "200"], ["bank", "200"]], kept
+                assert kept.returncode == 0 and [l.split()[:2] for l in kept.stdout.splitlines()] == [["prices", "200"], ["contests", "200"], ["quests", "200"], ["bank", "200"]], kept
                 again = program("backup", at, "noon")
-                assert again.returncode == 1 and again.stdout.count(" 409 ") == 3, again
+                assert again.returncode == 1 and again.stdout.count(" 409 ") == 4, again
                 refused = program("forget-news", at)
                 assert refused.returncode == 1 and "stop the bank first" in refused.stderr, refused
                 time.sleep(4)
@@ -1352,16 +1465,16 @@ def backups():
         ana.new_key()
         r.ears.over = True
         # Back to noon. The servers stay, and so do the map and the secret of the keys.
-        for who in ("gate", "merchant", "quests", "prices", "world", "bank"):
+        for who in ("gate", "merchant", "quests", "contests", "prices", "world", "bank"):
             r.alive[who].terminate()
             assert r.alive[who].wait(10) == 0, who
         assert program("forget-news", at).returncode == 0
-        for folder in ("vault", "diaries", "prices"):
+        for folder in ("vault", "diaries", "contests", "prices"):
             (r.dir / folder).rename(r.dir / f"{folder}.old")
             shutil.copytree(r.dir / f"{folder}.backups" / "noon", r.dir / folder)
         r.ears = Ears(r)
-        for who in ("bank", "world", "quests", "prices", "gate"): r.start(who)
-        for who in ("bank", "world", "quests", "prices", "gate"): r.until(lambda: r.log(who).count(f"{who}: open") == 2, who)
+        for who in ("bank", "world", "quests", "contests", "prices", "gate"): r.start(who)
+        for who in ("bank", "world", "quests", "contests", "prices", "gate"): r.until(lambda: r.log(who).count(f"{who}: open") == 2, who)
         r.audit()
         # The bank of noon knows nothing of a key that ended later. So the old one is good again, until somebody ends it again.
         assert r.http("/me", None, ana.key)[0] == 401
@@ -1390,11 +1503,11 @@ def backups():
         r.until(lambda: volume() == 2, "a price that is counted on")
         r.audit()
         assert r.alive["prices"].poll() is None and r.alive["quests"].poll() is None
-        size = json.loads(kept.stdout.splitlines()[2].split(" ", 2)[2])
+        size = json.loads(kept.stdout.splitlines()[3].split(" ", 2)[2])
         return f"a backup of {size['files']} files took the bank {size['ms']} ms while 12 players went on, and later the whole realm went back to it: {news[-1]['n'] - first + 1} facts were forgotten, ana had the {want} stones of that moment, and quests and prices counted on"
 
 
-ALL = (a_day, works, accounts, places, sights, budgets, quests, prices, payments, outsiders, strangers, keys, killed, answered, hangs, late_gifts, borders, races, void, backups)
+ALL = (a_day, works, accounts, places, sights, budgets, quests, contests, prices, payments, outsiders, strangers, keys, killed, answered, hangs, late_gifts, borders, races, void, backups)
 
 if __name__ == "__main__":
     subprocess.run(["blood", "build", "taram.main", "-o", PROGRAM], cwd=HERE, check=True, stdout=subprocess.DEVNULL)

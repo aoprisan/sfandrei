@@ -227,7 +227,7 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 
 ## One more application
 
-[taram](taram/README.md), on the same eight libraries, is a backend for open-world games: a map in regions, goods, payments, a market with a price history, wagers and quests, with play money that is counted after every crash. `just show` in its folder starts it with a few pretend players.
+[taram](taram/README.md), on the same eight libraries, is a backend for open-world games: a map in regions, goods, payments, a market with a price history, wagers, quests and contests, with play money that is counted after every crash. `just show` in its folder starts it with a few pretend players.
 
 A kitchen that timed the dishes of an order was the second one, and was retired after 0.15.0. What it taught is in [ADR 0013](docs/adr/0013-what-the-kitchen-taught.md).
 

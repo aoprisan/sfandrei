@@ -4,7 +4,7 @@ A backend for open-world games: a map that many players share, goods that grow a
 
 The name: *tărâm*, the other realm, where people in Romanian fairy tales end up when they go down the wrong well.
 
-It is a platform and no game. How big the map is, what grows, what can be made of it and how much money there is are in a [game file](games/meadow.json). Whatever does not fit into a file is a program next to the platform, like the races in `derby.blood`, the merchant in `merchant.blood`, the quests in `quests.blood` and the price history in `prices.blood`. The game itself is kept as small as possible: walk, gather, make, trade, bet.
+It is a platform and no game. How big the map is, what grows, what can be made of it and how much money there is are in a [game file](games/meadow.json). Whatever does not fit into a file is a program next to the platform, like the races in `derby.blood`, the merchant in `merchant.blood`, the quests in `quests.blood`, the contests in `contests.blood` and the price history in `prices.blood`. The game itself is kept as small as possible: walk, gather, make, trade, bet.
 
 It is a sample on a pre-alpha language. **Coins are play money**: nothing here buys them or pays them out, and wagers with real money would need a licence and a lot more than this.
 
@@ -12,7 +12,7 @@ It is a sample on a pre-alpha language. **Coins are play money**: nothing here b
 
 ```sh
 just play     # the browser game at http://127.0.0.1:8081/
-just show     # everything with three pretend players, a merchant, quests and a price history, and what to type to join them
+just show     # everything with three pretend players, a merchant, quests, contests and a price history, and what to type to join them
 just realm    # the same with crashes, checked by a script, in about a minute
 just storm    # random deaths for 45 seconds, or as many as you say
 ```
@@ -46,6 +46,7 @@ curl -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"i
 | `POST /act/pay` | `to`, `coins`: to another player, out of what you have beyond your welcome |
 | `GET /me` | coins, goods, how the last 64 commands went, how much you `can_pay` to others, the last 16 payments that you `got`, and what you have in the making: `works`, with `due` in milliseconds since 1970 and `left` in milliseconds by the clock of the bank |
 | `GET /quests` | every quest, how far you are, and what it brings |
+| `GET /contests` | who leads in each contest, how long it still is, and who won the last round, without a key. With one also your own place |
 | `GET /prices/GOOD/SPAN` | what a good has cost, in bars of a `minute`, an `hour` or a `day`, without a key |
 | `GET /region/X/Y` (with its places), `/market/GOOD`, `/wagers` | what everybody may see, without a key |
 
@@ -76,11 +77,12 @@ taram ask $NATS bank '{"Give": {"gift": {"who": "ana", "id": "quest-1", "coins":
 
 Without a budget the coins still come out of the treasury, as before.
 
-**Merchant and quests wait until the owner has given them their budget**, before or after they start:
+**Merchant, quests and contests wait until the owner has given them their budget**, before or after they start:
 
 ```sh
 taram grant $NATS games/stall.json     # its budget, its wallet and its first goods
 taram grant $NATS games/quests.json    # its budget
+taram grant $NATS games/contests.json  # its budget
 ```
 
 The same again brings nothing, unless the file says a larger budget now.
@@ -99,6 +101,7 @@ NATS_URL=nats://merchant:$MERCHANT_PASSWORD@127.0.0.1:4222 taram merchant - game
 | `derby` | open and settle wagers called `race-…`, and move things called `lane-…` |
 | `merchant` | trade with its own wallet, and give coins out of its own budget |
 | `quests` | give coins out of its budget, and goods |
+| `contests` | give coins out of its budget, and no goods |
 | `prices` | read the news and answer |
 | `world` | say who found what |
 | `bank` | hear what the bank is asked, and tell the news |
@@ -144,6 +147,18 @@ NATS_URL=nats://merchant:$MERCHANT_PASSWORD@127.0.0.1:4222 taram merchant - game
 - The coins come out of the budget of the file. When it is empty rewards wait, and `/quests` says `owed`. Raise `budget`, start the quests again, and they are paid.
 - The first start counts what is still in the news, so up to a week back. Change what you like in the file, but keep the `name` of a quest, because everybody's progress goes by it.
 
+**Contests** need only [a file](games/contests.json), too. `taram contests` follows the news and pays whoever did the most by the end of a round:
+
+```json
+{"name": "sellers", "title": "Sell the most planks by six in the evening, UTC", "deed": "Sell", "good": "plank", "every_s": 86400, "from_s": 64800, "prizes": [100, 50, 25]}
+```
+
+- `deed` is `Find`, `Make` or `Sell`. Rounds follow each other: this one takes a day (`every_s`) and begins 64,800 seconds after midnight UTC (`from_s`). With a week, day 0 is a Thursday. `prizes` are coins for the first, the second and so on, 10 at most.
+- **What you buy counts against what you sell**, so `Sell` needs a `good`. Two friends who sell the same planks to each other get nowhere. Whoever has bought more than sold begins the next round with that behind them, so taking turns does not help either.
+- **A round ends with the next thing that happens in the realm after its time**, and not by a clock. Only then is it sure that the bank has told of everything before it. Until then `/contests` says `over`, and nobody has won yet.
+- With the same number the first who had it is better. Players do not enter: whatever they do counts, except for those in `skip`.
+- A contest begins to count when the program first starts with it, and again when its `deed`, `good` or times change. Title and prizes can change at any time. When the budget is empty, prizes wait until you raise it.
+
 **The price history** needs neither a program nor a file of your own. `taram prices` follows the news of every sale, and a game can draw a chart from it:
 
 ```json
@@ -184,10 +199,10 @@ players ─HTTP─▶ gate ─NATS─▶ world ──JetStream──▶ bank
    ▲             │                                 ▲
    │             └────────────NATS─────────────────┤
    └──────MQTT◀── world, bank      derby, merchant ┘   bank ──JetStream──▶ news for programs
-                       quests, prices
+             quests, contests, prices
 ```
 
-- **bank** has everything of value, alone. **world** has the map. **gate** asks who somebody is, and keeps nothing but one secret. **derby**, **merchant**, **quests** and **prices** are a game's own programs, and use nothing that another one could not use.
+- **bank** has everything of value, alone. **world** has the map. **gate** asks who somebody is, and keeps nothing but one secret. **derby**, **merchant**, **quests**, **contests** and **prices** are a game's own programs, and use nothing that another one could not use.
 - Each runs under a father who starts it again when it crashes or hangs, and gives up at the sixth death within a minute.
 
 | Library | Here |
@@ -207,7 +222,7 @@ players ─HTTP─▶ gate ─NATS─▶ world ──JetStream──▶ bank
 taram backup $NATS monday      # while everything runs
 ```
 
-Prices, quests and the bank each copy their folder to `FOLDER.backups/monday`, in this order, and the command says how each went. It ends with 1 if one of them could not. Every copy is from one moment between two commands. The bank waits some 15 ms for it, measured with 30 MB and with 700 files of 5.3 GB, because large files are only linked.
+Prices, contests, quests and the bank each copy their folder to `FOLDER.backups/monday`, in this order, and the command says how each went. It ends with 1 if one of them could not. Only contests may be away, because a realm can do without them: then it says `contests 503`, so look at that line if you have some. Every copy is from one moment between two commands. The bank waits some 15 ms for it, measured with 30 MB and with 700 files of 5.3 GB, because large files are only linked.
 
 - **Carry the copies to another disk.** The links save nothing if this one breaks. `cp -r` does, also while the bank runs: a finished copy never changes.
 - **A key that was ended after the backup is good again.** The bank does not know any more that somebody ended it. So tell your players to ask for a new one with `POST /key`. Whose key came after the backup gets the good one with `POST /join`.
@@ -218,21 +233,22 @@ To go back to one:
 
 1. Stop all programs. NATS and Mosquitto stay.
 2. `taram forget-news $NATS`. The stream has facts that the old bank knows nothing of, with numbers that it will give to others. It refuses while a bank answers.
-3. Move the folders of bank, quests and prices away, and put the three copies **of the same name** in their place. If you made none of quests or prices, begin with a new folder there.
+3. Move the folders of bank, quests, contests and prices away, and put the copies **of the same name** in their place. If you made none of one of the last three, begin with a new folder there.
 4. Start everything, and ask for the `Audit`.
 
-Whatever happened after the backup is gone, for everybody. Quests and prices were copied a moment before the bank, so they can miss a few facts of that moment. And a program of your own that remembers the `n` of the news has to forget it as well.
+Whatever happened after the backup is gone, for everybody. Quests, contests and prices were copied a moment before the bank, so they can miss a few facts of that moment. And a program of your own that remembers the `n` of the news has to forget it as well.
 
 ## What holds, and is checked
 
 `just realm` starts the real programs with real servers for each of these:
 
-- **The money adds up.** 24 players do whatever they like while all seven programs are killed, 25 times in all. After every death, and at the end, all coins in wallets, markets, wagers and the treasury are as many as there were at the start, and of each good there is as much as was made less what was used up.
+- **The money adds up.** 24 players do whatever they like while all eight programs are killed, 29 times in all. After every death, and at the end, all coins in wallets, markets, wagers and the treasury are as many as there were at the start, and of each good there is as much as was made less what was used up.
 - **A yes stays.** The bank is killed right after it has answered, 6 times, and what it said yes to is there. With answers that go out before the flush, all of it was lost.
 - **A command that is sent again does nothing again.** At the end of that run the last ones are all sent a second time, and no wallet changes.
 - **A welcome cannot be given away.** A hundred false names try to pay one coin of it to somebody, also after an order that they took back, and nobody gets anything. Payments happen once, whoever died when.
 - **The news tells the same story as the wallets.** After that run its numbers have no gap, and each player has as much stone as the news says. Everybody who sold something to the merchant was greeted once, whoever died when.
 - **Quests count what the news says, and pay once.** In the same run each player's progress and rewards are compared with a count of the news by the script. Rewards also come once when the bank is dead at that moment, and when all news is read a second time.
+- **Contests pay who the news says, once.** In the same run a script judges every round again from the news, and the prizes that the bank paid have to be exactly those. Another check has two friends who sell to each other, a bank that is dead when the time is up, and a fact that is lost.
 - **The price history is what the news says.** In the same run, and in one where its files or the stream are lost, a script counts every bar again from the news. If the news suddenly counts from the start, because the bank is a new one, the history stops and says so.
 - **The book is what the news says, and what the bank has.** The script counts it a second time from the news, and what came in less what went out has to be exactly the coins and goods in the bank's audit. That is so after all deaths of the same run, and at the end of every storm.
 - In a game with places nobody makes or trades anything elsewhere, and a new life of the world has not forgotten who stands where. Whatever is tied to no place works without the world.
@@ -249,7 +265,7 @@ Whatever happened after the backup is gone, for everybody. Quests and prices wer
 - **A stolen key is dead after one call of its owner**, who keeps name, coins and goods. A thief who has the key and not the claim can change nothing about it, and uses up none of the owner's tries. It stays dead when bank and gate die, and while the bank is away. In the storm, too, players change their keys all the time.
 - 20 kinds of nonsense and wrong keys are refused by name, nobody dies of them, and of many newcomers at once only some are let in.
 
-`just storm` has no script. While 24 players do whatever they like, it kills, freezes and stops all seven programs, their fathers and both servers at random, and half of it is for the bank, most often in the middle of a pile of work. After most strikes the bank has to add up, at the first answer. In the calm at the end, and every ten minutes in a long storm, everything is counted as in `just realm`, each gift and each find must have arrived exactly once, and a new realm begins. It also takes backups, some while the bank is being killed, and in the end another bank has to add up on the last one. CI has 45 seconds of it and every night an hour. If it fails it prints its seed: `just storm 45 SEED` gives a similar storm. **It warns that the bank's folder is over 100 MB, and in a long storm that is so**: see below.
+`just storm` has no script. While 24 players do whatever they like, it kills, freezes and stops all eight programs, their fathers and both servers at random, and half of it is for the bank, most often in the middle of a pile of work. After most strikes the bank has to add up, at the first answer. In the calm at the end, and every ten minutes in a long storm, everything is counted as in `just realm`, each gift and each find must have arrived exactly once, and a new realm begins. It also takes backups, some while the bank is being killed, and in the end another bank has to add up on the last one. CI has 45 seconds of it and every night an hour. If it fails it prints its seed: `just storm 45 SEED` gives a similar storm. **It warns that the bank's folder is over 100 MB, and in a long storm that is so**: see below.
 
 Three guarantees were taken out one at a time to see it fail: that a new life delivers the letters that were on their way, that a find is confirmed only after it is on disk, and that a find that comes twice counts once.
 
@@ -273,6 +289,8 @@ Money rules that a player may want to know: you can give away only what you have
 - **Two friends can draw any price they like**, by selling to each other. Nobody can do it alone. So a price in the history says what was paid, and not what a thing is worth.
 - **A price history that is away for longer than a week has a hole**. The bars do not say so, but the book counts the facts that it never heard. If it is killed in the same second in which the stream is lost, that second is lost, too. With a new bank it needs a new folder, and the news a new stream.
 - **Quests that are away for longer than a week miss something**, because the stream keeps no more. And their folder belongs to the bank's: with a new bank the numbers of the news begin again, so begin with a new folder for the quests as well.
+- **A contest of sellers does not ask who buys.** Somebody with several players can sell to them. They then hold the goods for good, so it brings no more than selling to anybody else, but it needs no honest buyer.
+- **A round in which news was lost is void**, and nobody wins it: `/contests` says `void`. That happens when the contests are away for longer than a week, or the stream is lost. Like the quests they need a new folder with a new bank.
 - A map without walls: everybody walks straight ahead, and through everybody else.
 - MQTT without TLS, so a password for it goes only to a server on this machine.
 - The derby's model has learned from races that a script made up by the same rules. It shows that a model fits in, not that it knows anything about beasts.
@@ -300,8 +318,8 @@ A wager with 3000 bets is paid out in about 0.2 seconds, and nobody else is serv
 
 ## Files
 
-- Pure: `game.blood` (the game file), `letters.blood` (what actors of the bank say to each other), `wallet.blood`, `market.blood`, `wager.blood`, `budget.blood`, `audit.blood`; `news.blood` (what happened); `region.blood` and `atlas.blood` (the map), `sight.blood` (who comes and goes); `words.blood` (what goes over NATS), `rights.blood` (under which subject), `shown.blood` (over MQTT); `race.blood` (rules of the races); `stall.blood` (the merchant's prices); `quest.blood` (what counts for a quest); `price.blood` (the bars of the price history); `book.blood` (what came in and went out).
-- `vault.blood`: the bank on disk. `backup.blood`: a copy of a folder while its program runs. `bank.blood`, `world.blood`, `gate.blood`, `derby.blood`, `merchant.blood`, `quests.blood`, `prices.blood`: the programs. `herald.blood`: MQTT, with `outbox.blood` from sfandrei. `grant.blood`: what the owner gives to merchant and quests. `father.blood`: starts each program, and again when it dies or hangs. `pulse.blood`: who of its loops still works, asked before every beat.
+- Pure: `game.blood` (the game file), `letters.blood` (what actors of the bank say to each other), `wallet.blood`, `market.blood`, `wager.blood`, `budget.blood`, `audit.blood`; `news.blood` (what happened); `region.blood` and `atlas.blood` (the map), `sight.blood` (who comes and goes); `words.blood` (what goes over NATS), `rights.blood` (under which subject), `shown.blood` (over MQTT); `race.blood` (rules of the races); `stall.blood` (the merchant's prices); `quest.blood` (what counts for a quest); `contest.blood` (who wins a contest); `price.blood` (the bars of the price history); `book.blood` (what came in and went out).
+- `vault.blood`: the bank on disk. `backup.blood`: a copy of a folder while its program runs. `bank.blood`, `world.blood`, `gate.blood`, `derby.blood`, `merchant.blood`, `quests.blood`, `contests.blood`, `prices.blood`: the programs. `herald.blood`: MQTT, with `outbox.blood` from sfandrei. `grant.blood`: what the owner gives to merchant, quests and contests. `father.blood`: starts each program, and again when it dies or hangs. `pulse.blood`: who of its loops still works, asked before every beat.
 - `tools/nats.conf`, `tools/mosquitto.acl`: the accounts. `tools/realm.py`: the checks. `tools/storm.py`: random deaths. `tools/show.py`: the realm to look at. `tools/load.py`: how much the bank can take. `model/train.py` makes the model and LightGBM's own answers; do not edit those by hand.
 - [`DESIGN.md`](DESIGN.md): why it is built like this.
 

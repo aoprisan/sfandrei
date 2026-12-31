@@ -129,6 +129,7 @@ const MARKET: u32 = 5
 const WAGERS: u32 = 6
 const QUESTS_OF: u32 = 7
 const PRICES_OF: u32 = 8
+const CONTESTS_OF: u32 = 10
 const KEY: u32 = 9
 
 /// Money goes before walking when it is tight. What was paid for must not wait for sightseers.
@@ -233,6 +234,8 @@ layer Doors(c: vircolac.nats.Client, secret: str, ledger: std.sync.Mutex<Ledger>
         if meta.route_id == MARKET { return .Reply(said(ask_bank(c, Ask.Market { good: req.param(0) ?? "" }, wait()))) }
         if meta.route_id == PRICES_OF { return .Reply(said(ask(c, PRICES_AT, std.json.encode(PriceOf { good: req.param(0) ?? "", span: req.param(1) ?? "" }), wait()))) }
         if meta.route_id == WAGERS { return .Reply(said(ask_bank(c, Ask.Wagers, wait()))) }
+        // Everybody may look, and whoever shows a key sees their own place as well.
+        if meta.route_id == CONTESTS_OF && req.bearer().is_none() { return .Reply(said(ask(c, CONTESTS_AT, std.json.encode(Curious { who: "" }), wait()))) }
         // From here on it matters who it is.
         let .Some(key) = who_has(secret, req.bearer() ?? "") else { return .Reply(said(no(401, "that is no key of ours")) ) }
         let act = if meta.route_id == ACT { req.param(0) ?? "" } else { "" }
@@ -244,6 +247,10 @@ layer Doors(c: vircolac.nats.Client, secret: str, ledger: std.sync.Mutex<Ledger>
         if meta.route_id == QUESTS_OF {
             if turned_away(c, ledger, key) is .Some(r) { return .Reply(said(r)) }
             return .Reply(said(ask(c, QUESTS_AT, std.json.encode(Curious { who }), wait())))
+        }
+        if meta.route_id == CONTESTS_OF {
+            if turned_away(c, ledger, key) is .Some(r) { return .Reply(said(r)) }
+            return .Reply(said(ask(c, CONTESTS_AT, std.json.encode(Curious { who }), wait())))
         }
         let sent = std.json.decode_bytes<Command>(req.body_bytes()) catch { std.json.Bad { .. } => return .Reply(said(no(400, "that is no command"))) }
         // The path says what it is, because the limiter goes by it.
@@ -261,6 +268,7 @@ layer Site: http.Exchange {
         b.add_with_plan(.Post, "/act/{act}", ACT, plan)?
         b.add_with_plan(.Get, "/me", ME, plan)?
         b.add_with_plan(.Get, "/quests", QUESTS_OF, plan)?
+        b.add_with_plan(.Get, "/contests", CONTESTS_OF, plan)?
         b.add_with_plan(.Get, "/region/{x}/{y}", REGION, plan)?
         b.add_with_plan(.Get, "/market/{good}", MARKET, plan)?
         b.add_with_plan(.Get, "/prices/{good}/{span}", PRICES_OF, plan)?
@@ -375,15 +383,16 @@ fn on_a_line(url: str, work: (vircolac.nats.Client) -> u8) -> u8 needs { std.sys
     }
 }
 
-/// Has every program with a folder copy it. The bank comes last: quests and prices may know less than the bank and catch up, but what they
+/// Has every program with a folder copy it. The bank comes last: the others may know less than the bank and catch up, but what they
 /// know and the bank does not would never have happened, and they would take the next news for old.
+/// A realm without contests is no fault, so that one may be away.
 fn backup(url: str, name: str) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } {
     on_a_line(url) { c =>
         let failed: u8 = 0
         let keep = std.json.encode(Keep { backup: name.clone() })
-        for (who, subject, what) in [("prices", PRICES_KEEP, keep.clone()), ("quests", QUESTS_KEEP, keep.clone()), ("bank", "$BANK.backup", std.json.encode(Ask.Backup { name: name.clone() }))] {
+        for (who, subject, what) in [("prices", PRICES_KEEP, keep.clone()), ("contests", CONTESTS_KEEP, keep.clone()), ("quests", QUESTS_KEEP, keep.clone()), ("bank", "$BANK.backup", std.json.encode(Ask.Backup { name: name.clone() }))] {
             let r = ask(c, subject, what, std.time.seconds(30))
-            if r.status != 200 { failed = 1 }
+            if r.status != 200 && !(who == "contests" && r.status == 503) { failed = 1 }
             let _out = try std.sys.Stdio.write_out("$who ${r.status} ${r.json}\n")
         }
         failed
