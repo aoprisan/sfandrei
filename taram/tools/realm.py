@@ -947,7 +947,75 @@ def sights():
         return f"the world told {len(w.all)} times who came and went, through 3 deaths and the loss of its stream, and in the end a listener knew exactly who is where; a dragon took its reach along, and {len(came)} visitors were rewarded once"
 
 
-ALL = (a_day, places, sights, budgets, quests, prices, payments, outsiders, strangers, killed, hangs, late_gifts, borders, races, void)
+def backups():
+    """A copy of everything while everybody plays. Later the whole realm goes back to it."""
+    def program(*what): return subprocess.run([PROGRAM, *what], capture_output=True, text=True, timeout=100)
+    with Realm("backups", "bank", "world", "gate", "merchant", roles_later=("quests", "prices")) as r:
+        at, dice, stop = f"nats://127.0.0.1:{r.nats}", random.Random(3), threading.Event()
+        crowd = [Player(r, f"p{n}") for n in range(12)]
+        ana = Player(r, "ana")
+        for p in crowd: r.rich(p.name, 1000, wood=100, plank=50, stone=50)
+        def gifts():
+            # One after the other to ana, who does nothing. So her stones say which moment it is.
+            n = 0
+            while not stop.is_set():
+                n += 1
+                r.ask("bank", {"Give": {"gift": {"who": "ana", "id": f"stone-{n}", "coins": 0, "goods": [{"good": "stone", "n": 1}]}}})
+        with concurrent.futures.ThreadPoolExecutor(len(crowd) + 1) as pool:
+            jobs = [pool.submit(idle, r, p, random.Random(dice.random()), stop) for p in crowd] + [pool.submit(gifts)]
+            try:
+                time.sleep(4)
+                kept = program("backup", at, "noon")
+                assert kept.returncode == 0 and [l.split()[:2] for l in kept.stdout.splitlines()] == [["prices", "200"], ["quests", "200"], ["bank", "200"]], kept
+                again = program("backup", at, "noon")
+                assert again.returncode == 1 and again.stdout.count(" 409 ") == 3, again
+                refused = program("forget-news", at)
+                assert refused.returncode == 1 and "stop the bank first" in refused.stderr, refused
+                time.sleep(4)
+            finally: stop.set()
+            for j in jobs: j.result()
+        r.audit()
+        quiet(r, crowd)
+        late, news = ana.goods()["stone"], r.ears.news()
+        r.ears.over = True
+        # Back to noon. The servers stay, and so do the map and the secret of the keys.
+        for who in ("gate", "merchant", "quests", "prices", "world", "bank"):
+            r.alive[who].terminate()
+            assert r.alive[who].wait(10) == 0, who
+        assert program("forget-news", at).returncode == 0
+        for folder in ("vault", "diaries", "prices"):
+            (r.dir / folder).rename(r.dir / f"{folder}.old")
+            shutil.copytree(r.dir / f"{folder}.backups" / "noon", r.dir / folder)
+        r.ears = Ears(r)
+        for who in ("bank", "world", "quests", "prices", "gate"): r.start(who)
+        for who in ("bank", "world", "quests", "prices", "gate"): r.until(lambda: r.log(who).count(f"{who}: open") == 2, who)
+        r.audit()
+        assert 0 < ana.goods()["stone"] < late, (ana.goods(), late)
+        # The next number says how far the bank had come, and the old news what was true then.
+        Player(r, "zoe")
+        r.until(lambda: any("Joined" in x["fact"] and x["fact"]["Joined"]["who"] == "zoe" for x in r.ears.all), "the news of zoe")
+        first = min(x["n"] for x in r.ears.all)
+        want = sum(x["fact"]["Given"]["n"] for x in news if x["n"] < first and "Given" in x["fact"] and x["fact"]["Given"]["who"] == "ana")
+        # Stones to ana can still have been on their way to the stream.
+        assert first < news[-1]["n"] and ana.goods()["stone"] == want, (first, news[-1]["n"], ana.goods(), want)
+        # Everybody has their key, and life goes on, also for those who read the news.
+        def wood(): return next(t["have"] for t in ana.sure("/quests", None, ana.key)[1] if t["name"] == "first-wood")
+        before = wood()
+        ana.act("walk", x=52, y=46)
+        r.until(lambda: ana.act("gather", x=52, y=46, n=3)[0] == 200, "wood")
+        r.until(lambda: wood() > before, "a quest that counts on")
+        # The history has every sale of before the backup, and the new one.
+        volume = lambda: sum(b["volume"] for b in r.http("/prices/tonic/day")[1]["bars"])
+        r.rich("ana", tonic=2)
+        assert volume() == 0 and ana.act("sell", good="tonic", n=2, price=1)[0] in (200, 202) and Player(r, "yan").act("buy", good="tonic", n=2, price=1)[0] in (200, 202)
+        r.until(lambda: volume() == 2, "a price that is counted on")
+        r.audit()
+        assert r.alive["prices"].poll() is None and r.alive["quests"].poll() is None
+        size = json.loads(kept.stdout.splitlines()[2].split(" ", 2)[2])
+        return f"a backup of {size['files']} files took the bank {size['ms']} ms while 12 players went on, and later the whole realm went back to it: {news[-1]['n'] - first + 1} facts were forgotten, ana had the {want} stones of that moment, and quests and prices counted on"
+
+
+ALL = (a_day, places, sights, budgets, quests, prices, payments, outsiders, strangers, killed, hangs, late_gifts, borders, races, void, backups)
 
 if __name__ == "__main__":
     subprocess.run(["blood", "build", "taram.main", "-o", PROGRAM], cwd=HERE, check=True, stdout=subprocess.DEVNULL)

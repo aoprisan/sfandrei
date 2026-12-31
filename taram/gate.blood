@@ -265,7 +265,8 @@ fn gate(url: str, port: u16, path: str, signals: std.sys.SignalWatcher) -> u8
 }
 
 /// Asks the bank or the world once, for a person at the keyboard and for scripts. 0 if the answer is a good one.
-fn ask_once(url: str, subject: str, what: str) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } {
+/// Does `work` with a line of its own to the server, for a person or a script.
+fn on_a_line(url: str, work: (vircolac.nats.Client) -> u8) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } {
     provide { vircolac.Transport.Tcp } {
         try {
             let c = vircolac.nats.Client.open(url, vircolac.nats.Options { name: "taram ask", discover: false })?
@@ -273,11 +274,44 @@ fn ask_once(url: str, subject: str, what: str) -> u8 needs { std.sys.Net, std.sy
             scope {
                 let io = fork { c.run() }
                 defer c.close(move io)
-                let r = ask(c, subject, what, std.time.seconds(5))
-                std.sys.Stdio.eprintln("${r.status}")
-                let _out = try std.sys.Stdio.write_out("${r.json}\n")
-                if r.status < 300 { 0 } else { 1 }
+                work(c)
             }
         } catch { e => { std.sys.Stdio.eprintln("ask: $e"); 1 } }
+    }
+}
+
+/// Has every program with a folder copy it. The bank comes last: quests and prices may know less than the bank and catch up, but what they
+/// know and the bank does not would never have happened, and they would take the next news for old.
+fn backup(url: str, name: str) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } {
+    on_a_line(url) { c =>
+        let failed: u8 = 0
+        let keep = std.json.encode(Keep { backup: name.clone() })
+        for (who, subject, what) in [("prices", PRICES_AT, keep.clone()), ("quests", QUESTS_AT, keep.clone()), ("bank", BANK, std.json.encode(Ask.Backup { name: name.clone() }))] {
+            let r = ask(c, subject, what, std.time.seconds(30))
+            if r.status != 200 { failed = 1 }
+            let _out = try std.sys.Stdio.write_out("$who ${r.status} ${r.json}\n")
+        }
+        failed
+    }
+}
+
+/// Throws the news away. Only for a bank that comes from a backup: the stream has facts that it knows nothing of, with numbers that it will
+/// give to others.
+fn forget_news(url: str) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } {
+    on_a_line(url) { c =>
+        // A bank at work would tell on, and nobody would know what is missing.
+        if ask(c, BANK, std.json.encode(Ask.Wagers), std.time.seconds(2)).status != 503 { std.sys.Stdio.eprintln("taram: stop the bank first"); return 1 }
+        let js = vircolac.nats.JetStream { limit: std.time.seconds(5) }
+        js.delete_stream(c, NEWS_STREAM) catch { e => { std.sys.Stdio.eprintln("taram: the news: $e"); return 1 } }
+        0
+    }
+}
+
+fn ask_once(url: str, subject: str, what: str) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } {
+    on_a_line(url) { c =>
+        let r = ask(c, subject, what, std.time.seconds(5))
+        std.sys.Stdio.eprintln("${r.status}")
+        let _out = try std.sys.Stdio.write_out("${r.json}\n")
+        if r.status < 300 { 0 } else { 1 }
     }
 }

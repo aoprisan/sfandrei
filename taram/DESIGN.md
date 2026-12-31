@@ -31,6 +31,14 @@ A program that is told of a sale after the bank has written it down can miss it:
 - **It costs throughput**, see the README. Cheaper ways were a stream that may lose something, or numbers for each actor instead of one row for all. The first would have made every quest program ask the bank again, and the second would have made it hard to see that something is missing.
 - The stream's own check for doubles covers two minutes. That is why the number is in the message.
 
+## A backup
+
+The program that writes to a folder copies it, between two pieces of work. So no snapshot of the store is needed: the copy is what a sudden death at that moment would leave, and the storm shows that a bank gets up again from that. `kv` writes tables and blobs once and aside, so they are linked, and only the log, the manifest and strigoi's mark are copied. Link the log too, and the copy goes on changing: a test fails then.
+
+The bank comes last. What quests or prices know and the bank does not would never have happened, and they would take the next facts with these numbers for old and leave them out. The other way round they only miss a moment.
+
+This rests on how `kv` 0.0.28 writes its files. A new Blood has to pass that test before anybody trusts a backup.
+
 ## Payments, and the welcome
 
 Whoever comes gets coins, and nobody can tell whether a name is a person. With payments, a script could have come under a thousand names and sent all of it to one. So the welcome is for spending.

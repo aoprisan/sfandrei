@@ -122,6 +122,8 @@ fn Vault.answer(mut v: Vault, a: Ask) -> Reply needs { std.sys.Fs, std.sys.Clock
             v.outcome(who, "charge:$id")?
         },
         .Audit => { let sum = v.audit()?; yes(if sum.ok { 200 } else { 500 }, sum) },
+        // This thread is the only one that writes to the folder.
+        .Backup { name } => keep_copy(v.dir, name),
     }
 }
 

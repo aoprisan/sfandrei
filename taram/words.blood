@@ -60,6 +60,8 @@ pub enum Ask {
     Budget { name: str },
     Charge { who: str, id: str, coins: u64, goods: Vec<Stack> },
     Audit,
+    /// A copy of the bank's folder, beside it. See [[keep_copy]].
+    Backup { name: str },
 }
 
 @derive(Eq, Show, std.Json)

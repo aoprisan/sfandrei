@@ -76,3 +76,47 @@ test "news that did not arrive waits on the disk, and keeps its numbers" {
         assert v.audit()?.wrong == []
     }
 }
+
+test "a backup is the bank at one moment, and the bank goes on without it" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/bank"
+        let v = Vault.open(path, small_game())?
+        defer Vault.close(move v) ?? ()
+        // A heavy wallet, so that kv soon writes tables and blobs. Without them there would be nothing to link.
+        v.say("p.ana", "join", .Join { claim: "x".repeat(200_000) })?
+        for i in 0..100u64 { v.say("p.ana", "g:$i", .Found { good: "wood", n: 1 })? }
+        assert v.answer(.Backup { name: "../x" })?.status == 400
+        assert v.answer(.Backup { name: "one" })?.status == 200
+        assert v.answer(.Backup { name: "one" })?.status == 409
+        assert std.sys.Fs.list("$path.backups/one")?.any({ f => is_for_good(f.name) })
+        // The log and the tables change after it, and the copy does not.
+        for i in 100..200u64 { v.say("p.ana", "g:$i", .Found { good: "wood", n: 1 })? }
+        let old = Vault.open("$path.backups/one/", small_game())?
+        defer Vault.close(move old) ?? ()
+        assert count((old.wallet("ana")? ?? Wallet {}).goods, "wood") == 100 && old.audit()?.wrong == []
+        // It is a bank like any other, and what it does is not in the first one.
+        old.say("p.ana", "g:other", .Found { good: "wood", n: 7 })?
+        assert old.answer(.Backup { name: "two" })?.status == 200
+        assert std.sys.Fs.exists("$path.backups/one.backups/two")?
+        assert count((v.wallet("ana")? ?? Wallet {}).goods, "wood") == 200 && v.audit()?.wrong == []
+    }
+}
+
+test "what is left of a backup that was cut off does no harm" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/bank"
+        let v = Vault.open(path, small_game())?
+        defer Vault.close(move v) ?? ()
+        std.sys.Fs.make_dir_all("$path.backups/one.part")?
+        std.sys.Fs.write("$path.backups/one.part/CURRENT", std.bytes.of_str("half"))?
+        assert v.answer(.Backup { name: "one" })?.status == 200
+        assert !std.sys.Fs.exists("$path.backups/one.part")?
+        let old = Vault.open("$path.backups/one", small_game())?
+        defer Vault.close(move old) ?? ()
+        assert old.audit()?.wrong == []
+    }
+}

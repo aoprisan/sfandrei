@@ -10,6 +10,8 @@ usage: taram bank MQTT NATS GAME FOLDER   keeps everything of value, in FOLDER
        taram quests NATS GAME FILE FOLDER gives rewards as FILE says, and keeps in FOLDER how far everybody is
        taram prices NATS GAME FOLDER      keeps in FOLDER what every good has cost
        taram ask NATS bank|world JSON     asks once, for a person or a script
+       taram backup NATS NAME             has prices, quests and bank copy their folders to FOLDER.backups/NAME
+       taram forget-news NATS             throws the news away, for a bank that comes from a backup
 
 MQTT is like 127.0.0.1:1883, with MQTT_USER and MQTT_PASSWORD. NATS is like nats://127.0.0.1:4222, or - for what is in NATS_URL.
 """
@@ -81,6 +83,8 @@ pub fn main() -> u8 {
         let a = std.os.args()
         if a.is_empty() { std.sys.Stdio.eprintln(USAGE); return WRONG }
         if a[0] == "ask" && a.len() == 4 && (a[2] == "bank" || a[2] == "world") { return ask_once(nats_at(a[1]), "$ROOT.${a[2]}", a[3]) }
+        if a[0] == "backup" && a.len() == 3 { return backup(nats_at(a[1]), a[2]) }
+        if a[0] == "forget-news" && a.len() == 2 { return forget_news(nats_at(a[1])) }
         // Before any thread starts, so that all of them leave these signals to us.
         let signals = std.sys.Signals.open([.Int, .Term]) catch { _ => { std.sys.Stdio.eprintln("taram: no signals"); return 1 } }
         defer std.sys.SignalWatcher.close(move signals) ?? ()

@@ -1,0 +1,53 @@
+/// A copy of a program's folder while the program runs. Whoever writes to the folder makes the copy itself, between two pieces of work, so it
+/// is what a sudden death at that moment would leave, and a new life can go on from it.
+///
+/// `kv` writes tables and blobs once, aside, and never touches them again. So those are only linked, and the copy takes no longer for a big
+/// folder. The rest is small and copied: the log goes on at its end.
+///
+/// The copies stand beside the folder, on the same disk. That is no protection from a broken disk: carry them away.
+namespace taram
+
+/// What the owner of a folder is asked to do.
+@derive(Eq, Show, std.Json)
+pub struct Keep { pub backup: str }
+
+@derive(Eq, Show, std.Json)
+pub struct Kept { pub folder: str, pub files: u64, pub bytes: u64, pub ms: u64 }
+
+fn is_for_good(file: str) -> bool { file.ends_with(".sst") || file.ends_with(".b2b") }
+
+/// Where the copies of `dir` are.
+pub fn backups_of(dir: str) -> str {
+    let end = dir.len()
+    while end > 1 && dir.byte(end - 1) == '/' { end -= 1 }
+    "${dir[0..end]}.backups"
+}
+
+/// Copies `dir`, and says how it went. Nobody may write to it meanwhile. There is the whole copy under its name, or none.
+pub fn keep_copy(dir: str, name: str) -> Reply needs { std.sys.Fs } {
+    if !is_name(name) { return no(400, "a backup has a name of 1 to 24 small letters, digits and -, and begins with a letter") }
+    let start = std.sync.wait_clock_ns()
+    let all = backups_of(dir)
+    let (part, whole) = ("$all/$name.part", "$all/$name")
+    let made = try {
+        if std.sys.Fs.exists(whole)? { return no(409, "there is a backup with this name") }
+        // Of one that somebody died in.
+        if std.sys.Fs.exists(part)? { std.sys.Fs.remove_tree(part)? }
+        std.sys.Fs.make_dir_all(part)?
+        let kept = Kept { folder: whole.clone(), files: 0, bytes: 0, ms: 0 }
+        for f in std.sys.Fs.list(dir)? {
+            if f.kind != .File { continue }
+            let (from, to) = (std.path.join(dir, f.name), std.path.join(part, f.name))
+            if is_for_good(f.name) { std.sys.Fs.link_os(std.path.OsPath.from_str(from), std.path.OsPath.from_str(to))? }
+            else { std.sys.Fs.write_durable(to, std.sys.Fs.read(from)?, .Stable)? }
+            kept.files += 1
+            kept.bytes += std.sys.Fs.stat(to)?.len
+        }
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(part))?
+        std.sys.Fs.rename(part, whole)?
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(all))?
+        kept
+    } catch { std.sys.IoError { kind, path } => { std.sys.Fs.remove_tree(part) ?? (); return no(500, "there is no backup: $path: ${kind.message()}") } }
+    made.ms = (std.sync.wait_clock_ns() - start) / 1_000_000
+    yes(200, made)
+}

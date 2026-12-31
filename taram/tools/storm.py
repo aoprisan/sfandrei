@@ -8,6 +8,7 @@ to stop, and NATS and Mosquitto die and come back. Before most deaths of the ban
 is counted as in `tools/realm.py`, and a new realm begins. It fails if
 
 - a coin or a good is missing or too many, or a command that is sent again does something again
+- the last backup from the middle of the storm is no bank that adds up
 - a gift or a find does not arrive exactly once, or a player was told of a find that never came
 - wallets, quests, prices and the news tell different stories
 - a son outlives its father, a program says that a person has to look, or something traps
@@ -75,6 +76,7 @@ class Storm:
         self.r, self.dice, self.counts, self.deaths = r, random.Random(seed), collections.Counter(), collections.defaultdict(list)
         # What the storm hands to the bank itself: all of it, and what nobody has confirmed yet.
         self.gifts, self.open, self.asked = [], {}, {}
+        self.backups = 0
 
     def pile(self):
         """Work for the bank, as much as keeps it busy for a moment."""
@@ -134,6 +136,30 @@ class Storm:
         """Whether this is still a program of ours. A number may be given out again."""
         try: return str(realm.PROGRAM) in pathlib.Path(f"/proc/{pid}/cmdline").read_text() and pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
         except OSError: return False
+
+    def whole(self): return sorted((p for p in self.r.dir.glob("vault.backups/b-*") if p.suffix != ".part"), key=lambda p: int(p.name[2:]))
+
+    def back_up(self):
+        """While everybody plays, and now and then while the bank is about to die. Whatever has its name afterwards has to be whole."""
+        self.backups += 1
+        p = subprocess.Popen([str(realm.PROGRAM), "backup", f"nats://127.0.0.1:{self.r.nats}", f"b-{self.backups}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if self.whole() and self.dice.random() < 0.5:
+            time.sleep(self.dice.uniform(0, 0.03))
+            self.fell("bank", "orphan", self.r.son("bank"))
+            self.deaths["bank"] = []
+        try: p.wait(100)
+        finally: p.kill()
+
+    def last_backup(self):
+        """Another bank on a copy of the last one. It may be from any moment, but nothing may be missing."""
+        # In a short storm the bank may have been away each time.
+        if not self.whole(): self.back_up()
+        there = self.whole()
+        assert there, "no backup came about, not even in the calm"
+        other = realm.Realm(f"{self.r.dir.name}-back", "bank")
+        shutil.copytree(there[-1], other.dir / "vault")
+        with other: other.audit()
+        return f"{len(there)} backups, and a bank adds up on the last one with {len(list(there[-1].iterdir()))} files"
 
     def tired(self, who):
         self.deaths[who] = [t for t in self.deaths[who] if time.time() - t < WINDOW]
@@ -220,7 +246,7 @@ def one(name, seed, seconds):
         crowd = [realm.Player(r, f"p{n}") for n in range(24)]
         for p in crowd: r.rich(p.name, 1000, wood=100, plank=50, stone=50)
         for quiet in QUIET: r.ask("bank", {"Join": {"who": quiet, "claim": "nobody plays them"}})
-        stop, end, fed = threading.Event(), time.time() + seconds, time.time()
+        stop, end, fed, saved = threading.Event(), time.time() + seconds, time.time(), time.time()
         with concurrent.futures.ThreadPoolExecutor(len(crowd)) as pool:
             jobs = [pool.submit(realm.idle, r, p, random.Random(f"{seed} {p.name}"), stop) for p in crowd]
             try:
@@ -230,6 +256,9 @@ def one(name, seed, seconds):
                     if time.time() - fed > 15:
                         s.feed()
                         fed = time.time()
+                    if time.time() - saved > seconds / 8:
+                        s.back_up()
+                        saved = time.time()
                     # Now and then the next one comes before anybody is back.
                     if s.dice.random() < 0.75: s.audit(), s.deliver()
                     for j in jobs:
@@ -242,6 +271,7 @@ def one(name, seed, seconds):
         for w in ROLES: r.until(lambda: s.alive(r.son(w)), f"a living {w}")
         s.audit()
         s.deliver()
+        saved = s.last_backup()
         size, n = folder(r), sum(len(p.done) for p in crowd)
         kinds = {a for p in crowd for a, _, c, _ in p.done if c < 300}
         story = realm.ledger(r, crowd)
@@ -253,7 +283,7 @@ def one(name, seed, seconds):
         for w in ROLES: assert "blood trap" not in r.log(w), f"{w} trapped: {r.log(w)[-800:]}"
         assert seconds < 30 or kinds >= {"walk", "gather", "buy", "sell", "make", "bet", "pay"} and sum(s.counts.values()) >= seconds / 15, f"the storm was too weak to prove anything: {kinds}, {s.counts}"
         tell(f"{name}: {sum(s.counts.values())} strikes: " + "; ".join(f"{k}: {v}" for k, v in sorted(s.counts.items())))
-        tell(f"{name}: {n} commands, {again} of them sent again, and {len(s.gifts)} gifts and finds. {story}")
+        tell(f"{name}: {n} commands, {again} of them sent again, and {len(s.gifts)} gifts and finds; {saved}. {story}")
         if size > FOLDER_MB:
             text = f"{name}: the bank's folder has {size:.0f} MB after {n} commands, and should stay under {FOLDER_MB}"
             print(f"::warning title=The bank's folder::{text}" if "GITHUB_ACTIONS" in os.environ else f"warning: {text}", flush=True)

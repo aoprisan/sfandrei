@@ -80,8 +80,8 @@ The first commands cost less than 5 KB each, and from about 25,000 on each adds 
 - *Written on 31 December*, as `taram/tools/storm.py`: 45 seconds in CI and an hour every night. A realm of ten minutes and 54,000 commands left 318 MB. Its first scheduled night comes once it is on `main`.
 - *Done when* it runs on its schedule, the audit is right after each death, and it warns that the folder is too big. Step 4 turns that warning into a failure.
 
-**3. Backup and restore of the bank**, while it runs
-- [fehu](https://github.com/aoprisan/fehu) hands out a snapshot from one consistent moment. `kv` has snapshots, too, and strigoi would have to offer them.
+**3. Backup and restore of the bank**, while it runs. *Done on 31 December.*
+- It needed nothing from strigoi: the bank copies its folder itself between two commands, and links the large files. `just realm` takes a backup under load and goes back to it, and the storm opens one from the middle of it.
 - *Done when* a copy taken under load opens elsewhere with the right audit, and the README says how to go back to one.
 
 **4. The bank's disk**

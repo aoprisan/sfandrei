@@ -144,6 +144,27 @@ players ─HTTP─▶ gate ─NATS─▶ world ──JetStream──▶ bank
 | transilvania | How likely each beast is to win, as a hint for those who bet |
 | pricolici | Who gets in at the gate. When it is tight, money goes before walking |
 
+## Backup, and the way back
+
+```sh
+taram backup $NATS monday      # while everything runs
+```
+
+Prices, quests and the bank each copy their folder to `FOLDER.backups/monday`, in this order, and the command says how each went. It ends with 1 if one of them could not. Every copy is from one moment between two commands. The bank waits some 15 ms for it, measured with 30 MB and with 700 files of 5.3 GB, because large files are only linked.
+
+- **Carry the copies to another disk.** The links save nothing if this one breaks. `cp -r` does, also while the bank runs: a finished copy never changes.
+- **Keep the gate's `secret` with them**, once. Without it nobody gets back into their account. The world's map is worth less: without it everybody stands at home.
+- A copy takes hardly any room at first, but it holds on to files that the bank would otherwise give back. Delete old ones yourself, as folders.
+
+To go back to one:
+
+1. Stop all programs. NATS and Mosquitto stay.
+2. `taram forget-news $NATS`. The stream has facts that the old bank knows nothing of, with numbers that it will give to others. It refuses while a bank answers.
+3. Move the folders of bank, quests and prices away, and put the three copies **of the same name** in their place. If you made none of quests or prices, begin with a new folder there.
+4. Start everything, and ask for the `Audit`.
+
+Whatever happened after the backup is gone, for everybody. Quests and prices were copied a moment before the bank, so they can miss a few facts of that moment. And a program of your own that remembers the `n` of the news has to forget it as well.
+
 ## What holds, and is checked
 
 `just realm` starts the real programs with real servers for each of these:
@@ -162,9 +183,10 @@ players ─HTTP─▶ gate ─NATS─▶ world ──JetStream──▶ bank
 - A walk crosses the map, and a world that dies on the way throws nobody back by more than its last 2 seconds.
 - A race is run and paid. If nobody reports a result in time, everybody gets the stake back, even if the bank was dead at that moment.
 - Strangers who take the MQTT names of bank and world, or a player who sends commands as fast as they can, stop nobody else.
+- **A realm goes back to a backup.** It is taken while 12 players play. Later all of it goes back: the audit is right, a player has exactly the stones that the news had told of up to that moment, all keys work, and quests and prices count on.
 - 20 kinds of nonsense and wrong keys are refused by name, nobody dies of them, and of many newcomers at once only some are let in.
 
-`just storm` has no script. While 24 players do whatever they like, it kills, freezes and stops all seven programs, their fathers and both servers at random, and half of it is for the bank, most often in the middle of a pile of work. After most strikes the bank has to add up, at the first answer. In the calm at the end, and every ten minutes in a long storm, everything is counted as in `just realm`, each gift and each find must have arrived exactly once, and a new realm begins. CI has 45 seconds of it and every night an hour. If it fails it prints its seed: `just storm 45 SEED` gives a similar storm. **It warns that the bank's folder is over 100 MB, and in a long storm that is so**: see below.
+`just storm` has no script. While 24 players do whatever they like, it kills, freezes and stops all seven programs, their fathers and both servers at random, and half of it is for the bank, most often in the middle of a pile of work. After most strikes the bank has to add up, at the first answer. In the calm at the end, and every ten minutes in a long storm, everything is counted as in `just realm`, each gift and each find must have arrived exactly once, and a new realm begins. It also takes backups, some while the bank is being killed, and in the end another bank has to add up on the last one. CI has 45 seconds of it and every night an hour. If it fails it prints its seed: `just storm 45 SEED` gives a similar storm. **It warns that the bank's folder is over 100 MB, and in a long storm that is so**: see below.
 
 Three guarantees were taken out one at a time to see it fail: that a new life delivers the letters that were on their way, that a find is confirmed only after it is on disk, and that a find that comes twice counts once.
 
@@ -211,7 +233,7 @@ A wager with 3000 bets is paid out in about 0.2 seconds, and nobody else is serv
 ## Files
 
 - Pure: `game.blood` (the game file), `letters.blood` (what actors of the bank say to each other), `wallet.blood`, `market.blood`, `wager.blood`, `budget.blood`, `audit.blood`; `news.blood` (what happened); `region.blood` and `atlas.blood` (the map), `sight.blood` (who comes and goes); `words.blood` (what goes over NATS), `shown.blood` (over MQTT); `race.blood` (rules of the races); `stall.blood` (the merchant's prices); `quest.blood` (what counts for a quest); `price.blood` (the bars of the price history).
-- `vault.blood`: the bank on disk. `bank.blood`, `world.blood`, `gate.blood`, `derby.blood`, `merchant.blood`, `quests.blood`, `prices.blood`: the programs. `herald.blood`: MQTT, with `outbox.blood` from sfandrei. `father.blood`: starts each program, and again when it dies or hangs. `pulse.blood`: who of its loops still works, asked before every beat.
+- `vault.blood`: the bank on disk. `backup.blood`: a copy of a folder while its program runs. `bank.blood`, `world.blood`, `gate.blood`, `derby.blood`, `merchant.blood`, `quests.blood`, `prices.blood`: the programs. `herald.blood`: MQTT, with `outbox.blood` from sfandrei. `father.blood`: starts each program, and again when it dies or hangs. `pulse.blood`: who of its loops still works, asked before every beat.
 - `tools/realm.py`: the checks. `tools/storm.py`: random deaths. `tools/show.py`: the realm to look at. `tools/load.py`: how much the bank can take. `model/train.py` makes the model and LightGBM's own answers; do not edit those by hand.
 - [`DESIGN.md`](DESIGN.md): why it is built like this.
 
