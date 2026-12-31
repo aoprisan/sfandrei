@@ -4,9 +4,9 @@ Written on 31 December 2026, at 0.15.0. It says where the three applications sta
 
 ## In short
 
-1. **Fix the bank's disk in taram first.** Its folder grew to 5.4 GB in 200,000 commands, and nearly all of that is garbage.
-2. **Retire usturoi.** It has answered its questions, and it costs 30% of each CI run.
-3. **Then put the work into taram**: keys, backup, throughput, and only after those new features.
+1. **Retire usturoi.** It has answered its questions, and it costs 30% of each CI run.
+2. **Make taram's bank safe to run for long.** Its folder grew to 5.4 GB in 200,000 commands, and nearly all of that is garbage. Before the repair come a nightly storm, to prove it, and a backup, because the repair is the first thing that deletes from the bank's folder.
+3. **Then the rest of taram**: accounts for programs, keys, throughput, and only after those new features.
 4. **Keep sfandrei as it is**, the reference for all eight libraries, with small repairs.
 
 ## Where things stand
@@ -21,6 +21,7 @@ All suites ran on 31 December on one machine with 4 cores, at 0.15.0, and all pa
 | Admin pages, `operator/` and `taram/web/` | 17 | none | 1,500 and part of taram | New in 0.15.0 |
 
 - **CI is green, and mostly stays so**: 5 of 161 runs failed. One was the night, one the storm, and three were usturoi's step.
+- **All of this is three days old.** The first commit is from 29 December, so "finished" and "stable" rest on very little.
 - **The hourly storm has run on its schedule once**, and passed. There is nothing like it for taram.
 - **Versions**: Blood 0.0.28 and seven libraries are the newest. vircolac is at 0.16.1, and 0.16.5 is out.
 - **The plant's root package is not lint-clean**: `blood lint` gives 33 warnings there and fails. The other packages run it in CI, the root does not.
@@ -36,10 +37,10 @@ The README of taram says 3 to 7 KB for each command, measured over a few seconds
 | 103,400 | 2,584 MB | 0.25 s |
 | 202,900 | 5,433 MB | 0.30 s |
 
-That is about 27 KB for each command, and it grows in a straight line. At 20 commands a second it would be some 45 GB a day.
+The first commands cost less than 5 KB each, and from about 25,000 on each adds some 28 KB. At 20 commands a second that would be nearly 50 GB a day. It is one run with one mix of commands, so take it as a size and not as a forecast.
 
 - **Why**: `kv` puts values of 1 KB and more into blob files. A wallet with its receipts or an order book is that big, and is written anew with each command. The old copies are only given back by `KvDb.blob_gc`, and strigoi never calls it.
-- **The remedy works.** On a copy of a folder with 8.2 GB of blobs, 20 MB were alive. `blob_gc(50)` and a compaction took 2.4 seconds together and left 16 MB. The bank opened that folder, and the audit was right to the coin.
+- **Collecting works.** On a copy of a folder with 8.2 GB of blobs, 20 MB were alive. `blob_gc(50)` and a compaction took 2.4 seconds together and left 16 MB. The bank opened that folder, and the audit was right to the coin. That was with the bank stopped: nobody has tried it in an open `Crypt`, which keeps marks of its own about the log.
 - **Starting is no problem**, whatever the size: at most half a second.
 
 ## Should usturoi go?
@@ -58,46 +59,55 @@ That is about 27 KB for each command, and it grows in a straight line. At 20 com
 
 **What speaks against it**
 
-- 158 of 523 seconds of a CI run, and 3 of the 5 runs that failed. At least two of those three were faults of the trial scripts and not of the kitchen.
+- 158 of 523 seconds of a CI run, and 3 of the 5 runs that failed. All three look like faults of the trial scripts and not of the kitchen: a port given out twice, a confirmation that got lost, and a trial that counts on fixed pauses. The last one is still like that.
 - 18 commits have touched it since its last feature. In its Blood code they changed the versions and two lines.
 - Every new Blood and every library release has to be tried in three applications instead of two.
+- Leaving it in the tree without CI would let it rot at the next Blood, and a repository of its own would need the same care.
 - What it still lacks, such as keys for the apps at the door, is work that taram needs more.
 
 **So: retire it.** The one real loss is an example of Sparkplug in an application. If somebody misses that, the plant's batteries are a better home for it than a kitchen.
 
 ## Now
 
-**1. The bank's disk** (strigoi, then taram)
-- strigoi gets a way to collect garbage in an open `Crypt`, and a release.
-- The bank and the quests call it when they tidy. A collection must stay well under the 5 seconds after which the father kills, so it has to be measured, and be done in parts if it is too long. Do it by size as well as by the hour: a busy bank fills gigabytes in an hour.
-- A long run joins `tools/load.py`, and the README gets the true numbers.
-- *Done when* 200,000 commands leave less than 200 MB, `just realm` passes with collections while programs are killed, and the audit is right after each.
-
-**2. Retire usturoi**
+**1. Retire usturoi.** It depends on nothing else and makes every later CI run shorter.
 - Keep what it found: move "What they changed in the plan" and the table about full stations into `docs/adr/0013-what-the-kitchen-taught.md`, with a link to the tag `v0.15.0`.
 - Remove `usturoi/`, its step in `ci.yml`, and the kitchen in `operator/`: `kitchen.blood`, the `Mode` and `Kitchen` messages, `kitchen_ways`, `SERVICE=usturoi`, and their tests.
 - Correct the texts that name it: README, `CLAUDE.md`, `AGENTS.md`, the comment on `just admin`, and taram's README and `DESIGN.md`.
 - *Done when* `git grep -i usturoi` finds only the changelog, the ADR and this file, CI is green and more than two minutes shorter, and `just show` still opens the plant's admin pages.
 
-**3. Two gaps in the checks**
-- `blood lint` for the root package in `just ci` and in CI, after the 33 warnings are fixed or allowed one by one.
-- An hour of random deaths for taram every night, like the storm, with the audit after each and a limit on the size of the folder. `just realm` kills only by its script, and is too short to see a disk fill up.
+**2. A storm for taram**
+- An hour of random deaths every night, as the plant has, and a short one in CI. After each death the audit, and at the end a limit on the size of the folder. `just realm` kills only by its script, and is too short to see a disk fill up.
+- *Done when* it runs on its schedule and fails today for the right reason: the size of the folder. Until step 4 is done that limit only warns, or every night would be red.
 
-**4. vircolac 0.16.5** in both applications. It waits before it asks a server again that refuses, which matters when NATS restarts. A step of its own.
+**3. Backup and restore of the bank**, while it runs
+- [fehu](https://github.com/aoprisan/fehu) hands out a snapshot from one consistent moment. `kv` has snapshots, too, and strigoi would have to offer them.
+- *Done when* a copy taken under load opens elsewhere with the right audit, and the README says how to go back to one.
+
+**4. The bank's disk**
+- **First try the cheap way**: `kv` takes a `blob_threshold`, and strigoi opens it with the default of 1 KB. With a higher one the states stay in the tables, which `kv` compacts by itself. Nobody has tried what that does to size and speed.
+- **If that is not enough**, strigoi gets a way to collect garbage in an open `Crypt`, and the bank and the quests call it when they tidy. By size as well as by the hour, because a busy bank fills gigabytes in an hour. It must stay well under the 5 seconds after which the father kills, or be done in parts.
+- `kv` can refuse all work after a collection that failed, until it is opened again. The bank then has to end and leave the rest to its father.
+- Either way it takes a release of strigoi. A long run joins `tools/load.py`, and the README of taram gets the true numbers.
+- *Done when* 200,000 commands leave less than 200 MB, the storm of step 2 passes with its limit on, and the audit is right after each death.
+
+**5. Small repairs**, at any time and each on its own
+- `blood lint` for the root package in `just ci` and in CI, after the 33 warnings are fixed or allowed one by one.
+- vircolac 0.16.5 in both applications. It waits before it asks a server again that refuses, which matters when NATS restarts.
 
 ## Next, in taram
 
-[fehu](https://github.com/aoprisan/fehu), a game economy server in Rust, has solved several of the things that taram's README lists as missing. It is a source of ideas and tests, and not of code: its market makes up prices, and taram's are what players paid.
+fehu, a game economy server in Rust, has solved several of the things that taram's README lists as missing. It is a source of ideas and tests, and not of code: its market makes up prices, and taram's are what players paid.
 
 | | What | From fehu | Done when |
 |---|---|---|---|
-| **5** | **Keys that can be changed and taken away**, one by one, without making all claims void | Digests of keys, not keys. fehu cannot rotate a player's key either, so that part is new | A stolen key is dead after one call, and its owner keeps name and coins |
-| **6** | **Accounts for programs.** Today whoever reaches NATS is master of the realm | Scopes for each service | The merchant cannot fund itself or name a race's winner, and `realm` tries it. The plant's `tools/nats.conf` shows how |
-| **7** | **Backup and restore** of the bank while it runs | A snapshot from one consistent moment | A copy from under load opens elsewhere with the right audit |
-| **8** | **Throughput.** Some 240 to 270 commands a second here. Each letter is a write of its own | One flush for all that arrived meanwhile. fehu reports 5,900 transfers a second instead of 1,900 with 32 clients, on another machine | At least 1,000 a second with 32 at once, and no answer before its flush. If strigoi cannot do that, write down why |
+| **6** | **Accounts for programs.** Today whoever reaches NATS is master of the realm | Scopes for each service | The merchant cannot fund itself or name a race's winner, and `realm` tries it. The plant's `tools/nats.conf` shows how, but all requests to the bank share one subject, so that has to be split first |
+| **7** | **Keys that can be changed and taken away**, one by one, without making all claims void | Digests of keys, not keys. fehu cannot rotate a player's key either, so that part is new | A stolen key is dead after one call, and its owner keeps name and coins |
+| **8** | **Find where the bank's time goes**, and only then set a goal | See below | A profile says what a command spends its time on, and this file has a number to aim at, or the reason why there is none |
 | **9** | **What came in and went out each day**, by reason | Its research puts it next, too | A file or an endpoint with a row for each day and reason, made from the news |
 
-5 and 6 come before anybody opens a gate to strangers. 8 comes after 1, because more commands fill the disk faster.
+6 and 7 come before anybody opens a gate to strangers.
+
+**About 8.** The bank does some 240 to 270 commands a second here. fehu writes many commands with one flush and went from 1,900 to 5,900 transfers a second with 32 clients, on a machine that flushes in 0.4 ms. That may not help us: a flush takes 0.11 ms here, and one command alone takes about 3 ms, so most of the time probably goes elsewhere. One suspect is that each letter writes the whole state of its actor anew, as JSON. If so, receipts and offers under keys of their own would help the speed and the disk. Nobody has measured that yet.
 
 ## Later
 
@@ -113,7 +123,7 @@ That is about 27 KB for each command, and it grows in a straight line. At 20 com
 - **No fourth application.** Two are enough to show what the libraries do.
 - **Real money in taram.** Coins stay play money. Wagers with coins that can be bought are a question for a lawyer before they are one for us, and fehu's research says to decide on separate wallets for bought and earned coins before the first payment.
 - **Paid random rewards.** fehu's [research](https://github.com/aoprisan/fehu/blob/main/docs/feature-research.md) has the studies: spending on them goes with problem gambling, r = 0.26 over 15 studies in one meta-analysis.
-- **Fehu's economy API as another server in Blood.** Three servers speak it already, and taram has a design of its own.
+- **fehu's economy API as another server in Blood.** Three servers speak it already (fehu, bifrost and galdr), and taram has a design of its own.
 - **Several banks.** First see what one can do after step 8.
 - **Real equipment for the plant.** Blood is pre-alpha, and nobody has audited its TLS.
 
@@ -121,4 +131,5 @@ That is about 27 KB for each command, and it grows in a straight line. At 20 com
 
 - The suites: `blood pkg fetch`, `check --all-errors`, `test` and `lint` in each package; `tools/night.sh`; `tools/storm.py 45`; `tools/realm.py`; `tools/load.py 4`; `tools/orders.py`; `tools/trials.py`.
 - The disk: the crowd of `tools/load.py` in batches of 20 seconds, the bank's son killed after each size, and the time until it says `open`. One run. An fsync takes 0.11 ms there.
+- A second reviewer read the code and this file. The order of the steps, the doubts about step 8 and the cheap way in step 4 come from there.
 - CI: the steps of the run on `main` for 0.15.0, and all 161 runs of the workflow so far.
