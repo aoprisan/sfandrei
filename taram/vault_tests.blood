@@ -46,6 +46,16 @@ test "what is being made is ready although the bank was away" {
         defer Vault.close(move v) ?? ()
         assert count((v.wallet("ana")? ?? Wallet {}).goods, "plank") == 15
         assert v.audit()?.wrong == []
+        // Two that take an hour. One is taken back, and the other goes on without anybody.
+        v.say("p.ana", "g:2", .Found { good: "wood", n: 8 })?
+        for id in ["k", "l"] { v.say("p.ana", "c:$id", .Make { id: id.clone(), recipe: "kiln", times: 1 })? }
+        v.say("p.ana", "c:s", .Stop { id: "s", order: "k" })?
+        std.sys.Clock.Test.advance(std.time.millis(3_599_000)); v.settle()?
+        assert count((v.wallet("ana")? ?? Wallet {}).goods, "plank") == 15 && v.audit()?.wrong == []
+        std.sys.Clock.Test.advance(std.time.millis(1_000)); v.settle()?
+        let ana = v.wallet("ana")? ?? Wallet {}
+        assert count(ana.goods, "plank") == 23 && count(ana.goods, "wood") == 4 && ana.works == [] && ana.wakes == []
+        assert v.audit()?.wrong == []
     }
 }
 

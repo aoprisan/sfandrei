@@ -8,6 +8,7 @@ pub fn Count.wallet(mut c: Count, w: Wallet) {
     for s in w.goods { add(mut c.goods, s.good, s.n) }
     for s in w.made { add(mut c.made, s.good, s.n) }
     for s in w.used { add(mut c.used, s.good, s.n) }
+    for x in w.works { c.coins += x.fee; for s in x.takes { add(mut c.goods, s.good, s.n) } }
 }
 pub fn Count.market(mut c: Count, good: str, m: Market) {
     for o in m.bids { c.coins += o.n * o.price }

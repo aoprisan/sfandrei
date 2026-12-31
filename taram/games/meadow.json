@@ -15,6 +15,7 @@
   ],
   "recipes": [
     {"name": "saw", "takes": [{"good": "wood", "n": 2}], "gives": [{"good": "plank", "n": 3}], "fee": 1, "seconds": 3},
+    {"name": "kiln", "takes": [{"good": "wood", "n": 4}], "gives": [{"good": "plank", "n": 8}], "fee": 2, "seconds": 3600},
     {"name": "brew", "takes": [{"good": "berry", "n": 3}, {"good": "stone", "n": 1}], "gives": [{"good": "tonic", "n": 1}], "fee": 2, "seconds": 5}
   ],
   "supply": 1000000,

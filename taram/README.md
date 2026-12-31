@@ -38,12 +38,13 @@ curl -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"i
 | `POST /key` | `name`, `claim`, `key`. Ends this key and answers with the next one, for whoever fears that somebody else has it. The same again ends nothing more. |
 | `POST /act/walk` | `x`, `y`, in tiles. The server moves you, at the speed of the game. |
 | `POST /act/gather` | `x`, `y`, `n`: up to 5 at once, from at most 2 tiles away, twice a second. |
-| `POST /act/make` | `recipe`, `n` |
+| `POST /act/make` | `recipe`, `n`: up to 8 things at the same time, and each takes as long as its recipe says, up to a week |
+| `POST /act/stop` | `order`: the id of the `make`. Takes it back before it is ready, with all that it took and the fee |
 | `POST /act/buy`, `/act/sell` | `good`, `n`, `price`: stays in the book until it is met or taken back |
 | `POST /act/cancel` | `good`, `order`: the id of the offer |
 | `POST /act/bet` | `wager`, `pick` (from 0), `stake` |
 | `POST /act/pay` | `to`, `coins`: to another player, out of what you have beyond your welcome |
-| `GET /me` | coins, goods, how the last 64 commands went, how much you `can_pay` to others, and the last 16 payments that you `got` |
+| `GET /me` | coins, goods, how the last 64 commands went, how much you `can_pay` to others, the last 16 payments that you `got`, and what you have in the making: `works`, with `due` in milliseconds since 1970 and `left` in milliseconds by the clock of the bank |
 | `GET /quests` | every quest, how far you are, and what it brings |
 | `GET /prices/GOOD/SPAN` | what a good has cost, in bars of a `minute`, an `hour` or a `day`, without a key |
 | `GET /region/X/Y` (with its places), `/market/GOOD`, `/wagers` | what everybody may see, without a key |
@@ -238,6 +239,7 @@ Whatever happened after the backup is gone, for everybody. Quests and prices wer
 - **Whoever listens to who comes and goes is right in the end.** Eight players walk between places while the world is killed three times and the stream is deleted. Then a listener knows exactly who is where, and everybody who came to the market has the reward for it once.
 - A budget pays what is in it and no coin more. If the stream is gone, the bank goes on, and the news waits for a new one.
 - What was picked while the bank is away waits, through a crash of NATS as well, and comes in once.
+- **An hour of work outlives the bank.** It is there after each death, and whoever takes it back gets all of it, once, even if the bank dies right after its yes. The crowd starts and stops things in every storm as well.
 - A program that hangs is replaced, after 5 seconds.
 - A walk crosses the map, and a world that dies on the way throws nobody back by more than its last 2 seconds.
 - A race is run and paid. If nobody reports a result in time, everybody gets the stake back, even if the bank was dead at that moment.

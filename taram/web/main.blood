@@ -2,8 +2,10 @@ namespace meadow
 
 @derive(std.Json)
 pub struct Item { good: str, n: u64 }
+@derive(std.Json)
+pub struct Work { id: str, recipe: str, n: u64, left: u64, gives: Vec<Item> }
 @derive(std.Json, Default)
-pub struct Bag { coins: u64, goods: Vec<Item>, making: u64 }
+pub struct Bag { coins: u64, goods: Vec<Item>, works: Vec<Work> }
 @derive(std.Json)
 pub struct Player { name: str, x: u64, y: u64 }
 @derive(std.Json)
@@ -21,7 +23,7 @@ pub struct Snapshot { bag: Bag, land: Land, quests: Vec<Quest>, market: Market }
 @derive(std.Json)
 pub struct Problem { why: str }
 @derive(std.Json)
-pub struct Order { id: str = "", x: u64 = 0, y: u64 = 0, n: u64 = 1, good: str = "", price: u64 = 0, recipe: str = "" }
+pub struct Order { id: str = "", x: u64 = 0, y: u64 = 0, n: u64 = 1, good: str = "", price: u64 = 0, recipe: str = "", order: str = "" }
 
 @derive(Default)
 pub struct Page {
@@ -47,6 +49,8 @@ pub enum Msg {
     Gather
     Saw
     Brew
+    Kiln
+    Stop { order: str }
     Buy { price: u64 }
     Sell { price: u64 }
     Read
@@ -78,7 +82,7 @@ impl dreyri.Live<Msg> for Page {
     }
     fn accepts(m: Page, msg: Msg) -> bool {
         if m.admin { return msg is .Unlock || msg is .Search || msg is .Inspect || msg is .Prepare || msg is .Confirm || msg is .Cancel }
-        msg is .Walk || msg is .Gather || msg is .Saw || msg is .Brew || msg is .Buy || msg is .Sell
+        msg is .Walk || msg is .Gather || msg is .Saw || msg is .Brew || msg is .Kiln || msg is .Stop || msg is .Buy || msg is .Sell
     }
     fn start(mut m: Page, mut fx: dreyri.Effects<Msg>) { refresh(mut m, mut fx) }
     fn tick(mut m: Page, mut fx: dreyri.Effects<Msg>) -> bool {
@@ -132,6 +136,11 @@ impl dreyri.Live<Msg> for Page {
             .Gather => send(mut fx, "gather", Order { x: m.x, y: m.y, n: 5 })
             .Saw => send(mut fx, "make", Order { recipe: "saw" })
             .Brew => send(mut fx, "make", Order { recipe: "brew" })
+            .Kiln => send(mut fx, "make", Order { recipe: "kiln" })
+            .Stop(order) => {
+                if m.data.bag.works.any({ w => w.id == order }) { send(mut fx, "stop", Order { order: order.clone() }) }
+                else { m.note = "Already finished" }
+            }
             .Buy(price) => {
                 if m.data.market.asks.len() > 0 && price == m.data.market.asks[0].price {
                     send(mut fx, "buy", Order { good: "wood", price })
@@ -217,6 +226,17 @@ test "the browser cannot submit worker messages or replace inventory" {
     assert !dreyri.Live.accepts(m, Msg.Send { act: "buy", order: Order {} })
     assert !dreyri.Live.accepts(m, Msg.Loaded { data: m.data.clone() })
     assert dreyri.Live.accepts(m, Msg.Gather)
+}
+
+test "a player can only take back work that is there" {
+    let m: Page = Default.default()
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    dreyri.Live.update(mut m, Msg.Stop { order: "x" }, dreyri.Input {}, mut fx)
+    assert m.note != ""
+}
+
+test "the time that is left is never too short" {
+    assert left(0) == "any moment" && left(3_200) == "4 s" && left(60_001) == "1 min 1 s" && left(3_600_000) == "1 h 0 min"
 }
 
 test "a stale quote asks the player to check the price" {

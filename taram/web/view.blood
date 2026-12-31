@@ -32,6 +32,12 @@ fn board(m: Page, mut v: dreyri.View<Msg>) {
     v.leaf("output", [("role", "status")], if m.offline { "Gate unavailable · reconnecting" } else if m.note.starts_with("Walking") && px == m.x && py == m.y { "Arrived" } else { m.note.clone() })
 }
 
+/// How long until something is ready. Rounded up, so that it never says less than it takes.
+fn left(ms: u64) -> str {
+    let s = (ms + 999) / 1000
+    if s == 0 { "any moment" } else if s < 60 { "$s s" } else if s < 3600 { "${s / 60} min ${s % 60} s" } else { "${s / 3600} h ${s % 3600 / 60} min" }
+}
+
 fn screen(m: Page, mut v: dreyri.View<Msg>) {
     let bag = m.data.bag
     v.el("header", []) { mut v =>
@@ -60,9 +66,16 @@ fn screen(m: Page, mut v: dreyri.View<Msg>) {
             v.el("div", [("class", "actions")]) { mut v =>
                 v.button([("title", "2 wood + 1 coin")], "Saw 3 planks", .Saw)
                 v.button([("title", "3 berries + 1 stone + 2 coins")], "Brew tonic", .Brew)
+                v.button([("title", "4 wood + 2 coins, ready in an hour")], "Fire 8 planks", .Kiln)
             }
-            v.leaf("small", [], "Saw · 2 wood + 1 coin    /    Brew · 3 berries, 1 stone + 2 coins")
-            if bag.making > 0 { v.leaf("p", [], "Crafting · ${bag.making} in progress") }
+            v.leaf("small", [], "Saw · 2 wood + 1 coin    /    Brew · 3 berries, 1 stone + 2 coins    /    Fire · 4 wood + 2 coins, one hour")
+            if bag.works.len() > 0 { v.leaf("h2", [], "In the making") }
+            for w in bag.works {
+                v.el("div", [("class", "row")]) { mut v =>
+                    v.leaf("span", [], "${w.gives[0].n} ${w.gives[0].good} · ${left(w.left)}")
+                    v.button([("title", "Everything it took comes back")], "Take back", Msg.Stop { order: w.id.clone() })
+                }
+            }
             v.leaf("h2", [], "Wood market")
             v.el("div", [("class", "actions")]) { mut v =>
                 if m.data.market.asks.len() > 0 {

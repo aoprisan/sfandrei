@@ -27,6 +27,8 @@ pub enum Letter {
     Order { id: str, side: Side, good: str, n: u64, price: u64 },
     Cancel { id: str, good: str, order: str },
     Make { id: str, recipe: str, times: u64 },
+    /// Takes back the work that the command `order` started.
+    Stop { id: str, order: str },
     /// To another player.
     Pay { id: str, to: str, coins: u64 },
     Bet { id: str, wager: str, pick: u64, stake: u64 },
@@ -43,8 +45,10 @@ pub enum Letter {
     Told { id: str, state: Fate, note: str, coins: u64, goods: Vec<Stack> },
     /// How some bets ended, with what all of them together bring. One letter, or a full wager would keep the bank busy for seconds.
     Settled { ids: Vec<str>, note: str, coins: u64 },
-    /// From itself: what it made is ready.
-    /// `takes` and `fee` went away before, and are only there to be told.
+    /// From itself: look what is ready. See [[Wallet.wake]].
+    Wake { at: i64 },
+    /// What a bank before 0.18.0 wrote to itself when it began to make something. `takes` and `fee` went away then, and are only there to
+    /// be told. A recipe may take a week, so such letters may still come.
     Ready { id: str, gives: Vec<Stack>, takes: Vec<Stack> = [], fee: u64 = 0 },
     // To the treasury.
     Genesis { supply: u64 },
