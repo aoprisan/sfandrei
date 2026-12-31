@@ -15,8 +15,8 @@ Package {
         Dep { name: "pricolici", source: .Git { url: "https://github.com/aoprisan/pricolici.git", tag: "v0.2.3", path: "core" }, caps: [] }
         Dep { name: "pricolici_tasks", source: .Git { url: "https://github.com/aoprisan/pricolici.git", tag: "v0.2.3", path: "tasks" }, caps: [.Clock] }
         Dep { name: "pricolici_http", source: .Git { url: "https://github.com/aoprisan/pricolici.git", tag: "v0.2.3", path: "http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Dep { name: "vircolac", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.16.1", path: "core" }, caps: [.Clock, .Net, .Random, .Scheduler] }
-        Dep { name: "vircolac.nats", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.16.1", path: "nats" }, caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "vircolac", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.16.5", path: "core" }, caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "vircolac.nats", source: .Git { url: "https://github.com/aoprisan/vircolac.git", tag: "v0.16.5", path: "nats" }, caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     grants: [
