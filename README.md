@@ -223,7 +223,7 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 
 ## Development
 
-`just ci` checks and tests. The design decisions are in [`docs/adr`](docs/adr). `model/train.py` trains both models again.
+`just ci` checks and tests. The design decisions are in [`docs/adr`](docs/adr), and what comes next is in the [roadmap](ROADMAP.md). `model/train.py` trains both models again.
 
 ## Two more applications
 
