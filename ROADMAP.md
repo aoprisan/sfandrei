@@ -1,6 +1,6 @@
 # Roadmap
 
-Written on 31 December 2026, at 0.15.0. It says where the three applications stand, what comes next and in which order, and what we leave alone. Nothing here is promised, and each step says when it is done.
+Written on 31 December 2026, at 0.15.0. It says where the three applications stand, what comes next and in which order, and what we leave alone. Nothing here is promised, and each step says when it is done. Steps 1 to 9 are in 0.16.0.
 
 ## In short
 
