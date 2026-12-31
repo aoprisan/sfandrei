@@ -1,7 +1,7 @@
 /// Who may ask what. Pure. The subject of a request says what is asked, and about whom, so the NATS server can decide who may ask it:
 ///
 /// ```text
-/// taram.bank.do.ana         a command of ana, and also `join` and `me`
+/// taram.bank.do.ana         a command of ana, and also `join`, `me` and `key`
 /// taram.bank.look           markets, wagers and budgets
 /// taram.bank.wager.race     opens and settles wagers whose id is `race` or begins with `race-`
 /// taram.bank.give.quests    coins out of the budget `quests`
@@ -30,7 +30,8 @@ pub fn Ask.subject(a: Ask) -> str {
     let what = match a {
         .Join { who, .. } => "join.${named(who)}",
         .Do { who, .. } => "do.${named(who)}",
-        .Me { who } => "me.${named(who)}",
+        .Me { who, .. } => "me.${named(who)}",
+        .Rekey { who, .. } => "key.${named(who)}",
         .Market { .. } | .Wagers | .Budget { .. } => "look",
         .Open { id, .. } => "wager.${family(id)}",
         .Result { id, .. } => "wager.${family(id)}",

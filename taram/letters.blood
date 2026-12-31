@@ -20,6 +20,8 @@ pub enum Letter {
     // To a wallet, from outside.
     /// Somebody wants this name. `claim` is theirs alone, so that they can ask again and nobody else can.
     Join { claim: str },
+    /// The key with this number ends, and the next one begins.
+    Rekey { turn: u64 },
     /// The world says that this player has picked something, or a program gives it.
     Found { good: str, n: u64, given: bool = false },
     Order { id: str, side: Side, good: str, n: u64, price: u64 },

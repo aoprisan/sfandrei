@@ -12,6 +12,7 @@
 - **[Accounts](taram/README.md#accounts) for the programs of taram**, in `taram/tools/nats.conf`. A merchant that somebody has broken into can spend its own budget and nothing more.
 - **Merchant and quests no longer fill their own budget.** The owner does, once, with `taram grant NATS FILE`, and they wait for it. In a realm from before, they have it already.
 - **Requests have other subjects**: `taram.bank.give.quests` and not `taram.bank`, see `taram/rights.blood`. So bring all programs of taram to this version together. A program of your own has to use the new ones, and `taram ask` finds them by itself.
+- **Players can end a key that somebody has stolen**, with `POST /key`, and keep name and coins. Keys from before stay good. Do not go back to an earlier version of taram afterwards: it forgets which keys have ended.
 - **taram refuses to send a password for NATS to another machine**, because it speaks without TLS.
 - **[A roadmap](ROADMAP.md)** says what comes next.
 

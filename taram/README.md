@@ -34,7 +34,8 @@ curl -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"i
 
 | | |
 |---|---|
-| `POST /join` | `name`, `claim`. The first who comes with a name has it. The same claim gives the same key again. |
+| `POST /join` | `name`, `claim`. The first who comes with a name has it. The same claim gives the key again. |
+| `POST /key` | `name`, `claim`, `key`. Ends this key and answers with the next one, for whoever fears that somebody else has it. The same again ends nothing more. |
 | `POST /act/walk` | `x`, `y`, in tiles. The server moves you, at the speed of the game. |
 | `POST /act/gather` | `x`, `y`, `n`: up to 5 at once, from at most 2 tiles away, twice a second. |
 | `POST /act/make` | `recipe`, `n` |
@@ -186,6 +187,7 @@ taram backup $NATS monday      # while everything runs
 Prices, quests and the bank each copy their folder to `FOLDER.backups/monday`, in this order, and the command says how each went. It ends with 1 if one of them could not. Every copy is from one moment between two commands. The bank waits some 15 ms for it, measured with 30 MB and with 700 files of 5.3 GB, because large files are only linked.
 
 - **Carry the copies to another disk.** The links save nothing if this one breaks. `cp -r` does, also while the bank runs: a finished copy never changes.
+- **A key that was ended after the backup is good again.** The bank does not know any more that somebody ended it. So tell your players to ask for a new one with `POST /key`. Whose key came after the backup gets the good one with `POST /join`.
 - **Keep the gate's `secret` with them**, once. Without it nobody gets back into their account. The world's map is worth less: without it everybody stands at home.
 - A copy takes hardly any room at first, but it holds on to files that the bank would otherwise give back. Delete old ones yourself, as folders.
 
@@ -216,8 +218,9 @@ Whatever happened after the backup is gone, for everybody. Quests and prices wer
 - A walk crosses the map, and a world that dies on the way throws nobody back by more than its last 2 seconds.
 - A race is run and paid. If nobody reports a result in time, everybody gets the stake back, even if the bank was dead at that moment.
 - Strangers who take the MQTT names of bank and world, or a player who sends commands as fast as they can, stop nobody else.
-- **A realm goes back to a backup.** It is taken while 12 players play. Later all of it goes back: the audit is right, a player has exactly the stones that the news had told of up to that moment, all keys work, and quests and prices count on.
+- **A realm goes back to a backup.** It is taken while 12 players play. Later all of it goes back: the audit is right, a player has exactly the stones that the news had told of up to that moment, a key that ended later is good again until it is ended once more, and quests and prices count on.
 - **Each account can do what it is for and nothing else.** Every account tries every kind of request, and what it may is written down a second time in the script. Requests under the subject of something else are refused. All other checks run with these accounts as well, and fail if one of them lacks something.
+- **A stolen key is dead after one call of its owner**, who keeps name, coins and goods. A thief who has the key and not the claim can change nothing about it, and uses up none of the owner's tries. It stays dead when bank and gate die, and while the bank is away. In the storm, too, players change their keys all the time.
 - 20 kinds of nonsense and wrong keys are refused by name, nobody dies of them, and of many newcomers at once only some are let in.
 
 `just storm` has no script. While 24 players do whatever they like, it kills, freezes and stops all seven programs, their fathers and both servers at random, and half of it is for the bank, most often in the middle of a pile of work. After most strikes the bank has to add up, at the first answer. In the calm at the end, and every ten minutes in a long storm, everything is counted as in `just realm`, each gift and each find must have arrived exactly once, and a new realm begins. It also takes backups, some while the bank is being killed, and in the end another bank has to add up on the last one. CI has 45 seconds of it and every night an hour. If it fails it prints its seed: `just storm 45 SEED` gives a similar storm. **It warns that the bank's folder is over 100 MB, and in a long storm that is so**: see below.
@@ -233,7 +236,8 @@ Money rules that a player may want to know: you can give away only what you have
 - **One machine, one bank.** The bank does one thing after the other and writes each to disk. See below for how much that is.
 - **Without [accounts](#accounts), whoever reaches the NATS server is master of the realm.** `tools/mosquitto.acl` lets players listen to MQTT and nothing else; without it they could publish lies there.
 - **No TLS.** The gate listens on 127.0.0.1 only. Something in front of it has to do that, and to limit single addresses.
-- **A key cannot be changed or taken away**, except all of them at once with a new secret. A new secret also makes all claims void, so everybody would lose their name.
+- **A claim cannot be changed**, and neither can the gate's secret: a new one would end all keys and make all claims void, so everybody would lose their name. Whoever knows the claim has the account.
+- **With several gates, one that has not changed a key itself may still let it walk, gather and look at quests** for up to 2 seconds. Nothing leaves the account that way. Trade and payments stop at once at every gate.
 - **Somebody can come as many players.** All newcomers together are held to 2 a second, and what they get for a welcome comes out of a treasury that ends. They cannot pay it to one of them, but they can buy worthless things from that one at a high price, if nobody else offers the same for less, or lose bets to them. And what quests and merchants give them is theirs, so it can be paid on. A game that minds sets `welcome` to 0 and keeps such rewards small.
 - **The bank keeps every wager and every player for good.** What they replace takes no room for long: after 200,000 commands of 500 players the folder had 18 MB, and never more than 44. Ids are forgotten after a week, old wagers and players never.
 - **Many false players can still be a nuisance.** They can fill a wager, which takes 500 bets, and crowd the place where newcomers begin, which takes 500 bodies. It costs them stakes, and gives them nothing.

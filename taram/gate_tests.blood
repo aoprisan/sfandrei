@@ -1,0 +1,40 @@
+namespace taram.tests
+
+test "a key says whose it is and which number it has, and only a whole one does" {
+    let secret = "s".repeat(64)
+    for turn in [0u64, 1, 7, 18446744073709551615] {
+        let key = taram.key_for(secret, "ana", turn)
+        assert taram.who_has(secret, key) == .Some(taram.Key { who: "ana", turn })
+        assert taram.who_has("t".repeat(64), key) == .None && taram.who_has(secret, "$key.") == .None && taram.who_has(secret, key[0..key.len() - 1].clone()) == .None
+    }
+    // The first one looks as it did before there were numbers, and has only this one form.
+    let first = taram.key_for(secret, "ana", 0).split(".")
+    assert first.len() == 2 && taram.who_has(secret, "ana.0.${first[1]}") == .None && taram.who_has(secret, "ana.1.${first[1]}") == .None
+    let second = taram.key_for(secret, "ana", 1).split(".")
+    assert taram.who_has(secret, "ana.01.${second[2]}") == .None && taram.who_has(secret, "ana.${second[2]}") == .None && taram.who_has(secret, "bob.1.${second[2]}") == .None
+    for nonsense in ["", ".", "..", "ana", "ana.", "ana..", "ana.x.y", "Ana.1.x"] { assert taram.who_has(secret, nonsense) == .None }
+}
+
+test "the gate believes what it heard for a while, and longer only when the bank is silent" {
+    let l = taram.Ledger.new(0)
+    let old = taram.Key { who: "ana", turn: 1 }
+    let new = taram.Key { who: "ana", turn: 2 }
+    assert l.believes(old, 10, false) == .Unsure && l.believes(old, 10, true) == .Unsure
+    l.heard("ana", 1, 10)
+    assert l.believes(old, 11, false) == .Good && l.believes(new, 11, false) == .Unsure
+    l.heard("ana", 2, 20)
+    assert l.believes(old, 21, false) == .Ended && l.believes(new, 21, false) == .Good
+    // An answer from before the change comes after it.
+    l.heard("ana", 1, 15)
+    assert l.believes(old, 21, false) == .Ended && l.believes(new, 21, false) == .Good
+    let later = 20 + taram.BELIEVED
+    assert l.believes(old, later, false) == .Unsure && l.believes(new, later, false) == .Unsure
+    assert l.believes(old, later, true) == .Ended && l.believes(new, later, true) == .Good
+}
+
+test "only so many new keys, and asking whether there may be one more uses up none" {
+    let l = taram.Ledger.new(0)
+    for _i in 0..100 { assert l.may_change("ana", 5) }
+    for _i in 0..taram.KEYS { assert l.may_change("ana", 5); l.changed("ana", 5) }
+    assert !l.may_change("ana", 5) && l.may_change("ben", 5) && l.may_change("ana", 5 + taram.KEY_EVERY)
+}
