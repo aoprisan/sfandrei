@@ -15,9 +15,15 @@ pub struct Receipt { pub id: str, pub state: Fate, pub note: str }
 @derive(Eq, Show, std.Json)
 pub struct Got { pub from: str, pub coins: u64 }
 
+/// Something in the making. What it took is in here until it is ready, so whoever takes it back gets all of it. `since` and `due` are in
+/// nanoseconds since 1970. It goes by the recipe as it was when it began, whatever the game file says later.
+@derive(Eq, Show, std.Json)
+pub struct Work { pub id: str, pub recipe: str, pub times: u64, pub since: i64, pub due: i64, pub takes: Vec<Stack>, pub gives: Vec<Stack>, pub fee: u64 }
+
 /// `claim` is empty until somebody has the name. `made` and `used` count what came into the world and went out of it through this
 /// wallet, so that the audit can tell whether the rest is all there. `welcome` is what its owner got for coming, and nothing if a bank
 /// before 0.14.0 gave it. `turn` is the number of the only key that is good, see `gate.blood`. `got` has the last payments of others. They are no receipts, or somebody could push out those with many payments.
+/// `making` counts `works`, and those that a bank before 0.18.0 began. `wakes` are the letters to itself that are on their way.
 @derive(Eq, Show, std.Json)
 pub struct Wallet {
     pub claim: str = "",
@@ -30,6 +36,8 @@ pub struct Wallet {
     pub welcome: Option<u64> = .None,
     pub got: Vec<Got> = [],
     pub turn: u64 = 0,
+    pub works: Vec<Work> = [],
+    pub wakes: Vec<i64> = [],
 }
 
 /// How much of it may go to other players: what there is beyond the welcome. Otherwise somebody could come under many names and collect it.
@@ -48,6 +56,20 @@ pub fn Wallet.note(mut w: Wallet, id: str, state: Fate, note: str) {
 }
 
 pub fn Wallet.receipt(w: Wallet, id: str) -> Option<Receipt> { if w.receipts.find_index({ r => r.id == id }) is .Some(i) { .Some(w.receipts[i].clone()) } else { .None } }
+
+/// Sees to it that a letter comes no later than the first work is ready.
+///
+/// It is not one letter for each work, because nobody can take a letter back. Somebody who starts something long and stops it, again and
+/// again, would fill the disk with them. This way there is a new one only if it comes before all others, so there are never more than there
+/// are recipes with different times.
+priv fn Wallet.wake(mut w: Wallet, who: str, mut out: Vec<Post>) {
+    let first: Option<i64> = .None
+    for x in w.works { if x.due < (first ?? std.i64.MAX) { first = .Some(x.due) } }
+    let .Some(at) = first else { return }
+    if w.wakes.any({ t => t <= at }) { return }
+    w.wakes.push(at)
+    out.push(Post { to: wallet_of(who), at: .Some(at), letter: .Wake { at } })
+}
 
 /// Whether amounts are ones that we count with.
 priv fn fits(n: u64) -> bool { n > 0 && n <= MOST }
@@ -104,10 +126,25 @@ pub fn Wallet.hear(mut w: Wallet, g: Game, who: str, l: Letter, now: i64, mut ou
             if w.coins < fee || !take(mut w.goods, needs) { w.note(id, .Refused, "you do not have what it takes"); return }
             w.coins -= fee
             w.making += 1
+            w.works.push(Work { id: id.clone(), recipe: recipe.clone(), times: n, since: now, due: now + r.seconds.to_i64() * SECOND, takes: needs, gives: times(r.gives, n), fee })
             w.note(id, .Working, "in the making")
-            if fee > 0 { post(mut out, TREASURY, .Fee { coins: fee }) }
-            for s in needs { add(mut w.used, s.good, s.n) }
-            out.push(Post { to: wallet_of(who), at: .Some(now + r.seconds.to_i64() * SECOND), letter: .Ready { id: id.clone(), gives: times(r.gives, n), takes: needs.clone(), fee } })
+            w.wake(who, mut out)
+        },
+        .Wake { at } => {
+            w.wakes.retain({ t => t != at })
+            // The letter knows best that it is time, whatever the clock says.
+            let time = std.num.max(now, at)
+            while w.works.find_index({ x => x.due <= time }) is .Some(i) { if (try w.works.remove(i)).ok() is .Some(x) { w.finish(who, x, mut out) } else { break } }
+            w.wake(who, mut out)
+        },
+        .Stop { id, order } => {
+            let .Some(i) = w.works.find_index({ x => x.id == order }) else { w.note(id, .Refused, "there is no such work any more"); return }
+            if (try w.works.remove(i)).ok() is .Some(x) {
+                w.gain(x.fee, x.takes)
+                w.making = std.u64.saturating_sub(w.making, 1)
+                w.note(order, .Done, "taken back")
+                w.note(id, .Done, "taken back")
+            }
         },
         // The bank has seen to it that there is somebody with this name.
         .Pay { id, to, coins } => {
@@ -139,6 +176,17 @@ pub fn Wallet.hear(mut w: Wallet, g: Game, who: str, l: Letter, now: i64, mut ou
         // Nobody writes anything else to a wallet.
         _ => (),
     }
+}
+
+/// Only now what it took is gone, and all of it is told at once.
+priv fn Wallet.finish(mut w: Wallet, who: str, x: Work, mut out: Vec<Post>) {
+    if x.fee > 0 { post(mut out, TREASURY, .Fee { coins: x.fee }) }
+    for s in x.takes { add(mut w.used, s.good, s.n) }
+    for s in x.gives { add(mut w.made, s.good, s.n) }
+    w.gain(0, x.gives)
+    w.making = std.u64.saturating_sub(w.making, 1)
+    w.note(x.id, .Done, "it is ready")
+    fact(mut out, .Made { who: who.clone(), id: x.id.clone(), goods: x.gives.clone(), takes: x.takes.clone(), fee: x.fee })
 }
 
 priv fn Wallet.gain(mut w: Wallet, coins: u64, goods: Vec<Stack>) {

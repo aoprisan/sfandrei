@@ -1,5 +1,17 @@
 # Changelog
 
+## Not released yet
+
+**In taram, work that takes time can be seen and taken back.**
+
+**Before you upgrade:** nothing has to be converted, and what a bank of 0.17.0 has in the making is still ready in time. **Do not go back to an earlier version of taram afterwards**: it does not know the new letters.
+
+- **`/me` has `works`**: what is in the making, when it is ready and how long that still is.
+- **`POST /act/stop`** takes one of them back before it is ready, with everything it took and the fee.
+- The fee of a recipe goes to the treasury when the goods are ready, and no longer at the start. Until then the audit counts it, and what the recipe took, as the player's.
+- The meadow has a kiln: 4 wood become 8 planks in an hour, where the saw makes 6 in seconds. Its page shows what is in the making.
+- A check that counted the realm too early waits now, see [`realm.py`](taram/tools/realm.py).
+
 ## 0.17.0, 31 December 2026
 
 **taram's bank is some 1.7 times as fast, and a journal opens again after a rare kind of crash**, both with strigoi 0.8.0.

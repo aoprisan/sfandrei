@@ -20,9 +20,17 @@ const TIDY: u64 = 3600 * skeyti.SECOND
 enum Job { Asked(vircolac.nats.Message), Found(vircolac.nats.Delivery) }
 
 @derive(Eq, Show, std.Json)
-struct Mine { coins: u64, goods: Vec<Stack>, making: u64, receipts: Vec<Receipt>, can_pay: u64 = 0, got: Vec<Got> = [] }
+struct Mine { coins: u64, goods: Vec<Stack>, making: u64, receipts: Vec<Receipt>, can_pay: u64 = 0, got: Vec<Got> = [], works: Vec<Bench> = [] }
 
-fn mine(w: Wallet, g: Game) -> Mine { Mine { coins: w.coins, goods: w.goods.clone(), making: w.making, receipts: w.receipts.clone(), can_pay: w.spare(g), got: w.got.clone() } }
+/// Something in the making. `since` and `due` are in milliseconds since 1970. `left` is how many are left, by the clock of the bank, for a
+/// player whose own clock is wrong.
+@derive(Eq, Show, std.Json)
+struct Bench { id: str, recipe: str, n: u64, since: u64, due: u64, left: u64, gives: Vec<Stack> }
+
+fn millis(t: i64) -> u64 { t.to_u64() / 1_000_000 }
+fn bench(x: Work, now: i64) -> Bench { Bench { id: x.id.clone(), recipe: x.recipe.clone(), n: x.times, since: millis(x.since), due: millis(x.due), left: millis(std.num.max(x.due - now, 0)), gives: x.gives.clone() } }
+
+fn mine(w: Wallet, g: Game, now: i64) -> Mine { Mine { coins: w.coins, goods: w.goods.clone(), making: w.making, receipts: w.receipts.clone(), can_pay: w.spare(g), got: w.got.clone(), works: [bench(x, now) for x in w.works] } }
 
 @derive(Eq, Show, std.Json)
 struct Purse { name: str, granted: u64, coins: u64 }
@@ -71,6 +79,8 @@ fn Vault.answer(mut v: Vault, a: Ask) -> Reply needs { std.sys.Fs, std.sys.Clock
             if command.act == "cancel" {
                 if !v.game.has_good(command.good) { return no(404, "there is no such good") }
                 if !v.market(command.good)?.has(who, command.order) { return no(409, "there is no such offer any more") }
+            } else if command.act == "stop" {
+                if !w.works.any({ x => x.id == command.order }) { return no(409, "there is no such work any more") }
             } else if w.receipts.len() >= RECEIPTS && !w.receipts.any({ r => r.state != .Working }) { return no(409, "too much of yours is open: take something back first") }
             let letter = match command.letter(v.game, v.wagers) { .Ok(l) => l.clone(), .Err(why) => return why.clone() }
             // Before the letter, or it would make a wallet for nobody.
@@ -81,7 +91,7 @@ fn Vault.answer(mut v: Vault, a: Ask) -> Reply needs { std.sys.Fs, std.sys.Clock
             v.say(wallet_of(who), "c:${command.id}", letter)?
             v.outcome(who, command.id)?
         },
-        .Me { who, turn } => match v.wallet(who)? { .Some(w) => spent(w, turn) ?? yes(200, mine(w, v.game)), .None => no(404, "join first") },
+        .Me { who, turn } => match v.wallet(who)? { .Some(w) => spent(w, turn) ?? yes(200, mine(w, v.game, now)), .None => no(404, "join first") },
         .Market { good } => if v.game.has_good(good) { yes(200, board(good, v.market(good)?)) } else { no(404, "there is no such good") },
         .Wagers => {
             let all: Vec<Slip> = []
@@ -115,7 +125,7 @@ fn Vault.answer(mut v: Vault, a: Ask) -> Reply needs { std.sys.Fs, std.sys.Clock
                 if !b.can(gift.who, gift.id, gift.coins) { return no(409, "the budget has only ${b.coins} coins left") }
             }
             v.gift(gift, "g")?
-            yes(200, mine(v.wallet(gift.who)? ?? Wallet {}, v.game))
+            yes(200, mine(v.wallet(gift.who)? ?? Wallet {}, v.game, now))
         },
         .Fund { name, total } => {
             if !is_name(name) || total == 0 || total > MOST_SUPPLY { return no(400, "a budget has a name in small letters, and some coins") }

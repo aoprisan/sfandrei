@@ -311,6 +311,38 @@ def a_day():
         return "gathered, sawed, sold to another player at the seller's price, and the audit is right"
 
 
+def works():
+    """Something that takes an hour, through the deaths of the bank, until its owner takes it back."""
+    with Realm("works", "bank", "world", "gate") as r:
+        ana = Player(r, "ana")
+        r.rich("ana", wood=12)
+        before = ana.me()
+        for n in (1, 2): assert ana.act("make", recipe="kiln", n=n)[0] == 202
+        def there():
+            me = ana.me()
+            assert [(x["recipe"], x["n"], x["gives"], x["due"] - x["since"]) for x in me["works"]] == [("kiln", n, [{"good": "plank", "n": 8 * n}], 3_600_000) for n in (1, 2)], me
+            assert me["making"] == 2 and me["coins"] == before["coins"] - 6 and sorted_goods(me) == [] and all(3_480_000 < x.pop("left") <= 3_600_000 for x in me["works"]), me
+            return me["works"]
+        first = there()
+        r.audit()
+        r.kill_son("bank")
+        assert there() == first
+        # A yes, and at once the end. The next bank has to know both: that it is stopped, and that all of it came back.
+        assert ana.act("stop", order=first[1]["id"])[0] == 200
+        r.kill_son("bank")
+        me = ana.me()
+        assert [x["id"] for x in me["works"]] == [first[0]["id"]] and ana.goods() == {"wood": 8} and me["coins"] == before["coins"] - 2, me
+        assert ana.act("stop", order=first[1]["id"])[0] == 409 and ana.act("stop", order="never")[0] == 409
+        assert ana.sure("/act/stop", ana.done[-3][1], ana.key)[0] == 200
+        assert ana.act("make", recipe="saw", n=1)[0] == 202
+        r.until(lambda: ana.goods() == {"wood": 6, "plank": 3}, "the saw, which is ready before the kiln")
+        assert ana.act("stop", order=first[0]["id"])[0] == 200
+        me = ana.me()
+        assert ana.goods() == {"wood": 10, "plank": 3} and me["coins"] == before["coins"] - 1 and me["works"] == [] and me["making"] == 0, me
+        r.audit()
+        return "an hour of work was there after each death of the bank, and what was taken back came back whole and once"
+
+
 def accounts():
     """Every account tries everything. What it may is written down here a second time, so that a slip in nats.conf does not pass."""
     gift = lambda budget, *goods: {"Give": {"gift": {"who": "ana", "id": f"try-{budget}", "coins": 1, "goods": list(goods), "budget": budget}}}
@@ -523,12 +555,14 @@ def idle(r, p, dice, stop, pause=0):
     while not stop.wait(pause):
         good = dice.choice(["wood", "plank", "stone"])
         if dice.random() < 0.01: p.new_key()
-        match dice.randrange(9):
+        match dice.randrange(10):
             case 0: p.act("walk", x=dice.randrange(128), y=dice.randrange(96))
             case 1 | 2: p.act("gather", x=52, y=46, n=dice.randrange(1, 6))
             case 3 | 4: p.act("buy", good=good, n=dice.randrange(1, 20), price=dice.randrange(1, 12))
             case 5: p.act("sell", good=good, n=dice.randrange(1, 20), price=dice.randrange(1, 12))
-            case 6: p.act("make", recipe="saw", n=dice.randrange(1, 4))
+            case 6: p.act("make", recipe=dice.choice(["saw", "kiln"]), n=dice.randrange(1, 4))
+            case 9:
+                if works := p.me()["works"]: p.act("stop", order=dice.choice(works)["id"])
             case 8: p.act("pay", to=f"p{dice.randrange(24)}", coins=dice.randrange(1, 60))
             case 7:
                 open_ones = [w for w in p.sure("/wagers", None, None)[1] if w["stage"] == "Open"]
@@ -561,7 +595,7 @@ def killed():
         again = once_more(r, crowd)
         n = sum(len(p.done) for p in crowd)
         kinds = {a for p in crowd for a, _, c, _ in p.done if c < 300}
-        assert kinds >= {"walk", "gather", "buy", "sell", "make", "bet", "pay"}, kinds
+        assert kinds >= {"walk", "gather", "buy", "sell", "make", "stop", "bet", "pay"}, kinds
         story += quest_book(r, crowd) + price_book(r)
         return f"{len(dead)} deaths ({', '.join(f'{dead.count(x)} {x}' for x in sorted(set(dead)))}), {n} commands of {len(crowd)} players, {again} of them sent again: not a coin and not a plank too many or too few. {story}"
 
@@ -753,7 +787,10 @@ def found_waiting(r):
 
 
 def quiet(r, crowd):
-    """Waits until nothing is being made and nothing is in the stream."""
+    """Waits until nothing is being made and nothing is in the stream. Nobody waits an hour for the kiln, so that is taken back."""
+    for p in crowd:
+        for x in p.me()["works"]:
+            if x["recipe"] == "kiln": p.act("stop", order=x["id"])
     r.until(lambda: all(p.me()["making"] == 0 for p in crowd), "the saw")
     # What a bank held when it died comes to the next one only after 10 s, and may be for somebody who is not in the crowd.
     r.until(lambda: found_waiting(r) == 0, "the finds in the stream", 60)
@@ -1357,7 +1394,7 @@ def backups():
         return f"a backup of {size['files']} files took the bank {size['ms']} ms while 12 players went on, and later the whole realm went back to it: {news[-1]['n'] - first + 1} facts were forgotten, ana had the {want} stones of that moment, and quests and prices counted on"
 
 
-ALL = (a_day, accounts, places, sights, budgets, quests, prices, payments, outsiders, strangers, keys, killed, answered, hangs, late_gifts, borders, races, void, backups)
+ALL = (a_day, works, accounts, places, sights, budgets, quests, prices, payments, outsiders, strangers, keys, killed, answered, hangs, late_gifts, borders, races, void, backups)
 
 if __name__ == "__main__":
     subprocess.run(["blood", "build", "taram.main", "-o", PROGRAM], cwd=HERE, check=True, stdout=subprocess.DEVNULL)

@@ -22,6 +22,15 @@ An open offer has its value in the book. That costs a player some freedom, and i
 
 Bets are a pool. Fixed odds would need somebody who takes the risk, and a bank that can go broke. Betting is closed by the clock of the bank, not by the program that runs the event, and a result before that is refused. The first result counts.
 
+## Work that takes time
+
+What a recipe takes stays in the wallet until the goods are ready, in a list of its own, and only then the fee goes to the treasury. So whoever takes something back gets all of it, like an offer from the book, and the treasury never has to give anything back, which it could not if it were empty. All that a finished work changed is told in one fact.
+
+- Before 0.18.0 the goods were in a letter that the wallet had sent to itself for later. Nobody can take a letter back, and nobody could see what was in it.
+- **A wallet has one letter to itself, for what is ready first**, and not one for each work. With one for each, a script that starts something long and stops it again would leave a letter on the disk each time, for up to a week. A new one goes out only if it comes before all others.
+- Stopping costs nothing. A game that wants to keep the fee would need a rule for it, and no game has asked. Meanwhile one of 8 benches is taken, which is what a long work costs besides.
+- Nobody is told when something is ready but the programs that read the news. A player asks `/me`.
+
 ## The news
 
 A program that is told of a sale after the bank has written it down can miss it: the bank may die in between. One that is told before may hear of something that never happened. So a fact is a letter to the actor `news`, in the same write as the change. That actor publishes, waits until the stream has it, and only then is the letter over. If it dies in between, the same letter goes out again with the same numbers.

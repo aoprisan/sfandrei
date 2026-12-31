@@ -8,7 +8,7 @@ fn small_game() -> Game {
     Game {
         name: "test", land: Land { wide: 2, high: 2, size: 8 }, home_x: 1, home_y: 1, speed: 4000,
         goods: ["wood", "plank"], patches: [],
-        recipes: [Recipe { name: "saw", takes: [Stack { good: "wood", n: 2 }], gives: [Stack { good: "plank", n: 3 }], fee: 1, seconds: 3 }],
+        recipes: [Recipe { name: "saw", takes: [Stack { good: "wood", n: 2 }], gives: [Stack { good: "plank", n: 3 }], fee: 1, seconds: 3 }, Recipe { name: "kiln", takes: [Stack { good: "wood", n: 4 }], gives: [Stack { good: "plank", n: 8 }], fee: 2, seconds: 3600 }],
         supply: 100_000, welcome: 1000, rake: 500,
     }
 }
@@ -52,9 +52,19 @@ fn Paper.order(mut p: Paper, who: str, id: str, side: Side, n: u64, price: u64) 
 fn Paper.race(mut p: Paper) { p.tell("w.r", .Open { title: "race", picks: [Pick { name: "a" }, Pick { name: "b" }], closes: 10 * SECOND, due: 20 * SECOND }) }
 fn Paper.bet(mut p: Paper, who: str, id: str, pick: u64, stake: u64) { p.tell(wallet_of(who), .Bet { id: id.clone(), wager: "r", pick, stake }) }
 
+/// Whether nothing is late, and a letter is on its way in time for whatever is in the making.
+fn on_time(p: Paper) -> bool {
+    for (who, w) in p.wallets.entries() {
+        if w.making != w.works.len() || w.works.len() > BENCHES || w.wakes.len() > 2 { return false }
+        for x in w.works { if x.due <= p.now || !w.wakes.any({ t => t <= x.due }) { return false } }
+        for t in w.wakes { if p.mail.filter({ m => m.to == wallet_of(who) && m.at == .Some(t) }).len() != 1 { return false } }
+    }
+    true
+}
+
 fn check_audit(p: Paper) { let a = p.audit(); assert a.wrong == [] && book_agrees(p) }
 
-/// Whether the news alone tells how many coins are out and how many goods there are. What is in the making is told when it is ready.
+/// Whether the news alone tells how many coins are out and how many goods there are.
 fn book_agrees(p: Paper) -> bool {
     let b = Book {}
     for x in (Press {}).number(0, p.facts) { let _new = b.hear(x) }
@@ -63,7 +73,6 @@ fn book_agrees(p: Paper) -> bool {
         let net = r.came.to_i64() - r.went.to_i64()
         if r.good == "" { coins += net } else if r.good == "wood" { wood += net } else { plank += net }
     } }
-    for m in p.mail { if m.letter is .Ready { takes, fee, .. } { coins -= fee.to_i64(); wood -= count(takes, "wood").to_i64() } }
     let a = p.audit()
     b.missed == 0 && coins == a.held.to_i64() && wood == count(a.goods, "wood").to_i64() && plank == count(a.goods, "plank").to_i64()
 }
@@ -142,6 +151,69 @@ test "making takes at once and gives later" {
     check_audit(p)
 }
 
+test "each work is ready at its own time, and none before it" {
+    let p = paper()
+    p.join("ana"); p.tell("p.ana", .Found { good: "wood", n: 8 })
+    p.tell("p.ana", .Make { id: "k", recipe: "kiln", times: 1 }); p.tell("p.ana", .Make { id: "m", recipe: "saw", times: 1 })
+    p.now = 2 * SECOND; p.tell("p.ana", .Make { id: "n", recipe: "saw", times: 1 })
+    for (now, ready) in [(2i64, 0u64), (3, 1), (4, 1), (5, 2), (3599, 2), (3600, 3)] {
+        p.now = now * SECOND; p.deliver()
+        assert p.wallet("ana").receipts.filter({ r => r.state == .Done }).len() == ready && on_time(p)
+        check_audit(p)
+    }
+}
+
+test "what is taken back comes back whole, and only until it is ready" {
+    let p = paper()
+    p.join("ana"); p.tell("p.ana", .Found { good: "wood", n: 12 })
+    let before = p.wallet("ana")
+    p.tell("p.ana", .Make { id: "k", recipe: "kiln", times: 2 }); p.tell("p.ana", .Make { id: "m", recipe: "saw", times: 2 })
+    assert p.wallet("ana").coins == 994 && p.wallet("ana").goods == [] && p.treasury.coins == 99_000 && on_time(p)
+    check_audit(p)
+    p.tell("p.ana", .Stop { id: "s", order: "k" }); p.tell("p.ana", .Stop { id: "t", order: "k" })
+    assert p.how("ana", "k") == .Done && p.how("ana", "s") == .Done && p.how("ana", "t") == .Refused
+    p.now = 3 * SECOND; p.deliver()
+    p.tell("p.ana", .Stop { id: "u", order: "m" })
+    assert p.how("ana", "u") == .Refused && count(p.wallet("ana").goods, "plank") == 6 && count(p.wallet("ana").goods, "wood") == 8
+    assert p.wallet("ana").coins == before.coins - 2 && p.treasury.coins == 99_002
+    p.now = 9999 * SECOND; p.deliver()
+    assert count(p.wallet("ana").goods, "plank") == 6 && p.wallet("ana").making == 0 && p.mail == []
+    check_audit(p)
+}
+
+test "starting and stopping without end leaves one letter, and the next work is ready in time" {
+    let p = paper()
+    p.join("ana"); p.tell("p.ana", .Found { good: "wood", n: 4 })
+    for i in 0..500u64 {
+        p.now = i.to_i64() * SECOND
+        p.tell("p.ana", .Make { id: "k$i", recipe: "kiln", times: 1 })
+        if i < 499 { p.tell("p.ana", .Stop { id: "s$i", order: "k$i" }) }
+        assert p.mail.len() == 1 && p.wallet("ana").wakes.len() == 1
+    }
+    // The letter of the first comes, finds nothing ready and sends the next.
+    p.now = 3600 * SECOND; p.deliver()
+    assert p.how("ana", "k499") == .Working && on_time(p)
+    p.now = (3600 + 499) * SECOND; p.deliver()
+    assert p.how("ana", "k499") == .Done && count(p.wallet("ana").goods, "plank") == 8 && p.mail == []
+    check_audit(p)
+}
+
+test "what a bank before began is ready too, and once" {
+    let p = paper()
+    p.join("ana"); p.tell("p.ana", .Found { good: "wood", n: 6 })
+    // As 0.17.0 left it: goods and fee are gone, and the letter has the planks.
+    let w = p.wallet("ana")
+    assert take(mut w.goods, [Stack { good: "wood", n: 2 }])
+    add(mut w.used, "wood", 2); w.coins -= 1; w.making = 1; w.note("old", .Working, "in the making")
+    p.wallets.insert("ana", w); p.treasury.coins += 1
+    p.mail.push(Post { to: "p.ana", at: .Some(5 * SECOND), letter: .Ready { id: "old", gives: [Stack { good: "plank", n: 3 }], takes: [Stack { good: "wood", n: 2 }], fee: 1 } })
+    p.tell("p.ana", .Make { id: "new", recipe: "saw", times: 1 })
+    assert p.wallet("ana").making == 2
+    p.now = 5 * SECOND; p.deliver()
+    assert p.how("ana", "old") == .Done && p.how("ana", "new") == .Done && count(p.wallet("ana").goods, "plank") == 6 && p.wallet("ana").making == 0
+    check_audit(p)
+}
+
 test "a program charges all of it or nothing" {
     let p = paper()
     p.join("ana"); p.tell("p.ana", .Found { good: "wood", n: 2 })
@@ -209,12 +281,13 @@ test "whatever comes in whatever order, nothing is lost or made up" {
             let price = if t.uint_span(0, 9) == 0 { edge[t.uint_span(0, 4)] } else { t.uint_span(1, 12) }
             let side: Side = if t.draw<bool>() { .Buy } else { .Sell }
             let thing = if t.uint_span(0, 3) == 0 { "plank" } else { "wood" }
-            match t.uint_span(0, 15) {
+            match t.uint_span(0, 17) {
                 0 => p.join(who),
                 1 | 2 => p.tell(to, .Found { good: thing, n }),
                 3 | 4 | 5 => p.tell(to, .Order { id, side, good: thing, n, price }),
                 6 => p.tell(to, .Cancel { id, good: thing, order: "i${t.uint_span(0, 40)}" }),
-                7 => p.tell(to, .Make { id, recipe: "saw", times: n }),
+                7 => p.tell(to, .Make { id, recipe: if t.draw<bool>() { "saw" } else { "kiln" }, times: n }),
+                16 | 17 => p.tell(to, .Stop { id, order: "i${t.uint_span(0, 40)}" }),
                 8 => p.tell(to, .Charge { id, coins: price, goods: [Stack { good: thing, n }] }),
                 9 => p.race(),
                 12 => p.tell(TREASURY, .Grant { budget: "q", coins: n }),
@@ -226,9 +299,9 @@ test "whatever comes in whatever order, nothing is lost or made up" {
                     if after.coins < before && after.coins < (after.welcome ?? 1000) { good = false }
                 },
                 10 => p.bet(who, id, t.uint_span(0, 2), n),
-                _ => { p.now += t.uint_span(0, 8).to_i64() * SECOND; p.tell("w.r", .Result { winner: t.uint_span(0, 2) }) },
+                _ => { p.now += (if t.uint_span(0, 9) == 0 { 3600 } else { t.uint_span(0, 8) }).to_i64() * SECOND; p.tell("w.r", .Result { winner: t.uint_span(0, 2) }) },
             }
-            if !p.audit().ok || !book_agrees(p) { good = false }
+            if !p.audit().ok || !book_agrees(p) || !on_time(p) { good = false }
         }
         good
     }
