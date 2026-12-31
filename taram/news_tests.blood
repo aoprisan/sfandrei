@@ -12,7 +12,8 @@ test "what happened is told, and nothing that did not happen" {
     p.order("ben", "b", .Buy, 2, 9)
     p.tell("p.ana", .Charge { id: "k", coins: 5000, goods: [] })
     assert p.facts == [
-        Fact.Joined { who: "ana" }, .Joined { who: "ben" }, .Found { who: "ana", good: "wood", n: 5 }, .Given { who: "ana", good: "plank", n: 1 },
+        Fact.Joined { who: "ana" }, .Welcomed { who: "ana", coins: 1000 }, .Joined { who: "ben" }, .Welcomed { who: "ben", coins: 1000 },
+        .Found { who: "ana", good: "wood", n: 5 }, .Given { who: "ana", good: "plank", n: 1 },
         .Sold { good: "wood", n: 2, price: 7, seller: "ana", buyer: "ben" },
     ]
 }
@@ -24,10 +25,10 @@ test "a wager tells who came in, and who got what" {
     p.now = 10 * SECOND
     p.bet("ben", "late", 0, 1)
     p.tell("w.r", .Result { winner: 0 }); p.tell("w.r", .Result { winner: 1 })
-    let last = p.facts.slice(2, p.facts.len())
+    let last = p.facts.slice(4, p.facts.len())
     assert last == [
         Fact.Opened { wager: "r", title: "race" }, .Staked { who: "ana", wager: "r", pick: 0, stake: 100 }, .Staked { who: "ben", wager: "r", pick: 1, stake: 100 },
-        .Ended { wager: "r", winner: .Some(0) }, .Won { who: "ana", wager: "r", coins: 195 },
+        .Ended { wager: "r", winner: .Some(0), kept: 5 }, .Won { who: "ana", wager: "r", coins: 195 },
     ]
 }
 

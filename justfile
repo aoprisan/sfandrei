@@ -16,7 +16,10 @@ check:
 test *args:
     blood test {{args}}
 
-ci: fetch check test
+lint:
+    blood lint
+
+ci: fetch check test lint
 
 # One night with everything that can go wrong; needs openssl, mosquitto, its clients and nats-server
 night:

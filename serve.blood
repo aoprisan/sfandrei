@@ -122,7 +122,7 @@ layer App(files: Files, port: u16, secret: str, oracle: Oracle): http.App needs 
             let .Some(day) = ahead(model, sites[w.site], next.weekday, w, oracle.battery) else { return refuse(409, "there is no forecast yet") }
             return dressed(http.Response.json(200, day), "application/json")
         }
-        let wish = std.json.decode_bytes<Wish>(req.body_bytes()) catch { _ => return refuse(400, "that is no answer") }
+        let wish = std.json.decode_bytes<Wish>(req.body_bytes()) catch { std.json.Bad { .. } => return refuse(400, "that is no answer") }
         match Glass.wish(wish, now()) {
             .Ok(_) => dressed(http.Response.text(202, "{}"), "application/json"),
             .Err(why) => refuse(409, why),
@@ -149,7 +149,10 @@ priv fn overhear(server: Server, login: Login, names: Vec<str>)
         for leaf in ["load", "temperature", "cloud"] { all.push(skeyti.Subscription { filter: topic_of(n, leaf), qos: 0 }) }
         for leaf in ["forecast", "activation", "need", "why", "approval", "verdict", "reservation", "discharge", "battery", "chronicle", "ledger", "restart"] { all.push(skeyti.Subscription { filter: topic_of(n, leaf), qos: 1 }) }
     }
-    let w = Wire.overhear(server, "panel", login, move all) catch { _ => { complain("panel", "cannot start"); Glass.stop(); return } }
+    let w = Wire.overhear(server, "panel", login, move all) catch {
+        NoWire { why } => { complain("panel", "cannot start: $why"); Glass.stop(); return },
+        std.os.Errno { .. } => { complain("panel", "cannot start: no random numbers"); Glass.stop(); return },
+    }
     while !Glass.is_over() && !w.is_stopped() {
         w.turn()
         Glass.online(w.is_online(), now())
@@ -260,8 +263,11 @@ pub fn panel(args: Vec<str>, signals: std.sys.SignalWatcher) -> u8
         Files { html: std.sys.Fs.read_text("$dir/index.html")?, css: std.sys.Fs.read_text("$dir/app.css")?, js: std.sys.Fs.read_text("$dir/app.js")?, common: std.sys.Fs.read_text("$dir/common.js")?,
             flow_html: std.sys.Fs.read_text("$dir/flow.html")?, flow_css: std.sys.Fs.read_text("$dir/flow.css")?, flow_js: std.sys.Fs.read_text("$dir/flow.js")?,
             whatif_html: std.sys.Fs.read_text("$dir/whatif.html")?, whatif_css: std.sys.Fs.read_text("$dir/whatif.css")?, whatif_js: std.sys.Fs.read_text("$dir/whatif.js")? }
-    } catch { _ => { complain("panel", "cannot read the page in the folder $dir. UI names another one"); return 2 } }
-    let secret = std.enc.hex_str(std.sys.Random.bytes(16) catch { _ => { complain("panel", "no random numbers"); return FAILED } })
+    } catch {
+        std.sys.IoError { kind, path } => { complain("panel", "cannot read the page: $path: ${kind.message()}. UI names another folder"); return 2 },
+        std.Malformed { .. } => { complain("panel", "a file of the page in the folder $dir is no text. UI names another folder"); return 2 },
+    }
+    let secret = std.enc.hex_str(std.sys.Random.bytes(16) catch { e => { complain("panel", "no random numbers: $e"); return FAILED } })
     let listener = http.listen(port) catch { std.sys.IoError { kind, .. } => { complain("panel", "port $port: ${kind.message()}"); return FAILED } }
     defer std.sys.Net.close(move listener) ?? ()
     let login = Login.read()
@@ -274,7 +280,7 @@ pub fn panel(args: Vec<str>, signals: std.sys.SignalWatcher) -> u8
             provide { App(files, port, secret, Oracle { model: move model, battery, ahead: hours_ahead }) } {
                 http.serve_on_signals(listener, signals, http.ServeOptions { drain_ms: 500, tick_ms: .Some(200) }, { _ => if Glass.is_over() { .Stop } else { .Continue } }) catch {
                     std.sys.IoError { kind, .. } => { complain("panel", kind.message()); code = FAILED },
-                    _ => { code = FAILED },
+                    e => { complain("panel", "$e"); code = FAILED },
                 }
             }
             if Glass.is_over() { code = FAILED }

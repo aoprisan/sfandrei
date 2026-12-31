@@ -92,8 +92,8 @@ The first commands cost less than 5 KB each, and from about 25,000 on each adds 
 - Either way it takes a release of strigoi. A long run joins `tools/load.py`, and the README of taram gets the true numbers.
 - *Done when* 200,000 commands leave less than 200 MB, the storm of step 2 passes with its limit on, and the audit is right after each death.
 
-**5. Small repairs**, at any time and each on its own
-- `blood lint` for the root package in `just ci` and in CI, after the 33 warnings are fixed or allowed one by one.
+**5. Small repairs**, at any time and each on its own. *Done on 31 December.*
+- `blood lint` for the root package in `just ci` and in CI, after the 33 warnings are fixed or allowed one by one. All are fixed. One of them hid a fault: a state that the MQTT server never takes, such as one that is too large, held up all others for good.
 - vircolac 0.16.5 in both applications. It waits before it asks a server again that refuses, which matters when NATS restarts.
 
 ## Next, in taram
@@ -105,7 +105,7 @@ fehu, a game economy server in Rust, has solved several of the things that taram
 | **6** | **Accounts for programs.** *Done on 31 December.* Before, whoever reached NATS was master of the realm | Scopes for each service | The merchant cannot fund itself or name a race's winner, and `realm` tries it. Requests to the bank shared one subject, so that was split first. Programs can still read each other's answers |
 | **7** | **Keys that can be changed and taken away**, one by one, without making all claims void. *Done on 31 December*, with a number in each key and no digests: see [`DESIGN.md`](taram/DESIGN.md#who-is-who) | fehu cannot rotate a player's key either, so that part is new | A stolen key is dead after one call, and its owner keeps name and coins |
 | **8** | **Find where the bank's time goes**, and only then set a goal. *Done on 31 December, see below* | See below | A profile says what a command spends its time on, and this file has a number to aim at, or the reason why there is none |
-| **9** | **What came in and went out each day**, by reason | Its research puts it next, too | A file or an endpoint with a row for each day and reason, made from the news |
+| **9** | **What came in and went out each day**, by reason. *Done on 31 December*: `taram book`, see its [README](taram/README.md) | Its research puts it next, too | A file or an endpoint with a row for each day and reason, made from the news |
 
 6 and 7 come before anybody opens a gate to strangers.
 

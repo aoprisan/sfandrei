@@ -81,6 +81,9 @@ Unlike a diary it is no actor on disk. Everything in it can be made again from t
 - **Its place is on its own disk and not with the server.** A consumer that remembers would have to be told only after each write. Here each life has a consumer of its own, which the server forgets, and a fact is confirmed at once. There is still only one on its way at a time, or the first and the last price of a bar could change places after a reconnect.
 - When the stream is gone, it writes before it ends. The first version did not, and the check with a deleted stream found it: a second of sales was gone for good.
 - An old number with a new time can only come from another bank. Without that check it would take everything from a new bank for repeats, and stand still without a word.
+- **The book is in the same program**, because it needs the same things: all facts once and in order, whole files, a bookmark. It is one more file, written before the bookmark, with the number of the last fact in it. If that file is not there, all news is read again, and the bars leave out what they have.
+- For the book the news had to say more: what a welcome was, what a recipe took, and what the treasury kept of a wager. The last two are in facts that were there already, because each new letter would cost the bank a write. So what a recipe takes is told when its goods are ready and not when it begins.
+- The book can say what it has missed, because it hears all facts and their numbers have no gap. A book that could be wrong without a word would be worth little.
 - What is kept is counted in bars and not in time. So a clock that jumps ahead pushes out one bar, and not a whole year.
 
 ## The map

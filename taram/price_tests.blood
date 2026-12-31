@@ -56,6 +56,22 @@ fn slow_bars(all: Vec<News>, good: str, s: Span) -> Vec<Bar> {
     out
 }
 
+/// The book, made the slow way: one row after the other, and then all that belong together.
+fn slow_total(all: Vec<News>, at: u64, good: str, why: str) -> (u64, u64) {
+    let (came, went) = (0u64, 0u64)
+    for x in all { if x.at >= at && x.at < at + 86_400_000 { for r in x.fact.rows() { if r.good == good && r.why == why { came += r.came; went += r.went } } } }
+    (came, went)
+}
+
+fn same_book(b: Book, all: Vec<News>) -> bool {
+    let rows: u64 = 0
+    for d in b.days { for r in d.rows { rows += 1; if slow_total(all, d.at, r.good, r.why) != (r.came, r.went) { return false } } }
+    // Each day and reason only once, and none left out.
+    let seen: Vec<str> = []
+    for x in all { for r in x.fact.rows() { let key = "${x.at / 86_400_000} ${r.good} ${r.why}"; if !seen.any({ s => s == key }) { seen.push(key) } } }
+    b.missed == 0 && b.heard == all.len() && rows == seen.len()
+}
+
 fn has_all(a: Annals, all: Vec<News>) -> bool {
     for i in 0..2u64 { for s in SPANS { if a.charts[i].bars(s) != slow_bars(all, if i == 0 { "wood" } else { "plank" }, s) { return false } } }
     true
@@ -66,13 +82,18 @@ fn lives(mut t: std.Tape) -> bool needs { std.sys.Env, std.sys.Fs, std.test.Asse
     let all: Vec<News> = []
     let at = NOON
     for n in 1..t.uint_span(2, 60) {
-        at += t.uint_span(0, 2_000_000)
-        all.push(sold_at(n, at, if t.draw<bool>() { "wood" } else { "plank" }, t.uint_span(1, 9), t.uint_span(1, 9)))
+        at += t.uint_span(0, 5_000_000)
+        let k = t.uint_span(1, 9)
+        all.push(match t.uint_span(0, 4) {
+            0 => News { n, at, fact: .Welcomed { who: "ana", coins: k } },
+            1 => News { n, at, fact: .Made { who: "ana", id: "m", goods: [Stack { good: "plank", n: k }], takes: [Stack { good: "wood", n: 2 }], fee: 1 } },
+            _ => sold_at(n, at, if t.draw<bool>() { "wood" } else { "plank" }, k, t.uint_span(1, 9)),
+        })
     }
     let dir = std.test.TempDir.new() catch { std.sys.IoError { .. } => return false }
     defer std.test.TempDir.close_quiet(move dir)
     let path = "${dir.path()}/prices"
-    let names = ["bookmark", "good.wood", "good.plank"]
+    let names = ["bookmark", "good.wood", "good.plank", "book"]
     try {
         for _life in 0..4u64 {
             let a = Annals.open(path, ["wood", "plank"])?
@@ -84,9 +105,9 @@ fn lives(mut t: std.Tape) -> bool needs { std.sys.Env, std.sys.Fs, std.test.Asse
                 let old: Vec<Option<Vec<u8>>> = []
                 for f in names { old.push((try std.sys.Fs.read("$path/$f.json")).ok()) }
                 a.save({ => () })?
-                // It died on the way: without the bookmark, and perhaps without the last good.
+                // It died on the way: without the bookmark, and perhaps without the book and the last good.
                 if t.uint_span(0, 3) == 0 {
-                    for k in 0..t.uint_span(1, 3) { if old[k * 2 % 3] is .Some(raw) { std.sys.Fs.write("$path/${names[k * 2 % 3]}.json", raw)? } }
+                    for k in 0..t.uint_span(1, 3) { if old[[0u64, 3, 2][k]] is .Some(raw) { std.sys.Fs.write("$path/${names[[0u64, 3, 2][k]]}.json", raw)? } }
                     break
                 }
             }
@@ -94,7 +115,7 @@ fn lives(mut t: std.Tape) -> bool needs { std.sys.Env, std.sys.Fs, std.test.Asse
         let a = Annals.open(path, ["wood", "plank"])?
         defer Annals.close(move a)
         for i in a.mark.heard..all.len() { a.hear(all[i], all[i].at)? }
-        has_all(a, all)
+        has_all(a, all) && same_book(a.book, all)
     } catch { std.sys.IoError { .. } => false, l => { std.test.fail_msg(l.words()); false } }
 }
 

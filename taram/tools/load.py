@@ -139,7 +139,7 @@ def main(seconds, players):
         r.until(lambda: "prices: open" in r.log("prices") and unread(), "the prices")
         begin, first = time.perf_counter(), unread()
         while (last := unread()) and time.perf_counter() - begin < seconds: time.sleep(0.02)
-        print(f" the prices read {(first - last) / (time.perf_counter() - begin):.0f} sales a second, with {last} of them left")
+        print(f" the prices read {(first - last) / (time.perf_counter() - begin):.0f} facts a second, with {last} of them left")
         assert r.log("bank").count(": open") == 1, "the bank died"
         r.audit()
 

@@ -1,7 +1,7 @@
 /// Counts everything of value. If no letter is on its way, nothing may be missing or too much. Pure.
 namespace taram
 
-pub struct Count { coins: u64 = 0, supply: u64 = 0, goods: Vec<Stack> = [], made: Vec<Stack> = [], used: Vec<Stack> = [] }
+pub struct Count { coins: u64 = 0, idle: u64 = 0, supply: u64 = 0, goods: Vec<Stack> = [], made: Vec<Stack> = [], used: Vec<Stack> = [] }
 
 pub fn Count.wallet(mut c: Count, w: Wallet) {
     c.coins += w.coins
@@ -14,11 +14,12 @@ pub fn Count.market(mut c: Count, good: str, m: Market) {
     for o in m.asks { add(mut c.goods, good, o.n) }
 }
 pub fn Count.wager(mut c: Count, w: Wager) { for s in w.stakes { c.coins += s.stake } }
-pub fn Count.budget(mut c: Count, b: Budget) { c.coins += b.coins }
-pub fn Count.treasury(mut c: Count, t: Treasury) { c.coins += t.coins; c.supply = t.supply }
+pub fn Count.budget(mut c: Count, b: Budget) { c.coins += b.coins; c.idle += b.coins }
+pub fn Count.treasury(mut c: Count, t: Treasury) { c.coins += t.coins; c.idle += t.coins; c.supply = t.supply }
 
+/// `held` are the coins that are neither in the treasury nor in a budget.
 @derive(Eq, Show, std.Json)
-pub struct Audit { pub ok: bool, pub supply: u64, pub coins: u64, pub goods: Vec<Stack>, pub wrong: Vec<str> }
+pub struct Audit { pub ok: bool, pub supply: u64, pub coins: u64, pub held: u64, pub goods: Vec<Stack>, pub wrong: Vec<str> }
 
 pub fn Count.verdict(c: Count) -> Audit {
     let wrong: Vec<str> = []
@@ -31,5 +32,5 @@ pub fn Count.verdict(c: Count) -> Audit {
         let (here, made, used) = (count(c.goods, good), count(c.made, good), count(c.used, good))
         if here + used != made { wrong.push("$here $good, and not $made made less $used used") }
     }
-    Audit { ok: wrong.is_empty(), supply: c.supply, coins: c.coins, goods: c.goods.clone(), wrong }
+    Audit { ok: wrong.is_empty(), supply: c.supply, coins: c.coins, held: c.coins - c.idle, goods: c.goods.clone(), wrong }
 }

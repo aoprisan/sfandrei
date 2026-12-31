@@ -72,12 +72,12 @@ pub fn Wallet.hear(mut w: Wallet, g: Game, who: str, l: Letter, now: i64, mut ou
         },
         .Told { id, state, note, coins, goods } => { w.gain(coins, goods); w.note(id, state, note) },
         .Settled { ids, note, coins } => { w.gain(coins, []); for id in ids { w.note(id, .Done, note) } },
-        .Ready { id, gives } => {
+        .Ready { id, gives, takes, fee } => {
             w.gain(0, gives)
             w.making = std.u64.saturating_sub(w.making, 1)
             w.note(id, .Done, "it is ready")
             for s in gives { add(mut w.made, s.good, s.n) }
-            fact(mut out, .Made { who: who.clone(), id: id.clone(), goods: gives.clone() })
+            fact(mut out, .Made { who: who.clone(), id: id.clone(), goods: gives.clone(), takes: takes.clone(), fee })
         },
         .Order { id, side, good, n, price } => {
             if !g.has_good(good) || !fits(n) || !fits(price) { w.note(id, .Refused, "no such order"); return }
@@ -107,7 +107,7 @@ pub fn Wallet.hear(mut w: Wallet, g: Game, who: str, l: Letter, now: i64, mut ou
             w.note(id, .Working, "in the making")
             if fee > 0 { post(mut out, TREASURY, .Fee { coins: fee }) }
             for s in needs { add(mut w.used, s.good, s.n) }
-            out.push(Post { to: wallet_of(who), at: .Some(now + r.seconds.to_i64() * SECOND), letter: .Ready { id: id.clone(), gives: times(r.gives, n) } })
+            out.push(Post { to: wallet_of(who), at: .Some(now + r.seconds.to_i64() * SECOND), letter: .Ready { id: id.clone(), gives: times(r.gives, n), takes: needs.clone(), fee } })
         },
         // The bank has seen to it that there is somebody with this name.
         .Pay { id, to, coins } => {
@@ -165,7 +165,7 @@ pub fn Treasury.hear(mut t: Treasury, l: Letter, mut out: Vec<Post>) {
         // Whoever comes when it is empty gets what is left, and in the end nothing.
         .Welcome { who, coins } => {
             let gives = std.num.min(std.num.min(coins, MOST), t.coins)
-            if gives > 0 { t.coins -= gives; post(mut out, wallet_of(who), .Greeting { coins: gives }) }
+            if gives > 0 { t.coins -= gives; post(mut out, wallet_of(who), .Greeting { coins: gives }); fact(mut out, .Welcomed { who: who.clone(), coins: gives }) }
         },
         .Reward { who, coins, id } => {
             let paid = t.pay(who, coins, mut out)

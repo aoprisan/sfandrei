@@ -92,7 +92,7 @@ pub fn read_settings(a: [str]) -> Result<Settings, str> needs { std.sys.Env } {
 
 priv fn number(name: str, default: i64, least: i64, most: i64, mut wrong: Option<str>) -> i64 needs { std.sys.Env } {
     let .Some(text) = std.sys.Env.var(name) else { return default }
-    let n: Option<i64> = try { .Some(std.num.parse_i64(text)?) } catch { _ => .None }
+    let n: Option<i64> = try { .Some(std.num.parse_i64(text)?) } catch { std.Malformed { .. } => .None, std.Overflow { .. } => .None }
     if n is .Some(x) && x >= least && x <= most { return x }
     wrong = .Some(name.clone())
     default

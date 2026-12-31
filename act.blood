@@ -390,7 +390,7 @@ pub fn act(s: Settings, signals: std.sys.SignalWatcher) -> u8
     draculea.beat()
     let filters: Vec<skeyti.Subscription> = []
     for n in s.names { for leaf in ["need", "approval", "verdict", "battery"] { filters.push(skeyti.Subscription { filter: topic_of(n, leaf), qos: 1 }) } }
-    let w = Wire.open(s.server, "act", move filters) catch { _ => { complain("act", "cannot start"); return FAILED } }
+    let w = Wire.open(s.server, "act", move filters) catch { NoWire { why } => { complain("act", "cannot start: $why"); return FAILED } }
     let code = run_act(s, mut w, signals) catch {
         // Somebody has the sexton at work, or the disk is full. Either way the next life may do better.
         strigoi.Halt.Store(why) => {

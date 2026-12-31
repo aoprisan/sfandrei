@@ -10,11 +10,15 @@
 - **The bank's folder no longer grows without end**, with strigoi 0.7.3: 18 MB after 200,000 commands, where it had 5.4 GB. A folder from before shrinks while the bank works. `tools/load.py long` in taram measures it.
 - **The bank of taram is up to half as fast again**, with strigoi 0.7.4: some 280 commands a second in place of 190, with 32 at once. The [roadmap](ROADMAP.md) says where the rest of the time goes.
 - **`taram backup NATS NAME`** copies the folders of prices, quests and bank while they run, which holds up the bank for some 15 ms, whatever its size. `taram forget-news NATS` is for the way back, and the [README](taram/README.md#backup-and-the-way-back) says how.
+- **[The book](taram/README.md)**: `taram book NATS DAYS` shows what came in and went out on each day, in coins and goods, and why. `taram prices` keeps it, and with a folder from before it begins with the news that the stream still has. The news has a new kind of fact, `Welcomed`, and `Made` and `Ended` say more.
 - **[Accounts](taram/README.md#accounts) for the programs of taram**, in `taram/tools/nats.conf`. A merchant that somebody has broken into can spend its own budget and nothing more.
 - **Merchant and quests no longer fill their own budget.** The owner does, once, with `taram grant NATS FILE`, and they wait for it. In a realm from before, they have it already.
 - **Requests have other subjects**: `taram.bank.give.quests` and not `taram.bank`, see `taram/rights.blood`. So bring all programs of taram to this version together. A program of your own has to use the new ones, and `taram ask` finds them by itself.
 - **Players can end a key that somebody has stolen**, with `POST /key`, and keep name and coins. Keys from before stay good. Do not go back to an earlier version of taram afterwards: it forgets which keys have ended.
 - **taram refuses to send a password for NATS to another machine**, because it speaks without TLS.
+- **A state that the MQTT server never takes no longer holds up the others.** With a server that takes only small packets, `watch` fell silent at its first forecast, without a word. Now it says which one it cannot send, and goes on.
+- **When a program cannot start, it says why**, and `panel` names the file of the page that it cannot read.
+- **vircolac 0.16.5** in both applications: it waits before it asks a NATS server again that refuses or throws us out.
 - **[A roadmap](ROADMAP.md)** says what comes next.
 
 No folder has to be converted.

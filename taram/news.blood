@@ -11,6 +11,8 @@ pub const NEWS: str = "news"
 @derive(Eq, Show, std.Json)
 pub enum Fact {
     Joined { who: str },
+    /// What they got for coming, out of the treasury.
+    Welcomed { who: str, coins: u64 },
     /// Gathered in the world.
     Found { who: str, good: str, n: u64 },
     /// Goods from a program.
@@ -20,20 +22,21 @@ pub enum Fact {
     /// From one player to another.
     Paid { who: str, id: str, to: str, coins: u64 },
     Charged { who: str, id: str, coins: u64, goods: Vec<Stack> },
-    /// What the player started with the command `id` is ready.
-    Made { who: str, id: str, goods: Vec<Stack> },
+    /// What the player started with the command `id` is ready. `takes` and `fee` went away when it was started. Older news
+    /// has neither.
+    Made { who: str, id: str, goods: Vec<Stack>, takes: Vec<Stack> = [], fee: u64 = 0 },
     Sold { good: str, n: u64, price: u64, seller: str, buyer: str },
     Opened { wager: str, title: str },
     Staked { who: str, wager: str, pick: u64, stake: u64 },
-    /// Without a winner everybody got the stake back.
-    Ended { wager: str, winner: Option<u64> },
+    /// Without a winner everybody got the stake back. `kept` is what the treasury got.
+    Ended { wager: str, winner: Option<u64>, kept: u64 = 0 },
     /// `coins` is what the player got, with the stake.
     Won { who: str, wager: str, coins: u64 },
 }
 
 pub fn Fact.kind(f: Fact) -> str {
     match f {
-        .Joined { .. } => "joined", .Found { .. } => "found", .Given { .. } => "given", .Rewarded { .. } => "rewarded", .Paid { .. } => "paid", .Charged { .. } => "charged", .Made { .. } => "made",
+        .Joined { .. } => "joined", .Welcomed { .. } => "welcomed", .Found { .. } => "found", .Given { .. } => "given", .Rewarded { .. } => "rewarded", .Paid { .. } => "paid", .Charged { .. } => "charged", .Made { .. } => "made",
         .Sold { .. } => "sold", .Opened { .. } => "opened", .Staked { .. } => "staked", .Ended { .. } => "ended", .Won { .. } => "won",
     }
 }

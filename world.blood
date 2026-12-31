@@ -18,7 +18,7 @@ pub fn world(server: Server, sites: Vec<str>, signals: std.sys.SignalWatcher) ->
         loads.push(parts[1].clone())
         filters.push(skeyti.Subscription { filter: topic_of(parts[0], "discharge"), qos: 2 })
     }
-    let w = Wire.open(server, "world", move filters) catch { _ => { complain("world", "cannot start"); return FAILED } }
+    let w = Wire.open(server, "world", move filters) catch { NoWire { why } => { complain("world", "cannot start: $why"); return FAILED } }
     let orders: u64 = 0
     let due: u64 = 0
     while !w.is_stopped() && !is_asked(signals) {
@@ -31,7 +31,7 @@ pub fn world(server: Server, sites: Vec<str>, signals: std.sys.SignalWatcher) ->
         w.turn()
         while w.take() is .Some(h) {
             let parts = h.message.topic.split("/")
-            let order: Option<Order> = try { .Some(std.json.decode_bytes<Order>(h.message.payload)?) } catch { _ => .None }
+            let order: Option<Order> = try { .Some(std.json.decode_bytes<Order>(h.message.payload)?) } catch { std.json.Bad { .. } => .None }
             if order is .Some(o) && parts.len() == 3 {
                 orders += 1
                 complain("world", "battery ${parts[1]}: order $orders, ${o.kw} kW for ${o.run}")

@@ -30,6 +30,7 @@ jobs:
       - run: blood pkg fetch
       - run: blood check
       - run: blood test
+      - run: blood lint
       # The tests with the tag vm have just run. A release build cannot run them.
       - run: blood test --release --skip-tag vm
       - name: Install the NATS server

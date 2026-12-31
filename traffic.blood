@@ -115,7 +115,7 @@ priv fn say(leaf: str, payload: [u8]) -> Option<str> {
             "haunt" => .Some("a ghost"),
             _ => .None,
         }
-    } catch { _ => .None }
+    } catch { std.json.Bad { .. } => .None }
 }
 
 /// What came after number `after`, with `page`, which has to be from the same time.

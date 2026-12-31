@@ -44,7 +44,8 @@ pub enum Letter {
     /// How some bets ended, with what all of them together bring. One letter, or a full wager would keep the bank busy for seconds.
     Settled { ids: Vec<str>, note: str, coins: u64 },
     /// From itself: what it made is ready.
-    Ready { id: str, gives: Vec<Stack> },
+    /// `takes` and `fee` went away before, and are only there to be told.
+    Ready { id: str, gives: Vec<Stack>, takes: Vec<Stack> = [], fee: u64 = 0 },
     // To the treasury.
     Genesis { supply: u64 },
     Welcome { who: str, coins: u64 },

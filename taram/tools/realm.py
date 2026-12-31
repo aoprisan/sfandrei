@@ -330,7 +330,7 @@ def accounts():
     # Publishing where only a program of ours may, and calls to JetStream that would break something.
     raw = {
         "found": "taram.found", "news": "taram.news.sold", "seen": "taram.seen.came", "answer": "_INBOX.anybody", "no news": "$JS.API.STREAM.DELETE.TARAM_NEWS", "no finds": "$JS.API.STREAM.PURGE.TARAM",
-        "no quests": "$JS.API.CONSUMER.DELETE.TARAM_NEWS.quests-quests", "a finder": "$JS.API.CONSUMER.MSG.NEXT.TARAM.bank", "quests look": "taram.quests.look", "quests backup": "taram.quests.backup", "prices look": "taram.prices.look", "prices backup": "taram.prices.backup",
+        "no quests": "$JS.API.CONSUMER.DELETE.TARAM_NEWS.quests-quests", "a finder": "$JS.API.CONSUMER.MSG.NEXT.TARAM.bank", "quests look": "taram.quests.look", "quests backup": "taram.quests.backup", "prices look": "taram.prices.look", "prices backup": "taram.prices.backup", "prices book": "taram.prices.book",
     }
     ears = {"bank": "taram.bank.>", "world": "taram.world.>", "quests": "taram.quests.*", "prices": "taram.prices.*", "news": "taram.news.*", "all": ">"}
     may = {
@@ -338,7 +338,7 @@ def accounts():
         "gate": {"join ana", "do ana", "me ana", "key ana", "do merchant", "me merchant", "look", "walk ana", "look around", "quests look", "prices look"},
         "derby": {"look around", "lane", "race", "a result"}, "merchant": {"look", "do merchant", "me merchant", "give merchant"},
         "quests": {"look", "give quests", "goods quests"}, "prices": set(),
-        "owner": {*bank, *world, "no news", "quests look", "quests backup", "prices look", "prices backup"},
+        "owner": {*bank, *world, "no news", "quests look", "quests backup", "prices look", "prices backup", "prices book"},
     }
     assert set(may) == set(ACCOUNTS)
     # Neither quests nor prices are at work, or what is said in their names would get to them.
@@ -683,12 +683,59 @@ def same_prices(r, goods=("wood", "plank", "stone")):
     return all(r.http(f"/prices/{g}/{s}") == (200, {"good": g, "span": s, "bars": bars(news, g, long)}) for g in goods for s, long in SPANS.items())
 
 
+def tally(news):
+    """What came in and went out for each day, thing and reason, counted from the news by other code than ours."""
+    out = {}
+    def put(x, what, why, came, went):
+        if came or went:
+            now = out.setdefault((time.strftime("%Y-%m-%d", time.gmtime(x["at"] // 1000)), what, why), [0, 0])
+            now[0] += came; now[1] += went
+    for x in news:
+        kind, f = next(iter(x["fact"].items()))
+        if kind == "Welcomed": put(x, "coins", "welcome", f["coins"], 0)
+        if kind == "Rewarded": put(x, "coins", f"reward {f['budget']}".strip(), f["coins"], 0)
+        if kind in ("Found", "Given"): put(x, f["good"], kind.lower(), f["n"], 0)
+        if kind == "Ended": put(x, "coins", "wager", 0, f["kept"])
+        if kind == "Made": put(x, "coins", "made", 0, f["fee"])
+        if kind == "Charged": put(x, "coins", "charged", 0, f["coins"])
+        for s in f["takes"] if kind == "Made" else f["goods"] if kind == "Charged" else (): put(x, s["good"], kind.lower(), 0, s["n"])
+        for s in f["goods"] if kind == "Made" else (): put(x, s["good"], "made", s["n"], 0)
+    return out
+
+
+def read_book(r, days=31):
+    """What `taram book` prints, and what it complains of."""
+    p = r.program("book", "-", days)
+    # Between two lives nobody answers, and whoever waits for the book asks again.
+    if " 503 " in p.stderr: raise LookupError(p.stderr)
+    assert p.returncode == 0, p
+    head, *rows = [line.split("\t") for line in p.stdout.splitlines()]
+    assert head == ["day", "what", "why", "came in", "went out"], head
+    book = {tuple(x[:3]): [int(n) for n in x[3:]] for x in rows}
+    assert len(book) == len(rows), rows
+    return book, p.stderr
+
+
+def same_book(r): return read_book(r) == (tally(r.ears.news()), "")
+
+
+def book_and_bank(r):
+    """The book has to be what the news says, and to say how much is out there. Only when all is quiet."""
+    r.until(lambda: same_book(r), "the book that the news tells of", 20)
+    book, a = read_book(r)[0], r.audit()
+    net = {}
+    for (_, what, _), (came, went) in book.items(): net[what] = net.get(what, 0) + came - went
+    assert net.pop("coins") == a["held"], (book, a)
+    assert {k: n for k, n in net.items() if n} == {s["good"]: s["n"] for s in a["goods"] if s["n"]}, (book, a)
+    return f", and the book of {len(book)} rows says how many coins and goods there are"
+
+
 def price_book(r):
     """The history of prices has to be what the news says."""
     r.until(lambda: same_prices(r), "the prices that the news tells of", 20)
     sales = sum("Sold" in x["fact"] for x in r.ears.news())
     assert sales, "nobody sold anything"
-    return f". The price history has all {sales} sales once"
+    return f". The price history has all {sales} sales once{book_and_bank(r)}"
 
 
 def sorted_goods(w): return sorted((s["good"], s["n"]) for s in w["goods"] if s["n"])
@@ -899,7 +946,7 @@ def budgets():
         r.until(late, "the late news in a new stream", 15)
         r.audit()
         kinds = {k for k, _ in r.ears.facts()}
-        assert kinds == {"Joined", "Rewarded", "Given", "Sold"}, kinds
+        assert kinds == {"Joined", "Welcomed", "Rewarded", "Given", "Sold"}, kinds
         return "a budget paid what was in it and no coin more, twice asked was once paid, and buying back from the merchant cost something, and news waited for a stream that was gone"
 
 
@@ -1019,6 +1066,13 @@ def prices():
         assert [r.http(p)[0] for p in ("/prices/gold/day", "/prices/wood/week", "/prices/wood")] == [404] * 3
         for price in (5, 9, 2, 4): sale("wood", 10, price)
         r.until(lambda: same_prices(r), "the first prices", 5)
+        # Everything that can come in or go out.
+        assert ana.act("make", recipe="saw", n=2)[0] == 202
+        assert r.ask("bank", {"Charge": {"who": "ana", "id": "toll", "coins": 7, "goods": [{"good": "wood", "n": 3}]}})[0] == 200
+        r.until(lambda: ana.me()["making"] == 0, "the saw")
+        book_and_bank(r)
+        assert {why for _, _, why in read_book(r)[0]} == {"welcome", "reward", "given", "made", "charged"}, read_book(r)
+        for days in (0, 32, "x"): assert r.program("book", "-", days).returncode == 2, days
         day = r.http("/prices/wood/day")[1]["bars"][-1]
         assert day["volume"] in (10, 20, 30, 40) and day["close"] == 4, day
         # A sudden death right after a sale, before anything is written, and sales while it is away.
@@ -1038,17 +1092,31 @@ def prices():
         time.sleep(1.5)
         away()
         kept = r.dir / "prices"
-        assert {p.name for p in kept.glob("*.json")} == {"bookmark.json", "good.wood.json", "good.plank.json"}
+        assert {p.name for p in kept.glob("*.json")} == {"bookmark.json", "book.json", "good.wood.json", "good.plank.json"}
         (kept / "bookmark.json").unlink()
         r.start("prices")
         sale("plank", 5, 11)
         r.until(lambda: same_prices(r), "the same after a second reading", 10)
+        # A folder from before there was a book. It reads the news again for the book, and no bar changes.
+        time.sleep(1.5)
+        away()
+        (kept / "book.json").unlink()
+        r.start("prices")
+        r.until(lambda: same_prices(r) and same_book(r), "a book out of the old news", 10)
         # Without the stream it goes on with what it has.
         line = Line(r, "in.*")
         line.ask("$JS.API.STREAM.DELETE.TARAM_NEWS", {})
         r.until(lambda: line.heard(1), "the end of the stream")
         sale("plank", 5, 10)
         r.until(lambda: same_prices(r), "prices out of a new stream", 30)
+        book_and_bank(r)
+        # A book that begins with this stream says that it knows only a part.
+        time.sleep(1.5)
+        away()
+        (kept / "book.json").unlink()
+        r.start("prices")
+        r.until(lambda: "never came to the book" in read_book(r)[1], "a book that is not complete", 10)
+        r.until(lambda: same_prices(r), "the prices with a new book", 5)
         # The same folder is for one program only.
         second = subprocess.run([str(a) for a in r.how["prices"]], capture_output=True, text=True, timeout=20, env=r.env("prices"))
         assert second.returncode == 3 and "another one works" in second.stderr, second
@@ -1061,7 +1129,7 @@ def prices():
         r.rich("ana", 5000, wood=500)
         sale("wood", 1, 7)
         assert r.alive["prices"].wait(15) == 3 and "A new bank needs a new folder" in r.log("prices"), r.log("prices")
-        return "the bars of three spans are those that this script counts from the news, through deaths, a lost bookmark and a lost stream, and the news of another bank is refused"
+        return "the bars of three spans and the book are those that this script counts from the news, through deaths, a lost bookmark and a lost stream, and the news of another bank is refused"
 
 
 def payments():

@@ -1,0 +1,49 @@
+/// The book of what came in and went out, without the bank.
+namespace taram
+
+const FIRST: u64 = 1_798_588_800_000
+
+fn at_day(n: u64, day: u64, fact: Fact) -> News { News { n, at: FIRST + day * 86_400_000 + 5, fact: fact.clone() } }
+
+test "each reason has a row for each day, and what players hand to each other has none" {
+    let b = Book {}
+    let wood = Stack { good: "wood", n: 2 }
+    let all: Vec<News> = [
+        at_day(1, 0, .Joined { who: "ana" }), at_day(2, 0, .Welcomed { who: "ana", coins: 200 }), at_day(3, 0, .Welcomed { who: "ben", coins: 200 }),
+        at_day(4, 0, .Rewarded { who: "ana", id: "q", coins: 30, budget: "quests" }), at_day(5, 0, .Rewarded { who: "ana", id: "r", coins: 5, budget: "" }),
+        at_day(6, 0, .Found { who: "ana", good: "wood", n: 7 }), at_day(7, 0, .Paid { who: "ana", id: "p", to: "ben", coins: 9 }),
+        at_day(8, 0, .Sold { good: "wood", n: 1, price: 4, seller: "ana", buyer: "ben" }),
+        at_day(9, 1, .Made { who: "ana", id: "m", goods: [Stack { good: "plank", n: 3 }], takes: [wood.clone()], fee: 1 }),
+        at_day(10, 1, .Charged { who: "ana", id: "c", coins: 6, goods: [wood.clone()] }),
+        at_day(11, 1, .Ended { wager: "r", winner: .Some(0), kept: 5 }), at_day(12, 1, .Ended { wager: "s", winner: .None }),
+    ]
+    for x in all { assert b.hear(x) }
+    let once = b.clone()
+    for x in all { assert !b.hear(x) }
+    assert b == once && b.missed == 0 && b.heard == 12
+    assert b.table() == "day\twhat\twhy\tcame in\twent out\n2026-12-30\tcoins\treward\t5\t0\n2026-12-30\tcoins\treward quests\t30\t0\n2026-12-30\tcoins\twelcome\t400\t0\n2026-12-30\twood\tfound\t7\t0\n2026-12-31\tcoins\tcharged\t0\t6\n2026-12-31\tcoins\tmade\t0\t1\n2026-12-31\tcoins\twager\t0\t5\n2026-12-31\tplank\tmade\t3\t0\n2026-12-31\twood\tcharged\t0\t2\n2026-12-31\twood\tmade\t0\t2\n"
+    assert b.last(1).days.len() == 1 && b.last(1).days[0].at == FIRST + 86_400_000 && b.last(9) == b
+}
+
+test "the book says how many facts it never heard" {
+    let b = Book {}
+    assert b.hear(at_day(5, 0, .Joined { who: "ana" })) && b.missed == 4
+    assert b.hear(at_day(6, 0, .Joined { who: "ben" })) && b.missed == 4
+    assert b.hear(at_day(9, 0, .Joined { who: "cat" })) && b.missed == 6
+}
+
+test "the oldest day goes, and a clock that went back finds its day" {
+    let b = Book {}
+    for i in 1..401u64 { assert b.hear(at_day(i, i, .Welcomed { who: "ana", coins: i })) }
+    assert b.days.len() == DAYS && b.days[0].rows[0].came == 401 - DAYS && b.days[DAYS - 1].rows[0].came == 400
+    assert b.hear(at_day(401, 399, .Welcomed { who: "ana", coins: 1 })) && b.days[DAYS - 2].rows[0].came == 400 && b.days.len() == DAYS
+}
+
+test "news of a bank from before can be read" {
+    let old = std.json.decode<News>("{\"n\":1,\"at\":5,\"fact\":{\"Made\":{\"who\":\"ana\",\"id\":\"m\",\"goods\":[]}}}")?
+    assert old.fact == .Made { who: "ana", id: "m", goods: [], takes: [], fee: 0 }
+    let ready = std.json.decode<Letter>("{\"Ready\":{\"id\":\"m\",\"gives\":[]}}")?
+    assert ready == .Ready { id: "m", gives: [], takes: [], fee: 0 }
+    let over = std.json.decode<Fact>("{\"Ended\":{\"wager\":\"r\",\"winner\":0}}")?
+    assert over == .Ended { wager: "r", winner: .Some(0), kept: 0 }
+}

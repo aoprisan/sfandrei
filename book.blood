@@ -49,7 +49,7 @@ priv fn look_up(client: vircolac.nats.Client, site: str) -> Vec<Past> needs { st
 }
 
 pub fn read_past(raw: [u8], at: i64) -> Option<Past> {
-    let p = std.json.decode_bytes<Past>(raw) catch { _ => return .None }
+    let p = std.json.decode_bytes<Past>(raw) catch { std.json.Bad { .. } => return .None }
     p.at = at
     .Some(p)
 }

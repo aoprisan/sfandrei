@@ -50,7 +50,7 @@ pub fn Board.note(mut b: Board, m: skeyti.Message) -> Option<u64> {
     if m.topic == "$ROOT/watch" { b.watch_is_there = m.payload == std.bytes.of_str("online"); return .None }
     let .Some((site, leaf)) = address(b.names, m.topic) else { return .None }
     if leaf != "activation" { return .None }
-    let new = std.json.decode_bytes<Activation>(m.payload) catch { _ => return .None }
+    let new = std.json.decode_bytes<Activation>(m.payload) catch { std.json.Bad { .. } => return .None }
     if slot_of(b.names[site], new.run).is_none() || b.shown[site] == .Some(new.clone()) { return .None }
     b.shown[site] = .Some(move new)
     .Some(site)
@@ -82,7 +82,7 @@ pub fn Board.read(b: Board, subject: str, payload: [u8]) -> Task {
     if !is_signature(who) { return .Refuse { site: .Some(site), why: "that is no name" } }
     if leaf == "ask" { return .Tell { site } }
     if leaf == "restart" || leaf == "haunt" {
-        let text = if leaf == "restart" { "now" } else { std.text.from_utf8_slice(payload) catch { _ => "" } }
+        let text = if leaf == "restart" { "now" } else { std.text.from_utf8_slice(payload) catch { std.Malformed { .. } => return .Refuse { site: .Some(site), why: "no such ghost" } } }
         if leaf == "haunt" && !b.haunted { return .Refuse { site: .Some(site), why: "no ghosts here: that needs HAUNTED=1" } }
         if leaf == "haunt" && text != "crash" && text != "trap" && text != "hang" { return .Refuse { site: .Some(site), why: "no such ghost" } }
         if !b.watch_is_there { return .Refuse { site: .Some(site), why: "watch is away, say it again later" } }
@@ -235,7 +235,7 @@ priv fn serve(client: vircolac.nats.Client, s: Settings, mut d: Day, mut w: Wire
             for _ in 0..AT_ONCE {
                 if d.reception.waiting() == 0 { break }
                 draculea.beat()
-                let guest = d.reception.next() catch { _ => break }
+                let guest = d.reception.next() catch { std.NotFound {} => break }
                 let known = answer(guest.what, client, mut w, b)
                 let _ = d.reception.leave(move guest, known, now())
                 d.served += 1
@@ -267,9 +267,9 @@ priv fn work(s: Settings, url: str, signals: std.sys.SignalWatcher) -> u8
     draculea.beat()
     let all: Vec<skeyti.Subscription> = [skeyti.Subscription { filter: "$ROOT/act", qos: 1 }, skeyti.Subscription { filter: "$ROOT/watch", qos: 1 }]
     for n in s.names { all.push(skeyti.Subscription { filter: topic_of(n, "activation"), qos: 1 }) }
-    let w = Wire.open(s.server, "desk", move all) catch { _ => { complain("desk", "cannot start"); return FAILED } }
+    let w = Wire.open(s.server, "desk", move all) catch { NoWire { why } => { complain("desk", "cannot start: $why"); return FAILED } }
     let b = Board.new(s.names, s.haunted)
-    let reception = Reception.new<vircolac.nats.Message>() catch { _ => { complain("desk", "pricolici refuses its settings"); w.close(); return FAILED } }
+    let reception = Reception.new<vircolac.nats.Message>() catch { e => { complain("desk", "pricolici refuses its settings: $e"); w.close(); return FAILED } }
     let d = Day { reception: move reception, served: 0, born: now(), due: 0, written: ["" for _ in s.names], book_at: 0, book_said: "" }
     // Shorter than the father's patience, because opening does not beat.
     let options = vircolac.nats.Options {
@@ -357,5 +357,5 @@ priv fn talk(room: Room, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Ra
 /// Asks the desk, and signs with `who` unless that is empty.
 priv fn put(client: vircolac.nats.Client, who: str, site: str, leaf: str, payload: str) -> Reply needs { std.tasks.Tasks } fails { vircolac.nats.Error } {
     let m = client.request(if who.is_empty() { "$ROOT.$site.$leaf" } else { "$ROOT.$site.$leaf.$who" }, std.bytes.of_str(payload), std.time.seconds(5))?
-    std.json.decode_bytes<Reply>(m.payload) catch { _ => Reply { ok: false, why: "the answer makes no sense", now: Board.new([""], false).now(0) } }
+    std.json.decode_bytes<Reply>(m.payload) catch { std.json.Bad { .. } => Reply { ok: false, why: "the answer makes no sense", now: Board.new([""], false).now(0) } }
 }
