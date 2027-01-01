@@ -184,20 +184,40 @@ Settings come from the environment:
 | `SILENCE_MS` | 5000 | how long a son may be silent before it is killed |
 | `UTC_OFFSET`, `HOUR` | 0, none | hours ahead of UTC; pretend it is always this hour |
 | `MODEL` | `model/change.json` | a model for the change to the next hour in kW, with the columns `next_hour`, `next_weekday`, `temperature` and `cloud` |
-| `MODEL_LOAD` | `model/load.json` | for `panel`: a model for the load, which `/whatif` asks; without it there is none if `MODEL` is set |
+| `MODELS` | none | a folder with a model for each site, `SITE.json` and `SITE.why.json`; a site without one goes by `MODEL` |
+| `MODEL_LOAD` | `model/load.json` | for `panel`: a model for the load, which `/whatif` asks; without it there is none if `MODEL` or `MODELS` is set |
 | `MODEL_WHY` | `model/why.json` | a model for the middle of the change, which `SITE/why` explains; without it there is none if `MODEL` is set |
 | `MQTT_USER`, `MQTT_PASSWORD` | none | a password needs an address with `mqtts://`, unless the server is on this machine |
 | `MQTT_CA` | none | a file with the certificate authorities to trust, instead of this machine's |
 | `NATS_URL` | none | the control room's server, such as `tls://user:password@host`; without it there is no `desk`. A password needs `tls://`, unless the server is on this machine |
 | `NATS_CA` | none | a file with the certificate authorities to trust, instead of this machine's |
 | `PANEL_PORT`, `UI` | 8080, `ui` | for `panel`: the port on 127.0.0.1, and the folder with the page |
+| `RECORD_S` | 300 | for `record`: seconds for each line |
 | `HAUNTED` | none | with `1`, `andrei/SITE/haunt` takes `crash`, `trap` or `hang`, the page has buttons for them, and `act` hangs after every order |
+
+### A model for each site
+
+The model that comes with sfandrei knows only made-up data. A real site needs one that learned from its own readings, and it starts with keeping them:
+
+```sh
+MQTT_USER=recorder MQTT_PASSWORD=... ./sfandrei record mqtts://localhost:8883 sites north east
+```
+
+After a week, and again every few weeks, make the models, with the `UTC_OFFSET` of the plant if it has one. Then start sfandrei with them:
+
+```sh
+pip install xgboost==3.5.0
+python3 model/learn.py sites north east
+MODELS=sites ./sfandrei mqtts://localhost:8883 journal north east
+```
+
+`learn.py` holds a quarter of the readings back and says how well it guessed them. If its trees do no better than "the next hour will be as it is now", the model says just that, with the margins of the site. On real buildings it took about three months until trees were clearly worth it. Readings from elsewhere, such as hourly ones of the grid's operator, will do too ([ADR 0015](docs/adr/0015-a-model-for-each-site.md)).
 
 To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle journal --run north-499590`. `act` holds the journal only for moments. Should the two meet, `act` starts over.
 
 ## What is checked
 
-- 70 tests: the messages, what the pages show and to whom, where a password may go, what the desk passes on and what it refuses, who is let in when many ask, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
+- 73 tests: the messages, what the pages show and to whom, where a password may go, what the desk passes on and what it refuses, who is let in when many ask, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
 - Both models against 100 answers each of XGBoost itself, to the last bit.
 - `just night`: the whole program against a real Mosquitto and a real NATS server. CI runs it as well.
 - `just storm`: 45 seconds in CI, an hour every night. Three faults came to light while it was written, and each has a test now: a verdict that came late settled the next doubt and had a battery told twice; nobody heard how a run ended if `act` died right then; and with some hundreds of old runs in the journal, `act` took so long to start that its father killed it every time. strigoi 0.5 can tell about all runs in one go, so that start is now about 130 times as fast.
@@ -210,7 +230,7 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 - **A person can be wrong.** If the verdict on a doubt is "it did not happen" and it did, the battery is told twice.
 - **It is only as safe as the two servers are set up.** The samples in `tools/` have TLS and accounts, and [ADR 0006](docs/adr/0006-who-may-ask.md) says what is left: for example, a battery can lie about what it did.
 - **TLS is Blood's own, and nobody has audited it.**
-- **The model that comes with it is for trying out.** It has only seen made-up data, and on 360 real buildings it loses to "the next hour will be as this one" in 75% of them. Trained on the building itself the same way of forecasting wins in 98% ([ADR 0014](docs/adr/0014-the-forecast-on-real-buildings.md)). There is one model for all sites of a plant, so sites that are not alike need a plant each.
+- **The model that comes with it is for trying out.** It has only seen made-up data, and on 360 real buildings it loses to "the next hour will be as this one" in 75% of them. Trained on the building itself the same way of forecasting wins in 98% ([ADR 0014](docs/adr/0014-the-forecast-on-real-buildings.md)). So [make one for each site](#a-model-for-each-site). Nobody has tried that on the readings of a real plant yet.
 - **Without its load meter a site has no forecast**, so no battery is called, however high the load is. The page says so.
 - **Only the actors are watched for hanging**, not the threads of the streams.
 - **One activation at a time for each battery.** The next one waits.
@@ -225,7 +245,7 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 
 ## Development
 
-`just ci` checks and tests. The design decisions are in [`docs/adr`](docs/adr), and what comes next is in the [roadmap](ROADMAP.md). `model/train.py` trains the three models again, and `model/real.py` tries the forecast on real buildings.
+`just ci` checks and tests. The design decisions are in [`docs/adr`](docs/adr), and what comes next is in the [roadmap](ROADMAP.md). `model/train.py` trains the three models again, `model/learn.py` makes one for a site, and `model/real.py` tries the forecast on real buildings.
 
 ## One more application
 

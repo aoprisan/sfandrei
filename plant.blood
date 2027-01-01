@@ -141,12 +141,12 @@ fn run_site(
 }
 
 /// All actors, until the last one has ended. Closes `reports` then.
-fn run_sites(p: Plant, settings: Settings, model: transilvania.BandForest, reasons: Option<transilvania.Forest>) -> Vec<leikari.Exit> needs { std.sys.Clock, std.tasks.Tasks } {
+fn run_sites(p: Plant, settings: Settings, minds: Vec<Mind>) -> Vec<leikari.Exit> needs { std.sys.Clock, std.tasks.Tasks } {
     let exits: Vec<leikari.Exit> = []
     scope {
         let actors = Vec.new_linear<std.tasks.Task<leikari.Exit, std.tasks.NoError>>()
         for i in 0..settings.names.len() {
-            actors.push_linear(fork { run_site(p.group, i, p.mailboxes.view_linear()[i], p.reports, settings, model, reasons) })
+            actors.push_linear(fork { run_site(p.group, i, p.mailboxes.view_linear()[i], p.reports, settings, minds[i].model, minds[i].reasons) })
         }
         for a in move actors { exits.push(std.tasks.Task.join_ok(move a)) }
     }
@@ -165,10 +165,13 @@ pub struct Plant {
     priv wire: std.sync.Channel<Outgoing>,
 }
 
-/// Runs a plant around `edge`, and ends it when `edge` returns. Answers what `edge` did, and how each actor
+/// What a site goes by: a model for the change, and one that says why, if there is one.
+pub struct Mind { pub model: transilvania.BandForest, pub reasons: Option<transilvania.Forest> }
+
+/// Runs a plant around `edge`, with a mind for each site, and ends it when `edge` returns. Answers what `edge` did, and how each actor
 /// ended. Inline, or `edge` could not use the network (gluggi's compiler finding 2).
 @inline
-pub fn with_plant<T>(settings: Settings, model: transilvania.BandForest, reasons: Option<transilvania.Forest>, edge: |Plant| -> T) -> (T, Vec<leikari.Exit>) needs { std.sys.Clock, std.tasks.Tasks } {
+pub fn with_plant<T>(settings: Settings, minds: Vec<Mind>, edge: |Plant| -> T) -> (T, Vec<leikari.Exit>) needs { std.sys.Clock, std.tasks.Tasks } {
     let sites = settings.names.len()
     let mailboxes = Vec.new_linear<std.sync.Channel<SiteMsg>>()
     for _ in 0..sites { mailboxes.push_linear(kvisl.channel<SiteMsg>(ROOM)) }
@@ -190,7 +193,7 @@ pub fn with_plant<T>(settings: Settings, model: transilvania.BandForest, reasons
             let _ = kvisl.send_each(mut source, move sinks)
         }
         let outbound = fork { run_outbound(p.reports, settings.names, p.wire) }
-        let actors = fork { run_sites(p, settings, model, reasons) }
+        let actors = fork { run_sites(p, settings, minds) }
         let answer = edge(p)
         p.abandon()
         std.tasks.Task.join_ok(move both)

@@ -64,17 +64,39 @@ priv fn run_watch(p: Plant, s: Settings, mut w: Wire, signals: std.sys.SignalWat
     }
 }
 
+@derive(Eq, Show)
+struct NoMind { path: str, why: str }
+
+/// The site's own model if there is one, or else the one for all. One that is there and makes no sense is no reason to take the other.
+fn mind_of(s: Settings, name: str) -> Mind needs { std.sys.Fs, std.sys.Stdio } fails { NoMind } {
+    let (path, why) = (s.model.clone(), s.reasons.clone())
+    if s.models is .Some(folder) {
+        let own = "$folder/$name.json"
+        if is_there(own)? {
+            path = own
+            let reasons = "$folder/$name.why.json"
+            why = if is_there(reasons)? { .Some(reasons) } else { .None }
+        } else { complain("watch", "$name has no model in $folder and goes by $path, which knows nothing about it") }
+    }
+    let raw = contents(path)?
+    let model = load_change(raw) catch { BadModel { why } => fail NoMind { path: path.clone(), why } }
+    let reasons: Option<transilvania.Forest> = .None
+    if why is .Some(p) { 
+        let text = contents(p)?
+        reasons = .Some(load_reasons(text) catch { BadModel { why } => fail NoMind { path: p.clone(), why } })
+    }
+    Mind { model, reasons }
+}
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } fails { NoMind } { std.sys.Fs.exists(path) catch { std.sys.IoError { kind, .. } => fail NoMind { path: path.clone(), why: kind.message() } } }
+priv fn contents(path: str) -> Vec<u8> needs { std.sys.Fs } fails { NoMind } { std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail NoMind { path: path.clone(), why: kind.message() } } }
+
 pub fn watch(s: Settings, signals: std.sys.SignalWatcher) -> u8
     needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, std.sys.Fs, std.tasks.Tasks, skeyti.Store, std.sys.TlsRoots, std.sys.Random }
 {
     draculea.beat()
-    let raw = std.sys.Fs.read(s.model) catch { std.sys.IoError { kind, .. } => { complain("watch", "${s.model}: ${kind.message()}"); return FAILED } }
-    let model = load_change(raw) catch { BadModel { why } => { complain("watch", "${s.model}: $why"); return FAILED } }
-    let reasons: Option<transilvania.Forest> = .None
-    if s.reasons is .Some(path) {
-        let text = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => { complain("watch", "$path: ${kind.message()}"); return FAILED } }
-        reasons = .Some(load_reasons(text) catch { BadModel { why } => { complain("watch", "$path: $why"); return FAILED } })
-    }
+    let minds: Vec<Mind> = []
+    for n in s.names { draculea.beat(); match move (try mind_of(s, n)) { .Ok(m) => minds.push(move m), .Err(NoMind { path, why }) => { complain("watch", "$path: $why"); return FAILED } } }
     let filters: Vec<skeyti.Subscription> = []
     for n in s.names {
         // A lost reading is replaced by the next one.
@@ -83,7 +105,7 @@ pub fn watch(s: Settings, signals: std.sys.SignalWatcher) -> u8
         if s.haunted { filters.push(skeyti.Subscription { filter: topic_of(n, "haunt"), qos: 0 }) }
     }
     let w = Wire.open(s.server, "watch", move filters) catch { NoWire { why } => { complain("watch", "cannot start: $why"); return FAILED } }
-    let (code, _) = with_plant(s, model, reasons) { p => run_watch(p, s, mut w, signals) }
+    let (code, _) = with_plant(s, minds) { p => run_watch(p, s, mut w, signals) }
     w.close()
     code
 }

@@ -253,7 +253,7 @@ pub fn panel(args: Vec<str>, signals: std.sys.SignalWatcher) -> u8
     if wrong is .Some(name) { complain("panel", "$name makes no sense"); return 2 }
     // Without a model everything but the question about other weather goes on.
     // Ours says nothing about a plant with a model of its own.
-    let path = std.sys.Env.var("MODEL_LOAD") ?? if std.sys.Env.var("MODEL").is_some() { "" } else { "model/load.json" }
+    let path = std.sys.Env.var("MODEL_LOAD") ?? if std.sys.Env.var("MODEL").is_some() || std.sys.Env.var("MODELS").is_some() { "" } else { "model/load.json" }
     let model: Option<transilvania.BandForest> = .None
     if path != "" { match (try std.sys.Fs.read(path)) {
         .Ok(raw) => { model = .Some(load_model(raw) catch { BadModel { why } => { complain("panel", "$path: $why"); return 2 } }) },

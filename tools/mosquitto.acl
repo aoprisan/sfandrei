@@ -46,6 +46,12 @@ topic read andrei/act
 topic read andrei/desk
 topic read andrei/vitals/+
 
+# `sfandrei record`, which writes the readings down.
+user recorder
+topic read andrei/+/load
+topic read andrei/+/temperature
+topic read andrei/+/cloud
+
 # Operators use NATS. Without NATS they need an account here:
 #user operator
 #topic read andrei/+/activation
