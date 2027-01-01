@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet
+## 0.18.0, 1 January 2027
 
 **In taram there are contests, and work that takes time can be seen and taken back.**
 
