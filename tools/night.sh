@@ -120,6 +120,8 @@ say -t andrei/north/haunt -m stall
 until_in "$work/log" "watch: no beat, because of the averages"
 until_in "$work/log" "watch, life 3 is over: Death.Silent"
 until_in "$work/log" "watch: connected" 4
+# The readings that piled up made every meter look silent at the end. The new life has to put that right.
+n=0; until kept andrei/north/forecast | grep -q '"mid"'; do n=$((n + 1)); [ $n -lt 100 ] || fail "no forecast after the ghost: $(kept andrei/north/forecast)"; sleep 0.05; done
 [ "$(grep -c "draculea: act, life" "$work/log")" = 1 ] || fail "act should not have noticed any of this"
 
 title "The control room's page looks over MQTT, and shows itself to nobody without its key"
