@@ -57,7 +57,7 @@ layer Glass.Pane(names: Vec<str>, who: str): Glass {
 }
 
 /// What it takes to answer `/api/day`: a model for the load in any weather. `watch` has another one, for the change to the next hour.
-pub struct Oracle { pub model: Option<transilvania.BandForest>, pub battery: i64, pub ahead: i64 }
+pub struct Oracle { pub model: Option<transilvania.BandForest>, pub battery: Vec<i64>, pub ahead: i64 }
 
 /// The files of the three pages, read once. `flow.css` and `whatif.css` come on top of `app.css`.
 pub struct Files { pub html: str, pub css: str, pub js: str, pub common: str, pub flow_html: str, pub flow_css: str, pub flow_js: str, pub whatif_html: str, pub whatif_css: str, pub whatif_js: str }
@@ -119,7 +119,7 @@ layer App(files: Files, port: u16, secret: str, oracle: Oracle): http.App needs 
             if w.site >= sites.len() { return refuse(404, "no such site") }
             let .Some(model) = oracle.model else { return refuse(409, "this program has no model for the load. MODEL_LOAD names one") }
             let next = moment((std.sys.Clock.wall().ns / SECOND.to_i64() + oracle.ahead * 3600).to_u64(), .None).next(.None)
-            let .Some(day) = ahead(model, sites[w.site], next.weekday, w, oracle.battery) else { return refuse(409, "there is no forecast at the moment") }
+            let .Some(day) = ahead(model, sites[w.site], next.weekday, w, oracle.battery[w.site]) else { return refuse(409, "there is no forecast at the moment") }
             return dressed(http.Response.json(200, day), "application/json")
         }
         let wish = std.json.decode_bytes<Wish>(req.body_bytes()) catch { std.json.Bad { .. } => return refuse(400, "that is no answer") }
@@ -248,7 +248,7 @@ pub fn panel(args: Vec<str>, signals: std.sys.SignalWatcher) -> u8
     for n in names { if !is_site_name(n) { complain("panel", "$n is no name for a site"); return 2 } }
     let wrong: Option<str> = .None
     let port = number("PANEL_PORT", PORT, 1, 65535, mut wrong).to_u16()
-    let battery = number("BATTERY_KW", 100, LEAST_KW, 1000000, mut wrong)
+    let battery = for_each("BATTERY_KW", names, 100, LEAST_KW, mut wrong)
     let hours_ahead = number("UTC_OFFSET", 0, -12, 14, mut wrong)
     if wrong is .Some(name) { complain("panel", "$name makes no sense"); return 2 }
     // Without a model everything but the question about other weather goes on.

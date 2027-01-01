@@ -8,14 +8,19 @@ fn site(mut v: dreyri.View<Msg>, s: Tile, enabled: bool) {
         if s.age > 10000 { v.leaf("p", [("class", "bad")], "Meter silent · ${s.age / 1000} s") }
         if s.temperature is .Some(t) && s.cloud is .Some(c) { v.leaf("p", [], "${t / 1000} °C · ${c / 10}% cloud") }
         if s.points.len() > 1 {
+            // Somewhat more than the most that there is to see, so that a site of any size fits.
+            let top = 1i64
+            for point in s.points { top = std.num.max(top, point.load / 1000) }
+            if s.forecast is .Some(f) { top = std.num.max(top, f.limit) }
+            top = top + top / 4
             let path = ""
             let last = 0u64
             for point in s.points {
                 let cmd = if path == "" || last > point.ago + 5000 { "M" } else { "L" }
-                path = "$path$cmd${600 - (point.ago / 1000).to_i64()} ${100 - point.load / 6000} "
+                path = "$path$cmd${600 - (point.ago / 1000).to_i64()} ${100 - point.load / (top * 10)} "
                 last = point.ago
             }
-            v.el("svg", [("viewBox", "0 0 600 100"), ("preserveAspectRatio", "none"), ("aria-label", "Last ten minutes of load, 0 to 600 kW")]) { mut v =>
+            v.el("svg", [("viewBox", "0 0 600 100"), ("preserveAspectRatio", "none"), ("aria-label", "Last ten minutes of load, 0 to $top kW")]) { mut v =>
                 v.leaf("path", [("d", path.clone()), ("fill", "none"), ("stroke", "currentColor"), ("stroke-width", "3")], "")
             }
         }
@@ -38,7 +43,7 @@ fn site(mut v: dreyri.View<Msg>, s: Tile, enabled: bool) {
             }
             v.el("details", []) { mut v =>
                 v.leaf("summary", [], "Site administration")
-                for word in ["restart", "crash", "trap", "hang"] {
+                for word in ["restart", "crash", "trap", "hang", "stall"] {
                     action(mut v, word, Choice { name: s.name.clone(), word: word.clone() })
                 }
             }

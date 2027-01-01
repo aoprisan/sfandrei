@@ -4,7 +4,7 @@ namespace sfandrei.tests
 const RUN: str = "north-7"
 
 fn settings() -> sfandrei.Settings {
-    sfandrei.Settings { server: sfandrei.Server { address: "", tls: false }, journal: "/j", names: ["north"], limits: sfandrei.Limits {} }
+    sfandrei.Settings { server: sfandrei.Server { address: "", tls: false }, journal: "/j", names: ["north"], limits: [sfandrei.Limits {}] }
 }
 
 /// What a person says who was asked about the order that is in doubt right now.

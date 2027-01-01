@@ -8,4 +8,12 @@
 
 **In `act`** the one thread does the work and beats, also while it waits for the server to take an order. Waits of strigoi that sleep, such as `sleep_until` and `haunt`, do not beat, so `act` uses neither.
 
-**What it cannot do.** A stream of kvisl that hangs is not in the group, and nobody notices.
+**The streams** are not in the group, and until 0.19.0 nobody noticed if one hung. The site then went on with its last load for ever. Now each of the four shows it in its own way, and the edge does not beat then either:
+
+- The averages and the silences have a pulse: each time they come for the next reading, or every 50 ms if there is none.
+- The one that gives each reading to both of them fills up, so there is no room at the edge for the next reading. With few readings that takes a while.
+- The one behind the actors fills up, too. Then the actors cannot get rid of their reports, and leikari calls them busy.
+
+`watch` writes down who it was before it dies of it. The night hangs the averages on purpose, and so does the storm.
+
+**What it cannot do.** It notices a thread that stands still, and not one that goes on and gives wrong numbers.

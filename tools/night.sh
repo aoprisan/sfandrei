@@ -77,7 +77,7 @@ elif [ "${LEARN:-}" = must ]; then fail "no xgboost"
 else note "not tried, there is no xgboost"; fi
 
 title "The meters speak, and the forecast crosses the limit"
-export HAUNTED=1 HOUR=12 WINDOW_MS=400 PATIENCE_MS=2500 SILENCE_MS=2000 LIMIT_KW=400 NATS_URL="$(room desk)"
+export HAUNTED=1 HOUR=12 WINDOW_MS=400 PATIENCE_MS=2500 SILENCE_MS=2000 LIMIT_KW=400,east=500 NATS_URL="$(room desk)"
 export MQTT_CA="$work/ca.pem"
 MQTT_USER=world MQTT_PASSWORD=world-secret "$work/sfandrei" world "mqtts://localhost:$sites_port" north=430 south=440 east=300 2> "$work/world" & world=$!
 MODELS="$work/models" MQTT_USER=sfandrei MQTT_PASSWORD=sfandrei-secret "$work/sfandrei" "mqtts://localhost:$port" "$work/journal" north south east 2> "$work/log" & app=$!
@@ -89,6 +89,7 @@ run=$(sed -n 's/.*act: \(north-[0-9]*\): asking.*/\1/p' "$work/log" | head -n 1)
 other=$(sed -n 's/.*act: \(south-[0-9]*\): asking.*/\1/p' "$work/log" | head -n 1)
 [ -n "$run" ] && [ -n "$other" ] || fail "nobody was asked"
 kept andrei/east/need | grep -q '"kw":0' || fail "east needs no battery"
+kept andrei/east/forecast | grep -q '"limit":500' && kept andrei/north/forecast | grep -q '"limit":400' || fail "east and north have the limits of somebody else"
 note "transilvania: $(kept andrei/north/forecast)"
 until_in "$work/log" "watch: north has no model in $work/models and goes by model/change.json"
 if [ -s "$work/models/east.json" ]; then
@@ -112,6 +113,15 @@ title "Ghost 3: an actor hangs. leikari sees it but cannot end it, so the beats 
 say -t andrei/south/haunt -m hang
 until_in "$work/log" "watch, life 2 is over: Death.Silent"
 until_in "$work/log" "watch: connected" 3
+until_in "$work/log" "watch: no beat, because of south"
+
+title "Ghost 4: a stream hangs. It is in no group of leikari's, but it has no pulse any more, and the rest is the same"
+say -t andrei/north/haunt -m stall
+until_in "$work/log" "watch: no beat, because of the averages"
+until_in "$work/log" "watch, life 3 is over: Death.Silent"
+until_in "$work/log" "watch: connected" 4
+# The readings that piled up made every meter look silent at the end. The new life has to put that right.
+n=0; until kept andrei/north/forecast | grep -q '"mid"'; do n=$((n + 1)); [ $n -lt 100 ] || fail "no forecast after the ghost: $(kept andrei/north/forecast)"; sleep 0.05; done
 [ "$(grep -c "draculea: act, life" "$work/log")" = 1 ] || fail "act should not have noticed any of this"
 
 title "The control room's page looks over MQTT, and shows itself to nobody without its key"
@@ -126,7 +136,7 @@ say_as panel "$port" -t andrei/south/approval -m "{\"run\":\"$other\",\"yes\":tr
 
 title "The flow page gets every message once, and what the sons say about themselves"
 get /flow | grep -q '<title>sfandrei flow' || fail "no flow page"
-n=0; until get /api/flow | grep -q '"kind":"load".*"watch":{"lives":{"life":3,"died":"it hung".*"act":{"lives":{"life":1.*"desk":{"lives":.*"now":430.*"name":"approval","state":"awaiting"'; do n=$((n + 1)); [ $n -lt 200 ] || fail "the flow is not complete: $(get /api/flow)"; sleep 0.05; done
+n=0; until get /api/flow | grep -q '"kind":"load".*"watch":{"lives":{"life":4,"died":"it hung".*"act":{"lives":{"life":1.*"desk":{"lives":.*"now":430.*"name":"approval","state":"awaiting"'; do n=$((n + 1)); [ $n -lt 200 ] || fail "the flow is not complete: $(get /api/flow)"; sleep 0.05; done
 last=$(get /api/flow | sed 's/.*"last":\([0-9]*\).*/\1/')
 get "/api/flow?after=$last" | grep -q "\"n\":$last," && fail "a message came twice"
 
@@ -262,4 +272,4 @@ end=0; MQTT_USER=sfandrei MQTT_PASSWORD=sfandrei-secret timeout 20 "$work/sfandr
 [ $end = 3 ] || fail "exit code $end with a broken journal: $(cat "$work/scribbled")"
 [ "$(count "$work/scribbled" "draculea: act, life")" -le 2 ] && grep -q "act needs a person" "$work/scribbled" || fail "the father tried again: $(cat "$work/scribbled")"
 sleep 0.2
-printf '\nnight: ok. Three ghosts, one order in doubt, and the battery was told once.\n'
+printf '\nnight: ok. Four ghosts, one order in doubt, and the battery was told once.\n'

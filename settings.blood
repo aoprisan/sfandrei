@@ -22,7 +22,8 @@ pub struct Settings {
     pub models: Option<str> = .None,
     /// A second model that says why, if there is one.
     pub reasons: Option<str> = .None,
-    pub limits: Limits,
+    /// Of each site, in the order of `names`.
+    pub limits: Vec<Limits>,
     /// One average for each meter in each window.
     pub window: u64 = 5000000000,
     /// Silence after which a meter counts as gone. Longer than `window`.
@@ -68,14 +69,15 @@ pub fn read_settings(a: [str]) -> Result<Settings, str> needs { std.sys.Env } {
     for i in 0..names.len() {
         if !is_site_name(names[i]) || names.find_index({ n => n == names[i] }) != .Some(i) { return .Err("${names[i]} is no name for a site, or is there twice") }
     }
-    let s = Settings { server, journal: a[1].clone(), names, limits: Limits {}, reasons: .Some("model/why.json") }
+    let s = Settings { server, journal: a[1].clone(), names, limits: [], reasons: .Some("model/why.json") }
     // Our reasons say nothing about somebody else's model.
     if std.sys.Env.var("MODEL") is .Some(path) { s.model = path; s.reasons = .None }
     if std.sys.Env.var("MODEL_WHY") is .Some(path) { s.reasons = .Some(path) }
     s.models = std.sys.Env.var("MODELS")
     let wrong: Option<str> = .None
-    s.limits.grid = number("LIMIT_KW", 400, 1, 1000000, mut wrong)
-    s.limits.battery = number("BATTERY_KW", 100, LEAST_KW, 1000000, mut wrong)
+    let grid = for_each("LIMIT_KW", s.names, 400, 1, mut wrong)
+    let battery = for_each("BATTERY_KW", s.names, 100, LEAST_KW, mut wrong)
+    s.limits = [Limits { grid: grid[i], battery: battery[i] } for i in 0..s.names.len()]
     s.window = number("WINDOW_MS", 5000, 10, 3600000, mut wrong).to_u64() * MS
     s.patience = number("PATIENCE_MS", 30000, 10, 86400000, mut wrong).to_u64() * MS
     s.approval = number("APPROVAL_MS", 900000, 1, 86400000, mut wrong).to_u64() * MS
@@ -91,6 +93,34 @@ pub fn read_settings(a: [str]) -> Result<Settings, str> needs { std.sys.Env } {
     if wrong is .Some(name) { return .Err("$name makes no sense") }
     if s.patience <= s.window { return .Err("PATIENCE_MS has to be more than WINDOW_MS") }
     .Ok(s)
+}
+
+/// A setting in kW that can differ between the sites, in the order of `names`.
+priv fn for_each(name: str, names: Vec<str>, default: i64, least: i64, mut wrong: Option<str>) -> Vec<i64> needs { std.sys.Env } {
+    if shares(std.sys.Env.var(name) ?? "", names, default, least, 1000000) is .Some(all) { return all.clone() }
+    wrong = .Some(name.clone())
+    [default for _ in names]
+}
+
+/// Reads `400`, `400,north=650` or `north=650`: first what counts for all, if it is there, and then single sites. `.None` if it makes no
+/// sense. That is also so for a site that we do not know: it is a slip, and its limit would be another one than somebody thinks.
+pub fn shares(text: str, names: Vec<str>, default: i64, least: i64, most: i64) -> Option<Vec<i64>> {
+    let all = [default for _ in names]
+    if text.is_empty() { return .Some(all) }
+    let parts = text.split(",")
+    let named: Vec<str> = []
+    for i in 0..parts.len() {
+        let two = parts[i].split("=")
+        let n: Option<i64> = try { .Some(std.num.parse_i64(two[two.len() - 1])?) } catch { std.Malformed { .. } => .None, std.Overflow { .. } => .None }
+        let kw = n?
+        if kw < least || kw > most || two.len() > 2 || (two.len() == 1 && i > 0) { return .None }
+        if two.len() == 1 { all = [kw for _ in names]; continue }
+        let site = names.find_index({ x => x == two[0] })?
+        if named.contains(two[0]) { return .None }
+        named.push(two[0].clone())
+        all[site] = kw
+    }
+    .Some(all)
 }
 
 priv fn number(name: str, default: i64, least: i64, most: i64, mut wrong: Option<str>) -> i64 needs { std.sys.Env } {

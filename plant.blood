@@ -14,15 +14,32 @@ namespace sfandrei
 const LOOK_UP: u64 = 50 * MS
 const ROOM: u64 = 64
 
-/// How long an actor may be at work before we stop saying that all is well.
+/// How long an actor or a stream may be at work before we stop saying that all is well.
 const STUCK: u64 = SECOND
+/// The pulse of a stream that has ended, which is never late.
+const OVER: u64 = 18446744073709551615
 
 @derive(Copy, Eq, Show)
-pub struct Sample { pub site: u64, pub kind: Kind, pub milli: i64 }
+pub struct Sample {
+    pub site: u64,
+    pub kind: Kind,
+    pub milli: i64,
+    /// Haunted: the averages hang at this one.
+    pub stall: bool = false,
+}
+
 
 /// The time a little late, so that no reading still on its way through the channels counts as late.
 struct Behind {}
 impl kvisl.Clock for Behind { fn now(mut _c: Self) -> u64 { let at = now(); if at > LOOK_UP { at - LOOK_UP } else { 0 } } }
+
+/// The readings for a live stream, and its pulse: when it last came for the next one. It does so for every reading, and every
+/// [[LOOK_UP]] if there is none, so one that hangs is noticed (ADR 0003).
+struct Pulsing<I> { source: I, pulse: view std.sync.Atomic<u64> }
+impl<I: std.Iter<kvisl.Live<Sample>>> std.Iter<kvisl.Live<Sample>> for Pulsing<I> {
+    fn next(mut s: Self) -> Option<kvisl.Live<Sample>> { mark(s.pulse, now()); s.source.next() }
+}
+priv fn mark(pulse: std.sync.Atomic<u64>, at: u64) { pulse.store(at, .SeqCst) }
 
 /// Each meter by itself.
 struct ByMeter {}
@@ -35,7 +52,12 @@ impl kvisl.Route<SiteMsg> for ToSite { fn key(mut _f: Self, m: SiteMsg) -> u64 {
 
 struct Mean { sum: i64 = 0, count: i64 = 0 }
 impl kvisl.Fold<kvisl.Stamped<Sample>, i64> for Mean {
-    fn add(mut f: Self, move s: kvisl.Stamped<Sample>) { f.sum += s.value.milli; f.count += 1 }
+    fn add(mut f: Self, move s: kvisl.Stamped<Sample>) {
+        // There is no clock to sleep by in here.
+        while s.value.stall { let _ = now() }
+        f.sum += s.value.milli
+        f.count += 1
+    }
     fn finish(mut f: Self) -> i64 {
         let mean = f.sum / std.num.max(f.count, 1)
         f.sum = 0
@@ -56,22 +78,24 @@ priv fn sinks_of(mailboxes: Vec<std.sync.Channel<SiteMsg>>) -> Vec<std.sync.Sink
 }
 
 /// One average for each meter and window, into its site's mailbox. Ends when `readings` is closed and empty.
-fn run_averages(readings: std.sync.Channel<kvisl.Stamped<Sample>>, window: u64, mailboxes: Vec<std.sync.Channel<SiteMsg>>) {
-    let averages = kvisl.tumbling_fold_by_live(kvisl.from_channel_live(readings, LOOK_UP, Behind {}), window, mailboxes.len_linear() * KINDS, ByMeter {}, Mean {})
+fn run_averages(readings: std.sync.Channel<kvisl.Stamped<Sample>>, pulse: std.sync.Atomic<u64>, window: u64, mailboxes: Vec<std.sync.Channel<SiteMsg>>) {
+    let averages = kvisl.tumbling_fold_by_live(Pulsing { source: kvisl.from_channel_live(readings, LOOK_UP, Behind {}), pulse }, window, mailboxes.len_linear() * KINDS, ByMeter {}, Mean {})
     let mail = kvisl.scan(move averages, SayAverage {})
     let _ = kvisl.send_by(mut mail, sinks_of(mailboxes), ToSite {})
+    pulse.store(OVER, .SeqCst)
 }
 
 /// The meters that have stopped, while they are still silent. One that comes back needs no word of its own:
 /// its next average says it.
-fn run_silences(readings: std.sync.Channel<kvisl.Stamped<Sample>>, patience: u64, mailboxes: Vec<std.sync.Channel<SiteMsg>>) {
-    let quiet = kvisl.quiet_by_live(kvisl.from_channel_live(readings, LOOK_UP, Behind {}), patience, mailboxes.len_linear() * KINDS, ByMeter {})
+fn run_silences(readings: std.sync.Channel<kvisl.Stamped<Sample>>, pulse: std.sync.Atomic<u64>, patience: u64, mailboxes: Vec<std.sync.Channel<SiteMsg>>) {
+    let quiet = kvisl.quiet_by_live(Pulsing { source: kvisl.from_channel_live(readings, LOOK_UP, Behind {}), pulse }, patience, mailboxes.len_linear() * KINDS, ByMeter {})
     while quiet.next() is .Some(q) {
         if q.until.is_none() {
             let site = q.key / KINDS
             let _ = mailboxes.view_linear()[site].send(.Silent { site, kind: Kind.at(q.key % KINDS) })
         }
     }
+    pulse.store(OVER, .SeqCst)
 }
 
 /// Each site has three topics.
@@ -112,14 +136,16 @@ fn run_site(
                 match how {
                     .Crash => { return leikari.Step.Crash { reason: "haunted" } },
                     .Trap => { assert false },
+                    // For a stream, and never sent here.
+                    .Stall => (),
                     .Hang => while true { std.sys.Clock.sleep(std.time.seconds(3600)) },
                 }
             }
             s.handle(m)
             let at = moment(settings.local(), settings.hour)
             let all: Vec<Body> = []
-            if s.outlook(model, at, settings.hour, settings.limits) is .Some(o) {
-                s.decide(o, settings.limits)
+            if s.outlook(model, at, settings.hour, settings.limits[site]) is .Some(o) {
+                s.decide(o, settings.limits[site])
                 let (slot, kw) = s.needed ?? (0, 0)
                 let bodies = [Body.Forecast(o), Body.Need { slot, kw }].to_vec()
                 if reasons is .Some(f) { if s.why(f, o) is .Some(why) { bodies.push(.Why(why)) } }
@@ -163,6 +189,10 @@ pub struct Plant {
     priv mailboxes: Vec<std.sync.Channel<SiteMsg>>,
     priv reports: std.sync.Channel<kvisl.Stamped<Report>>,
     priv wire: std.sync.Channel<Outgoing>,
+    priv averages: std.sync.Atomic<u64>,
+    priv silences: std.sync.Atomic<u64>,
+    /// Since when there has been no room for a reading, or 0.
+    priv jam: std.sync.Atomic<u64>,
 }
 
 /// What a site goes by: a model for the change, and one that says why, if there is one.
@@ -181,10 +211,11 @@ pub fn with_plant<T>(settings: Settings, minds: Vec<Mind>, edge: |Plant| -> T) -
         group: leikari.Group.new(.OneForOne, policy, sites),
         readings: kvisl.channel(ROOM), for_averages: kvisl.channel(ROOM), for_silences: kvisl.channel(ROOM),
         mailboxes: move mailboxes, reports: kvisl.channel(ROOM), wire: kvisl.channel(ROOM),
+        averages: std.sync.Atomic.new(now()), silences: std.sync.Atomic.new(now()), jam: std.sync.Atomic.new(0u64),
     }
     let (answer, exits) = scope {
-        let averages = fork { run_averages(p.for_averages, settings.window, p.mailboxes) }
-        let silences = fork { run_silences(p.for_silences, settings.patience, p.mailboxes) }
+        let averages = fork { run_averages(p.for_averages, p.averages, settings.window, p.mailboxes) }
+        let silences = fork { run_silences(p.for_silences, p.silences, settings.patience, p.mailboxes) }
         let both = fork {
             let sinks = Vec.new_linear<std.sync.Sink<kvisl.Stamped<Sample>>>()
             sinks.push_linear(p.for_averages.sink())
@@ -203,7 +234,7 @@ pub fn with_plant<T>(settings: Settings, minds: Vec<Mind>, edge: |Plant| -> T) -
         std.tasks.Task.join_ok(move outbound)
         (answer, exits)
     }
-    let Plant { group, readings, for_averages, for_silences, mailboxes, reports, wire } = move p
+    let Plant { group, readings, for_averages, for_silences, mailboxes, reports, wire, .. } = move p
     leikari.Group.release(move group)
     std.sync.Channel.release(move readings)
     std.sync.Channel.release(move for_averages)
@@ -218,11 +249,18 @@ pub fn with_plant<T>(settings: Settings, minds: Vec<Mind>, edge: |Plant| -> T) -
 /// the same message again.
 pub fn Plant.offer(p: Plant, m: Inbound) -> bool {
     match m {
-        .Reading { site, kind, milli } => p.readings.try_send(kvisl.Stamped { at: now(), value: Sample { site, kind, milli } }).is_ok(),
+        .Reading { site, kind, milli } => p.read(Sample { site, kind, milli }),
         // Without a word if the actor is about to end anyway.
         .Restart(site) => { let _ = p.group.restart(site); true },
+        .Haunted { site, how: .Stall } => p.read(Sample { site, kind: .Load, milli: 0, stall: true }),
         .Haunted { site, how } => p.mailboxes.view_linear()[site].try_send(.Haunted(how)).is_ok(),
     }
+}
+
+priv fn Plant.read(p: Plant, value: Sample) -> bool {
+    let ok = p.readings.try_send(kvisl.Stamped { at: now(), value }).is_ok()
+    if ok { p.jam.store(0, .SeqCst) } else if p.jam.load(.SeqCst) == 0 { p.jam.store(now(), .SeqCst) }
+    ok
 }
 
 @derive(Eq, Show)
@@ -236,12 +274,26 @@ pub fn Plant.take(p: Plant) -> Taken {
     }
 }
 
-/// Whether every actor gets through its work. leikari cannot end one that hangs, only tell. Whoever beats
+/// Whether every actor and every stream gets through its work. Nobody can end one that hangs, only tell. Whoever beats
 /// for this process has to ask here first, or the process would look healthy with a dead site in it.
-pub fn Plant.is_well(p: Plant) -> bool { p.group.busy(std.time.nanos(STUCK)).is_empty() }
+pub fn Plant.is_well(p: Plant) -> bool { p.group.busy(std.time.nanos(STUCK)).is_empty() && p.stuck_streams().is_empty() }
 
 /// The sites that keep it from being well.
 pub fn Plant.stuck(p: Plant) -> Vec<u64> { [b.path[0] for b in p.group.busy(std.time.nanos(STUCK))] }
+
+priv fn is_late(since: u64, at: u64) -> bool { std.u64.saturating_sub(at, since) > STUCK }
+
+/// The streams that do so. The one that hands each reading on twice is the jam: nothing else would fill up before it. And if the
+/// one behind the actors hangs, they cannot get rid of their reports, and [[Plant.stuck]] names them.
+pub fn Plant.stuck_streams(p: Plant) -> Vec<str> {
+    let at = now()
+    let out: Vec<str> = []
+    if is_late(p.averages.load(.SeqCst), at) { out.push("the averages") }
+    if is_late(p.silences.load(.SeqCst), at) { out.push("the silences") }
+    let jam = p.jam.load(.SeqCst)
+    if jam > 0 && is_late(jam, at) { out.push("the readings") }
+    out
+}
 
 /// The next crash that leikari has dealt with.
 pub fn Plant.next_crash(p: Plant) -> Option<leikari.Crash> { p.group.next_crash() }
