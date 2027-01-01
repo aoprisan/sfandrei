@@ -3,6 +3,7 @@
 ///
 /// ```text
 /// program ─▶ wallet ─▶ market ─▶ wallets
+///              ├──▶ auction house ──▶ wallets
 ///              ├──▶ another wallet
 ///              │  └──▶ wager ──▶ wallets, treasury
 ///              └─────▶ treasury ──▶ budget ──▶ wallets
@@ -32,6 +33,9 @@ pub enum Letter {
     /// To another player.
     Pay { id: str, to: str, coins: u64 },
     Bet { id: str, wager: str, pick: u64, stake: u64 },
+    /// Everything about one lot at one price. `least` is the first bid that counts.
+    Auction { id: str, good: str, n: u64, least: u64, seconds: u64 },
+    Raise { id: str, good: str, lot: u64, coins: u64 },
     /// A program takes something, for whatever it gives in its own world.
     Charge { id: str, coins: u64, goods: Vec<Stack> },
     // To a wallet, from other actors.
@@ -61,6 +65,11 @@ pub enum Letter {
     // To a market.
     Offer { who: str, id: str, side: Side, n: u64, price: u64 },
     Withdraw { who: str, id: str, order: str },
+    // To an auction house.
+    Lot { who: str, id: str, n: u64, least: u64, seconds: u64 },
+    Bid { who: str, id: str, lot: u64, coins: u64 },
+    /// From itself: the time of this lot is over, if nobody has bid at the last moment.
+    Hammer { lot: u64 },
     // To a wager.
     Open { title: str, picks: Vec<Pick>, closes: i64, due: i64 },
     Stake { who: str, id: str, pick: u64, stake: u64 },
@@ -86,6 +95,7 @@ pub struct Post { pub to: str, pub at: Option<i64> = .None, pub letter: Letter }
 pub const TREASURY: str = "treasury"
 pub fn wallet_of(who: str) -> str { "p.$who" }
 pub fn market_of(good: str) -> str { "m.$good" }
+pub fn house_of(good: str) -> str { "a.$good" }
 pub fn wager_of(id: str) -> str { "w.$id" }
 
 fn post(mut out: Vec<Post>, to: str, move letter: Letter) { out.push(Post { to: to.clone(), letter: move letter }) }

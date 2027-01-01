@@ -26,6 +26,8 @@ pub enum Fact {
     /// has neither.
     Made { who: str, id: str, goods: Vec<Stack>, takes: Vec<Stack> = [], fee: u64 = 0 },
     Sold { good: str, n: u64, price: u64, seller: str, buyer: str },
+    /// `coins` is for all of it, and not for one.
+    Auctioned { good: str, n: u64, coins: u64, seller: str, buyer: str },
     Opened { wager: str, title: str },
     Staked { who: str, wager: str, pick: u64, stake: u64 },
     /// Without a winner everybody got the stake back. `kept` is what the treasury got.
@@ -37,7 +39,7 @@ pub enum Fact {
 pub fn Fact.kind(f: Fact) -> str {
     match f {
         .Joined { .. } => "joined", .Welcomed { .. } => "welcomed", .Found { .. } => "found", .Given { .. } => "given", .Rewarded { .. } => "rewarded", .Paid { .. } => "paid", .Charged { .. } => "charged", .Made { .. } => "made",
-        .Sold { .. } => "sold", .Opened { .. } => "opened", .Staked { .. } => "staked", .Ended { .. } => "ended", .Won { .. } => "won",
+        .Sold { .. } => "sold", .Auctioned { .. } => "auctioned", .Opened { .. } => "opened", .Staked { .. } => "staked", .Ended { .. } => "ended", .Won { .. } => "won",
     }
 }
 

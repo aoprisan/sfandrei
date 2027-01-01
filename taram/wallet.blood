@@ -164,6 +164,21 @@ pub fn Wallet.hear(mut w: Wallet, g: Game, who: str, l: Letter, now: i64, mut ou
             w.note(id, .Working, "on its way")
             post(mut out, wager_of(wager), .Stake { who: who.clone(), id: id.clone(), pick, stake })
         },
+        .Auction { id, good, n, least, seconds } => {
+            if !g.has_good(good) || !fits(n) || !fits(least) || seconds < SHORTEST_SALE || seconds > LONGEST_SALE { w.note(id, .Refused, "an auction takes $SHORTEST_SALE to $LONGEST_SALE seconds, and needs a good, how many, and the least price"); return }
+            if !take(mut w.goods, [Stack { good: good.clone(), n }]) { w.note(id, .Refused, "you do not have that much"); return }
+            w.note(id, .Working, "on its way")
+            post(mut out, house_of(good), .Lot { who: who.clone(), id: id.clone(), n, least, seconds })
+        },
+        // A seller names who may bid by what they sell, so this is as good as a payment, and the welcome stays here as well.
+        .Raise { id, good, lot, coins } => {
+            if !g.has_good(good) || !fits(coins) { w.note(id, .Refused, "a bid is 1 to $MOST"); return }
+            let spare = w.spare(g)
+            if spare < coins { w.note(id, .Refused, "you can bid $spare coins: the welcome is not for auctions"); return }
+            w.coins -= coins
+            w.note(id, .Working, "on its way")
+            post(mut out, house_of(good), .Bid { who: who.clone(), id: id.clone(), lot, coins })
+        },
         .Charge { id, coins, goods } => {
             if coins > MOST || goods.any({ s => !fits(s.n) }) { w.note(id, .Refused, "no such charge"); return }
             if w.coins < coins || !take(mut w.goods, goods) { w.note(id, .Refused, "you do not have that much"); return }

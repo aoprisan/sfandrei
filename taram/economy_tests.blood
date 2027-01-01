@@ -2,7 +2,7 @@
 /// audit has to be right.
 namespace taram
 
-struct Paper { game: Game, now: i64, wallets: Map<str, Wallet>, markets: Map<str, Market>, wagers: Map<str, Wager>, treasury: Treasury, mail: Vec<Post>, trades: Vec<Trade>, budgets: Map<str, Budget> = Map.new(), facts: Vec<Fact> = [] }
+struct Paper { game: Game, now: i64, wallets: Map<str, Wallet>, markets: Map<str, Market>, wagers: Map<str, Wager>, treasury: Treasury, mail: Vec<Post>, trades: Vec<Trade>, budgets: Map<str, Budget> = Map.new(), houses: Map<str, House> = Map.new(), facts: Vec<Fact> = [] }
 
 fn small_game() -> Game {
     Game {
@@ -30,6 +30,7 @@ fn Paper.deliver(mut p: Paper) {
         else if m.to == TREASURY { p.treasury.hear(m.letter, mut out) }
         else if m.to.starts_with("p.") { let w = p.wallets.get(key) ?? Wallet {}; w.hear(p.game, key, m.letter, p.now, mut out); p.wallets.insert(key, w) }
         else if m.to.starts_with("m.") { let k = p.markets.get(key) ?? Market {}; k.hear(key, m.letter, mut out, mut p.trades); p.markets.insert(key, k) }
+        else if m.to.starts_with("a.") { let h = p.houses.get(key) ?? House {}; h.hear(key, m.letter, p.now, mut out); p.houses.insert(key, h) }
         else { let w = p.wagers.get(key) ?? Wager {}; w.hear(key, p.game.rake, m.letter, p.now, mut out); p.wagers.insert(key, w) }
         for o in out { p.mail.push(o.clone()) }
     }
@@ -40,6 +41,7 @@ fn Paper.audit(p: Paper) -> Audit {
     let c = Count {}
     for w in p.wallets.values() { c.wallet(w) }
     for (good, m) in p.markets.entries() { c.market(good, m) }
+    for (good, h) in p.houses.entries() { c.house(good, h) }
     for w in p.wagers.values() { c.wager(w) }
     for b in p.budgets.values() { c.budget(b) }
     c.treasury(p.treasury)
@@ -58,6 +60,10 @@ fn on_time(p: Paper) -> bool {
         if w.making != w.works.len() || w.works.len() > BENCHES || w.wakes.len() > 2 { return false }
         for x in w.works { if x.due <= p.now || !w.wakes.any({ t => t <= x.due }) { return false } }
         for t in w.wakes { if p.mail.filter({ m => m.to == wallet_of(who) && m.at == .Some(t) }).len() != 1 { return false } }
+    }
+    for (good, h) in p.houses.entries() {
+        // One letter for each lot, never more, and it comes no later than the lot ends.
+        for l in h.lots { if l.due <= p.now || p.mail.filter({ m => m.letter is .Hammer { lot } && lot == l.lot && m.to == house_of(good) && (m.at ?? 0) <= l.due }).len() != 1 { return false } }
     }
     true
 }
@@ -281,7 +287,7 @@ test "whatever comes in whatever order, nothing is lost or made up" {
             let price = if t.uint_span(0, 9) == 0 { edge[t.uint_span(0, 4)] } else { t.uint_span(1, 12) }
             let side: Side = if t.draw<bool>() { .Buy } else { .Sell }
             let thing = if t.uint_span(0, 3) == 0 { "plank" } else { "wood" }
-            match t.uint_span(0, 17) {
+            match t.uint_span(0, 22) {
                 0 => p.join(who),
                 1 | 2 => p.tell(to, .Found { good: thing, n }),
                 3 | 4 | 5 => p.tell(to, .Order { id, side, good: thing, n, price }),
@@ -295,6 +301,13 @@ test "whatever comes in whatever order, nothing is lost or made up" {
                 14 | 15 => {
                     let before = p.wallet(who).coins
                     p.tell(to, .Pay { id, to: names[t.uint_span(0, 2)].clone(), coins: n })
+                    let after = p.wallet(who)
+                    if after.coins < before && after.coins < (after.welcome ?? 1000) { good = false }
+                },
+                18 => p.tell(to, .Auction { id, good: thing, n, least: price, seconds: t.uint_span(9, 30) }),
+                19 | 20 | 21 => {
+                    let before = p.wallet(who).coins
+                    p.tell(to, .Raise { id, good: thing, lot: t.uint_span(1, 4), coins: n })
                     let after = p.wallet(who)
                     if after.coins < before && after.coins < (after.welcome ?? 1000) { good = false }
                 },

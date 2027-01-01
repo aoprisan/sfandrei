@@ -52,6 +52,12 @@ test "two friends who sell to each other get nowhere, not even by turns" {
         let won = q.winners(0)
         assert if round == 1 { won == [("x", 500, 30)] } else { won.is_empty() }
     }
+    // Nor does it help to sell on the market and to hand it back in an auction.
+    let a = play()
+    for _i in 0..3 { a.sells(1, "x", "y", 500)?; a.tell(2, .Auctioned { good: "wood", n: 500, coins: 1, seller: "y", buyer: "x" })? }
+    a.sells(3, "ana", "shop", 5)?
+    a.tell(100, .Joined { who: "somebody" })?
+    assert a.winners(0) == [("ana", 5, 30)]
 }
 
 test "without all of the news nobody wins" {

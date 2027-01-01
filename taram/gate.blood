@@ -127,6 +127,7 @@ const ME: u32 = 3
 const REGION: u32 = 4
 const MARKET: u32 = 5
 const WAGERS: u32 = 6
+const AUCTIONS: u32 = 11
 const QUESTS_OF: u32 = 7
 const PRICES_OF: u32 = 8
 const CONTESTS_OF: u32 = 10
@@ -232,6 +233,7 @@ layer Doors(c: vircolac.nats.Client, secret: str, ledger: std.sync.Mutex<Ledger>
             return .Reply(said(ask_world(c, Wish.See { x, y }, wait())))
         }
         if meta.route_id == MARKET { return .Reply(said(ask_bank(c, Ask.Market { good: req.param(0) ?? "" }, wait()))) }
+        if meta.route_id == AUCTIONS { return .Reply(said(ask_bank(c, Ask.Auctions { good: req.param(0) ?? "" }, wait()))) }
         if meta.route_id == PRICES_OF { return .Reply(said(ask(c, PRICES_AT, std.json.encode(PriceOf { good: req.param(0) ?? "", span: req.param(1) ?? "" }), wait()))) }
         if meta.route_id == WAGERS { return .Reply(said(ask_bank(c, Ask.Wagers, wait()))) }
         // Everybody may look, and whoever shows a key sees their own place as well.
@@ -271,6 +273,7 @@ layer Site: http.Exchange {
         b.add_with_plan(.Get, "/contests", CONTESTS_OF, plan)?
         b.add_with_plan(.Get, "/region/{x}/{y}", REGION, plan)?
         b.add_with_plan(.Get, "/market/{good}", MARKET, plan)?
+        b.add_with_plan(.Get, "/auctions/{good}", AUCTIONS, plan)?
         b.add_with_plan(.Get, "/prices/{good}/{span}", PRICES_OF, plan)?
         b.add_with_plan(.Get, "/wagers", WAGERS, plan)?
     }
