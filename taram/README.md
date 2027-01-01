@@ -11,7 +11,7 @@ It is a sample on a pre-alpha language. **Coins are play money**: nothing here b
 ## The first minutes
 
 ```sh
-just play     # the browser game at http://127.0.0.1:8081/
+just play     # the browser game at http://127.0.0.1:8081/, or another game: just play games/valley.json
 just show     # everything with three pretend players, a merchant, quests, contests and a price history, and what to type to join them
 just realm    # the same with crashes, checked by a script, in about a minute
 just storm    # random deaths for 45 seconds, or as many as you say
@@ -19,7 +19,13 @@ just storm    # random deaths for 45 seconds, or as many as you say
 
 All four need `mosquitto` with its clients and `nats-server`. `taram` without arguments says how to start each part by hand.
 
-`just play` starts a temporary Meadow world. Select the tree, wait for the pawn to arrive, then gather wood. Two wood and one coin make three planks. The board shows 25 destinations near home. Market buttons place single-unit wood orders at the displayed price. Below them are the auctions of wood: bid, or sell 5 wood for a minute. Unfilled orders can stay on the book.
+`just play` starts a temporary Meadow world. Select the tree, wait for the pawn to arrive, then gather wood. Two wood and one coin make three planks. The board shows 25 destinations near home. Market buttons place single-unit wood orders at the displayed price. Unfilled orders can stay on the book.
+
+Below them are the **auctions of every good**. Choose what to sell from what you have, how many, the lowest price for all of it, and for how long. The open auctions of all goods are in one list, the one that ends first on top, and can be filtered by good. You can only bid with what you have beyond the coins that everybody gets for coming, so sell something first. If the bank refuses an auction, its reason stands at the form.
+
+`just play games/valley.json` plays another game file. Goods, recipes and places come from the file. Only the meadow has a drawn map, and any other game has a button for each place. In the valley you trade at the market only, and the page shows the way there. Merchant, quests, contests and races have files of their own for the meadow, so they are not in other games.
+
+Each open page makes at most seven requests a second, however many goods the game has: two of them read auctions, first of the good that you look at and then of the others in turn. So with many goods the list is a little behind, and the bank refuses a bid that somebody has beaten.
 
 Open [Admin](http://127.0.0.1:8081/admin) and enter the separate admin key printed by `just play`. Set `WEB_PORT` to change the browser port. The local monitor reports supervisor status and observed process lives, samples simulated commands roughly once a second, and checks the bank and wood prices roughly every ten seconds. Audit timing includes the local command round trip. Admin can pause or resume the three simulated players after confirmation. Other services and human players continue. The monitor retains up to 80 events and 60 samples per chart in the temporary world.
 

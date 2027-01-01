@@ -1,0 +1,193 @@
+/// The auctions of the page: what it may ask for, what it makes of the answers, and how they look.
+namespace meadow
+
+/// An auction. `next` is the least that the next bid has to be, and `due` is in milliseconds since 1970.
+@derive(std.Json)
+pub struct Lot { lot: u64, seller: str, n: u64, best: u64, next: u64, bids: u64, due: u64 }
+/// All open auctions of one good.
+@derive(std.Json)
+pub struct House { good: str, lots: Vec<Lot> }
+
+/// How a command stands, as the bank keeps it.
+@derive(std.Json)
+pub struct Receipt { id: str, state: str, note: str }
+
+/// What somebody is typing into the form, and what the bank had against it.
+@derive(Default)
+pub struct Draft { good: str, n: str, price: str, seconds: u64 = 60, why: str }
+
+const TIMES: [(u64, str); 4] = [(60u64, "1 minute"), (600u64, "10 minutes"), (3600u64, "1 hour"), (86400u64, "1 day")]
+/// Goods whose auctions are read at once, rows that are shown, and lines about what became of the player's own.
+const AT_ONCE: u64 = 2
+const ROWS: u64 = 20
+const LINES: u64 = 5
+
+/// The goods whose auctions are read next: first the one that was just traded, then the one that is looked at, and then the others in turn.
+/// So the page makes the same few requests, however many goods the game has.
+fn next_goods(mut m: Page) -> Vec<str> {
+    let all = m.game.goods.len()
+    let out: Vec<str> = []
+    for g in [m.traded.clone(), m.only.clone()] { if g != "" && out.len() < AT_ONCE && !out.contains(g) { out.push(g.clone()) } }
+    for _i in 0..all {
+        if out.len() >= AT_ONCE { break }
+        m.turn = (m.turn + 1) % all
+        if !out.contains(m.game.goods[m.turn]) { out.push(m.game.goods[m.turn].clone()) }
+    }
+    m.traded = ""
+    out
+}
+
+/// Puts what was read in the place of what was known. The goods that were not read stay as they were.
+fn learn(mut all: Vec<House>, new: Vec<House>) {
+    for h in new {
+        if all.find_index({ x => x.good == h.good }) is .Some(i) { all[i] = h.clone() } else { all.push(h.clone()) }
+    }
+}
+
+/// The id of a bid says what it was for, because the bank's receipt does not. A good has no `_` in its name.
+fn bid_mark(good: str, lot: u64) -> str { "b_${good}_${lot}_" }
+fn sale_mark(good: str) -> str { "s_${good}_" }
+
+/// The id for a command: a mark if the page wants to know it again, and dice, in the 40 letters that the bank allows.
+fn id_for(act: str, order: Order, dice: str) -> str {
+    let mark = if act == "bid" { bid_mark(order.good, order.lot) } else if act == "auction" { sale_mark(order.good) } else { "" }
+    let id = "$mark$dice"
+    if id.len() > 40 { id[0..40].clone() } else { id }
+}
+
+/// Whether the best bid is the player's own.
+fn leads(bag: Bag, good: str, lot: u64) -> bool { bag.receipts.any({ r => r.state == "Working" && r.id.starts_with(bid_mark(good, lot)) }) }
+
+/// What became of the player's own auctions and bids, the newest first. What is still open stands in the list above.
+fn outcomes(bag: Bag) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..bag.receipts.len() {
+        if out.len() == LINES { break }
+        let r = bag.receipts[bag.receipts.len() - 1 - i].clone()
+        let parts = r.id.split("_")
+        if r.state == "Working" || parts.len() < 3 || parts[0] != "b" && parts[0] != "s" { continue }
+        out.push("${parts[1]} · ${r.note}")
+    }
+    out
+}
+
+/// A whole number that was typed in, if it is one.
+fn typed(s: str) -> u64 { std.num.parse_u64(s.trim()) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 } }
+
+/// Takes what was typed, and sends it if the bank could say yes. Otherwise it stays in the form, with the reason.
+fn sell(mut m: Page, input: dreyri.Input, mut fx: dreyri.Effects<Msg>) {
+    m.draft = Draft { good: input.get("good"), n: input.get("n"), price: input.get("price"), seconds: typed(input.get("seconds")), why: "" }
+    let have = amount(m.data.bag, m.draft.good)
+    let n = typed(m.draft.n)
+    let price = typed(m.draft.price)
+    m.draft.why = if have == 0 { "You have nothing of that any more" }
+        else if n == 0 { "How many? It has to be a whole number" }
+        else if n > have { "You have only $have ${m.draft.good}" }
+        else if price == 0 { "The lowest price is 1 coin or more" }
+        else if !TIMES.any({ t => t.0 == m.draft.seconds }) { "How long shall it take?" }
+        else { "" }
+    if m.draft.why == "" { send(mut m, mut fx, "auction", Order { good: m.draft.good.clone(), n, price, seconds: m.draft.seconds }) }
+}
+
+fn bid(mut m: Page, good: str, lot: u64, price: u64, mut fx: dreyri.Effects<Msg>) {
+    let there = m.houses.any({ h => h.good == good && h.lots.any({ l => l.lot == lot && l.next == price }) })
+    if !there { m.note = "Somebody was faster · check the new bid" }
+    else if price > m.data.bag.can_pay { m.note = "You can bid ${m.data.bag.can_pay} coins: the welcome is not for auctions" }
+    else { send(mut m, mut fx, "bid", Order { good: good.clone(), lot, price }) }
+}
+
+/// The places where this game trades. None if that is anywhere.
+fn markets(g: Game) -> Vec<Spot> { [s.clone() for s in g.places if g.market != "" && s.kind == g.market] }
+
+/// The market to go to, if the game has any and the player is at none.
+fn way(m: Page) -> Option<Spot> {
+    let here = standing_at(m)
+    let best: Option<(u64, Spot)> = .None
+    for s in markets(m.game) {
+        let far = u64.MAX
+        if here is .Some(p) {
+            let dx = apart(p.0, s.x * 1000 + 500)
+            let dy = apart(p.1, s.y * 1000 + 500)
+            far = dx * dx + dy * dy
+            if far <= s.reach * s.reach * 1_000_000 { return .None }
+        }
+        if best is .Some(x) && x.0 <= far { continue }
+        best = .Some((far, s.clone()))
+    }
+    if best is .Some(x) { .Some(x.1.clone()) } else { .None }
+}
+
+fn apart(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
+
+priv fn labelled(mut v: dreyri.View<Msg>, label: str, body: (mut dreyri.View<Msg>) -> ()) {
+    v.el("label", []) { mut v => v.leaf("span", [], label); body(mut v) }
+}
+
+priv fn option(mut v: dreyri.View<Msg>, id: str, value: str, label: str, chosen: bool) {
+    // With an id, so that the page finds it again when there is one more above it. By position the choice would change without a word.
+    if chosen { v.leaf("option", [("id", id.clone()), ("value", value.clone()), ("selected", "")], label) } else { v.leaf("option", [("id", id.clone()), ("value", value.clone())], label) }
+}
+
+priv fn form(m: Page, mut v: dreyri.View<Msg>) {
+    let mine: Vec<Item> = [x.clone() for x in m.data.bag.goods if x.n > 0]
+    if mine.is_empty() { v.leaf("p", [], "You have nothing to sell yet"); return }
+    v.form([("id", "sell"), ("class", "sell")], Msg.Auction) { mut v =>
+        labelled(mut v, "Sell") { mut v =>
+            v.el("select", [("name", "good")]) { mut v => for x in mine { option(mut v, "sell-${x.good}", x.good, "${icon(x.good)} ${x.good} · you have ${x.n}", x.good == m.draft.good) } }
+        }
+        labelled(mut v, "How many") { mut v => v.void("input", [("name", "n"), ("type", "number"), ("inputmode", "numeric"), ("min", "1"), ("step", "1"), ("required", ""), ("value", m.draft.n.clone())]) }
+        labelled(mut v, "Lowest price for all") { mut v => v.void("input", [("name", "price"), ("type", "number"), ("inputmode", "numeric"), ("min", "1"), ("step", "1"), ("required", ""), ("value", m.draft.price.clone())]) }
+        labelled(mut v, "For") { mut v =>
+            v.el("select", [("name", "seconds")]) { mut v => for t in TIMES { option(mut v, "for-${t.0}", "${t.0}", t.1, t.0 == m.draft.seconds) } }
+        }
+        v.leaf("button", [("type", "submit")], "Auction")
+    }
+    if m.draft.why != "" { v.leaf("p", [("role", "alert")], m.draft.why) }
+}
+
+@derive(Eq, Show)
+struct Row { good: str, i: u64, due: u64 }
+
+fn auctions(m: Page, mut v: dreyri.View<Msg>) {
+    v.leaf("h2", [], "Auctions")
+    if way(m) is .Some(s) {
+        v.leaf("p", [], "Trading works only at a market. The next one is at ${s.x}, ${s.y}")
+        v.button([("class", "take")], "Walk to the market", Msg.Walk { x: s.x, y: s.y })
+    }
+    form(m, mut v)
+    let count: u64 = 0
+    let rows: Vec<Row> = []
+    for h in m.houses {
+        count += h.lots.len()
+        if m.only == "" || m.only == h.good { for i in 0..h.lots.len() { rows.push(Row { good: h.good.clone(), i, due: h.lots[i].due }) } }
+    }
+    rows.sort_by_key({ r => r.due })
+    if count > 0 || m.only != "" {
+        v.el("div", [("class", "chips")]) { mut v =>
+            v.button([("aria-pressed", if m.only == "" { "true" } else { "false" })], "All · $count", Msg.Look { good: "" })
+            for h in m.houses { if h.lots.len() > 0 || h.good == m.only { v.button([("aria-pressed", if h.good == m.only { "true" } else { "false" })], "${icon(h.good)} ${h.good} · ${h.lots.len()}", Msg.Look { good: h.good.clone() }) } }
+        }
+    }
+    if rows.is_empty() { v.leaf("p", [], "Nobody sells at the moment") } else { v.leaf("p", [], "You can bid up to 🪙 ${m.data.bag.can_pay}. The coins you got for coming are not for auctions") }
+    for k in 0..std.num.min(rows.len(), ROWS) {
+        let r = rows[k].clone()
+        let .Some(h) = m.houses.find_index({ h => h.good == r.good }) else { continue }
+        lot(m, r.good, m.houses[h].lots[r.i], mut v)
+    }
+    if rows.len() > ROWS { v.leaf("p", [], "and ${rows.len() - ROWS} more, which end later") }
+    let said = outcomes(m.data.bag)
+    if said.len() > 0 { v.leaf("h2", [], "Your auctions and bids") }
+    for s in said { v.leaf("p", [("class", "said")], s) }
+}
+
+priv fn lot(m: Page, good: str, l: Lot, mut v: dreyri.View<Msg>) {
+    let time = std.u64.saturating_sub(l.due, m.data.now)
+    v.el("div", [("class", "row"), ("id", "lot-$good-${l.lot}")]) { mut v =>
+        v.leaf("span", [], "${icon(good)} ${l.n} $good from ${if l.seller == m.who { "you" } else { l.seller }} · ${if l.bids == 0 { "no bid" } else { "🪙 ${l.best}" }} · ${left(time)}")
+        if l.seller == m.who { v.leaf("small", [], "yours") }
+        else if leads(m.data.bag, good, l.lot) { v.leaf("small", [], "you lead") }
+        else if time == 0 { v.leaf("small", [], "over") }
+        else if l.next > m.data.bag.can_pay { v.leaf("button", [("type", "button"), ("disabled", ""), ("title", "You can bid only ${m.data.bag.can_pay}")], "Bid 🪙 ${l.next}") }
+        else { v.button([("title", "For all of it. If somebody bids more, you have your coins back")], "Bid 🪙 ${l.next}", Msg.Bid { good: good.clone(), lot: l.lot, price: l.next }) }
+    }
+}
