@@ -4,10 +4,9 @@ For whoever goes on from here in a new session. Delete this file when its list i
 
 ## Where things stand
 
-- **0.19.0 is out.** `main` has Blood 0.0.30 on top, in `CHANGELOG.md` under "Not released yet".
+- **0.20.0 is prepared**, and out when the owner has published its tag. It has the shared flush of taram's bank, and Blood 0.0.30.
 - **Everything in `ROADMAP.md` is done or decided**. usturoi is gone.
 - **The nine libraries are merged for Blood 0.0.30**, and both apps use the tags for it. dreyri needs none, as its library is the same as in v0.10.0.
-- **A release is open to the owner.** What it would hold stands in `CHANGELOG.md`.
 
 ## Next
 

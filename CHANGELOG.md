@@ -1,6 +1,10 @@
 # Changelog
 
-## Not released yet
+## 0.20.0, 1 January 2027
+
+**taram's bank is nearly twice as fast when many ask at once**, and both applications are for Blood 0.0.30.
+
+**Upgrading** needs no conversion, and the way back is open. A realm of 0.19.0 was killed with work on its way and went on with 0.20.0, then with 0.19.0 and with 0.20.0 again. What the bank had said yes to was there each time, and the news had no gap.
 
 - **taram's bank does nearly twice as many commands**: 1,572 to 1,694 a second in place of 827 to 953, with 32 at once. Commands that wait at the same time share one flush, and each is still answered only after that. One that comes alone is as fast as before.
 - **For Blood 0.0.30.** Blood 0.0.28 still works on the same journals: a bank went from one to the other and back, and an activation that waited for a person went on with the new one. With skeyti 0.3.4, kvisl 0.2.3, leikari 0.2.3, draculea 0.3.4, strigoi 0.8.1, transilvania 0.3.4, pricolici 0.2.4 and vircolac 0.16.6. They do the same as before.
