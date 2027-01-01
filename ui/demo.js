@@ -9,7 +9,7 @@
   const kw = (i, t) => MIDDLE[i] + SWING[i] * Math.sin((t - born) / SLOW * 2 * Math.PI + i * 1.9) + 2 * Math.sin(t / 900 + i)
   const son = up => ({ on: true, life: 1, died: '', born: Date.now() - up })
   const sons = { watch: son(90000), act: son(90000), desk: son(90000) }
-  const desk = { limit: 32, waiting: 0, served: 41, away: 0 }, count = { readings: 1080, said: 120, crashes: 0, restarts: 0, orders: 2 }
+  const desk = { limit: 128, waiting: 0, served: 41, away: 0 }, count = { readings: 1080, said: 120, crashes: 0, restarts: 0, orders: 2 }
   const sites = NAMES.map((name, i) => ({ name, i, now: { run: '', kw: 0, stage: '', ask: '', since: 0, by: '' }, changed: 0, steps: [], past: Array.from({ length: 2 + (i < 2) }, (_, k) => ({ run: `${name}-${498998 - k}`, kw: k === 1 && i % 2 ? 0 : [21, 24, 45][k], stage: k === 1 && i % 2 ? 'called off' : 'settled', by: ['ana', 'ben'][(k + i) % 2], at: Date.now() - (k + 1) * 86400000 + i * 2400000 })), need: 0, slot: 499000, quiet: Date.now() + 2500 + i * 9000, ledger: { calls: 2 - (i > 1), refusals: i % 2, kw: [66, 71, 24][i], last: '' }, f: null, why: null }))
   const at = (ms, act) => { later.push([Date.now() + ms, act]); later.sort((a, b) => a[0] - b[0]) }
   const went = (kind, site, text) => { moves.push({ n: ++n, t: Date.now(), kind, site, text }); if (moves.length > 400) moves.shift() }

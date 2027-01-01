@@ -44,7 +44,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - **`/whatif` sends nothing** and only asks for weather that the model was trained on (ADR 0011).
 - **Exit code 3 only if another life cannot help** (ADR 0010).
 - **No son waits longer than its beat.** A call to JetStream may take 700 ms, so beat between two of them.
-- **Do not claim that pricolici is better here than a fixed limit.** Nobody measured it.
+- **Claim no more for pricolici's moving limit than ADR 0008 measured**, and that was in made-up crowds.
 - **Opening the journal reads all of it.** So never once per run: ask an open `Crypt` with `fate`. Beat for each run all the same, and tidy every hour.
 - A new way to die belongs in `tools/storm.py`, or in the one of `taram/`. Take the guarantee out in a copy and see the storm fail.
 - Every channel is bounded, and the edge empties `wire` before it waits.
