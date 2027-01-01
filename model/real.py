@@ -43,6 +43,15 @@ def fetch(folder, what):
     return file
 
 
+def buildings(folder, which):
+    """Their loads, and the weather by place."""
+    sky = pd.read_csv(fetch(folder, "weather"), parse_dates=["timestamp"])
+    loads = pd.read_csv(fetch(folder, which), index_col=0, parse_dates=True).asfreq("h")
+    # Sites about as large as ours, with hardly a gap. Nothing else was chosen, and this was chosen before any result.
+    there = loads.notna().groupby(loads.index.year).mean().min()
+    return loads.loc[:, loads.mean().between(100, 1000) & (there >= 0.95)], {place: x.drop_duplicates("timestamp").set_index("timestamp") for place, x in sky.groupby("site_id")}
+
+
 def learn(x, y): return xgb.train(PARAMS, xgb.DMatrix(x, y), 60)
 def ask(model, x): return model.predict(xgb.DMatrix(x))
 
@@ -108,12 +117,7 @@ def main():
     HERE = pathlib.Path(__file__).resolve().parent
     folder = pathlib.Path(sys.argv[1])
     folder.mkdir(parents=True, exist_ok=True)
-    sky = pd.read_csv(fetch(folder, "weather"), parse_dates=["timestamp"])
-    WEATHER = {place: x.drop_duplicates("timestamp").set_index("timestamp") for place, x in sky.groupby("site_id")}
-    LOADS = pd.read_csv(fetch(folder, "raw" if "raw" in sys.argv[2:] else "cleaned"), index_col=0, parse_dates=True).asfreq("h")
-    # Sites about as large as ours, with hardly a gap. Nothing else was chosen, and this was chosen before any result.
-    there = LOADS.notna().groupby(LOADS.index.year).mean().min()
-    LOADS = LOADS.loc[:, LOADS.mean().between(100, 1000) & (there >= 0.95)]
+    LOADS, WEATHER = buildings(folder, "raw" if "raw" in sys.argv[2:] else "cleaned")
     with multiprocessing.get_context("fork").Pool(os.cpu_count()) as pool: all = pd.DataFrame([x for rows in pool.imap_unordered(one, LOADS.columns) for x in rows])
 
     ways = all.groupby("way", sort=False)

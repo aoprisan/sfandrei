@@ -24,4 +24,4 @@ So it is careful: with two to eight weeks it gives something away, and in return
 
 **What it does not say.** The buildings have hourly means, and the plant sees five seconds. Nobody has tried it on the readings of a real plant, and the table does not say what a site's own last quarter will. `learn.py` prints that for each site.
 
-**What was left out.** Nothing trains by itself: a model that changes at night without anybody looking would decide about batteries. A new one counts from the next start of `watch`. `/whatif` has no model for a site yet, so with `MODELS` it is off unless `MODEL_LOAD` names one.
+**What was left out.** Nothing trains by itself: a model that changes at night without anybody looking would decide about batteries. A new one counts from the next start of `watch`. `/whatif` gets no model for a site, because on real buildings it was mostly worse than none ([ADR 0011](0011-what-if.md)). So with `MODELS` it is off unless `MODEL_LOAD` names one.

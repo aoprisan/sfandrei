@@ -11,6 +11,7 @@
 - The load chart of the admin page fits sites of any size. Before, it ended at 600 kW.
 - **A stream that hangs is noticed.** Until now only the actors were watched. `watch` stops its beat, says who it was, and gets another life. `andrei/SITE/haunt` takes `stall` to try it.
 - **The desk lets 128 wait from the start**, and not 32. Measured against fixed limits, the moving one is worth keeping, and this is the better place to begin ([ADR 0008](docs/adr/0008-the-waiting-room.md)).
+- With `MODELS`, `/whatif` stays off. `model/weather.py` tried a model of the site's own for it, and on real buildings that was mostly worse than one that knows no weather ([ADR 0011](docs/adr/0011-what-if.md)).
 - **Without its load meter a site has no forecast.** Before, the model guessed from the hour and the weather. So no battery is called for such a site until the meter speaks again.
 - The model that comes with the program still knows only made-up data, and is still worse than no model on real buildings. [ADR 0014](docs/adr/0014-the-forecast-on-real-buildings.md) has all numbers, and `model/real.py` measures them again.
 
