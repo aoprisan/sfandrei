@@ -118,8 +118,8 @@ fn run_site(
             s.handle(m)
             let at = moment(settings.local(), settings.hour)
             let all: Vec<Body> = []
-            if s.outlook(model, at, settings.hour, settings.limits) is .Some(o) {
-                s.decide(o, settings.limits)
+            if s.outlook(model, at, settings.hour, settings.limits[site]) is .Some(o) {
+                s.decide(o, settings.limits[site])
                 let (slot, kw) = s.needed ?? (0, 0)
                 let bodies = [Body.Forecast(o), Body.Need { slot, kw }].to_vec()
                 if reasons is .Some(f) { if s.why(f, o) is .Some(why) { bodies.push(.Why(why)) } }

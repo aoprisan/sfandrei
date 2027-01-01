@@ -77,7 +77,7 @@ elif [ "${LEARN:-}" = must ]; then fail "no xgboost"
 else note "not tried, there is no xgboost"; fi
 
 title "The meters speak, and the forecast crosses the limit"
-export HAUNTED=1 HOUR=12 WINDOW_MS=400 PATIENCE_MS=2500 SILENCE_MS=2000 LIMIT_KW=400 NATS_URL="$(room desk)"
+export HAUNTED=1 HOUR=12 WINDOW_MS=400 PATIENCE_MS=2500 SILENCE_MS=2000 LIMIT_KW=400,east=500 NATS_URL="$(room desk)"
 export MQTT_CA="$work/ca.pem"
 MQTT_USER=world MQTT_PASSWORD=world-secret "$work/sfandrei" world "mqtts://localhost:$sites_port" north=430 south=440 east=300 2> "$work/world" & world=$!
 MODELS="$work/models" MQTT_USER=sfandrei MQTT_PASSWORD=sfandrei-secret "$work/sfandrei" "mqtts://localhost:$port" "$work/journal" north south east 2> "$work/log" & app=$!
@@ -89,6 +89,7 @@ run=$(sed -n 's/.*act: \(north-[0-9]*\): asking.*/\1/p' "$work/log" | head -n 1)
 other=$(sed -n 's/.*act: \(south-[0-9]*\): asking.*/\1/p' "$work/log" | head -n 1)
 [ -n "$run" ] && [ -n "$other" ] || fail "nobody was asked"
 kept andrei/east/need | grep -q '"kw":0' || fail "east needs no battery"
+kept andrei/east/forecast | grep -q '"limit":500' && kept andrei/north/forecast | grep -q '"limit":400' || fail "east and north have the limits of somebody else"
 note "transilvania: $(kept andrei/north/forecast)"
 until_in "$work/log" "watch: north has no model in $work/models and goes by model/change.json"
 if [ -s "$work/models/east.json" ]; then

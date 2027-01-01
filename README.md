@@ -178,7 +178,7 @@ Settings come from the environment:
 
 | | Default | |
 |---|---|---|
-| `LIMIT_KW`, `BATTERY_KW` | 400, 100 | what the grid connection may carry, and what a battery can give |
+| `LIMIT_KW`, `BATTERY_KW` | 400, 100 | what the grid connection may carry, and what a battery can give. `500,north=650` is 650 for north and 500 for all others |
 | `WINDOW_MS`, `PATIENCE_MS` | 5000, 30000 | the window of an average, and the silence after which a meter counts as gone |
 | `APPROVAL_MS`, `DELIVERY_MS` | 900000 | no answer by then is a no, no report by then is nothing delivered |
 | `SILENCE_MS` | 5000 | how long a son may be silent before it is killed |
@@ -217,7 +217,7 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 
 ## What is checked
 
-- 73 tests: the messages, what the pages show and to whom, where a password may go, what the desk passes on and what it refuses, who is let in when many ask, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
+- 76 tests: the messages, what the pages show and to whom, where a password may go, what the desk passes on and what it refuses, who is let in when many ask, the rules of a site, every way an activation can go, the threads of `watch`, and the outbox over every interleaving of a small world.
 - Both models against 100 answers each of XGBoost itself, to the last bit.
 - `just night`: the whole program against a real Mosquitto and a real NATS server. CI runs it as well.
 - `just storm`: 45 seconds in CI, an hour every night. Three faults came to light while it was written, and each has a test now: a verdict that came late settled the next doubt and had a battery told twice; nobody heard how a run ended if `act` died right then; and with some hundreds of old runs in the journal, `act` took so long to start that its father killed it every time. strigoi 0.5 can tell about all runs in one go, so that start is now about 130 times as fast.
