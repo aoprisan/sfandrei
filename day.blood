@@ -1,5 +1,5 @@
-/// The next day of a site in weather that somebody wishes for: `/whatif` of the panel. It asks the same model as `watch`,
-/// but nobody acts on the answer, and nothing of it leaves the panel (ADR 0011). Pure.
+/// The next day of a site in weather that somebody wishes for: `/whatif` of the panel. It asks a model for the load,
+/// where `watch` has one for the change to the next hour. Nobody acts on the answer, and nothing of it leaves the panel (ADR 0011). Pure.
 namespace sfandrei
 
 /// The weather that the model has seen often enough. Beyond it, trees say the same as at the edge.
@@ -38,7 +38,7 @@ priv fn value(part: str, name: str, least: i64, most: i64) -> Option<i64> {
 }
 
 /// The 24 hours that begin with the one of the forecast in `t`. The weather stays as wished all the time, and so does
-/// what the plant's forecast is off by today. So the first hour in the present weather is the forecast itself.
+/// what the model is off by. So the middle of the first hour in the present weather is that of the forecast.
 ///
 /// `weekday` is that of the first hour. `.None` without a forecast: nobody knows the limit then.
 pub fn ahead(model: transilvania.BandForest, t: Tile, weekday: u64, w: Wished, battery: i64) -> Option<DayAhead> {

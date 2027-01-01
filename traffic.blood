@@ -102,7 +102,7 @@ priv fn signed(by: str) -> str { if by.is_empty() { "" } else { "$by says " } }
 priv fn say(leaf: str, payload: [u8]) -> Option<str> {
     try {
         match leaf {
-            "forecast" => { let f = std.json.decode_bytes<Forecast>(payload)?; .Some("${f.low} to ${f.high} kW next hour") },
+            "forecast" => { if (try std.json.decode_bytes<Forecast>(payload)) is .Ok(f) { .Some("${f.low} to ${f.high} kW next hour") } else { let b = std.json.decode_bytes<Blind>(payload)?; .Some("none, no word from: ${std.text.join(b.silent, ", ")}") } },
             "need" => { let n = std.json.decode_bytes<Need>(payload)?; .Some(if n.kw == 0 { "nothing is missing" } else { "${n.kw} kW too much" }) },
             "reservation" => { let r = std.json.decode_bytes<Reservation>(payload)?; .Some("${r.kw} kW ${r.state}") },
             "activation" => { let a = std.json.decode_bytes<Activation>(payload)?; .Some(a.words()) },

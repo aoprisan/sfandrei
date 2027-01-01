@@ -19,7 +19,7 @@
     const mid = Math.round(kw(s.i, Date.now()) + 6), low = mid - 38 + s.i * 3, high = mid + 27
     if (s.f && s.f.mid === mid) return
     s.f = { hour: 18, low, mid, high, limit: LIMIT, silent: [] }
-    s.why = { mid, usual: 277, hour: 58, weekday: 9, temperature: 24, cloud: -3, today: mid - 365 }
+    s.why = { mid, now: mid - 6, usual: 0, hour: 9, weekday: -1, temperature: -1, cloud: -1 }
     count.said++; went('forecast', s.name, `${low} to ${high} kW next hour`)
     const need = Math.max(0, high - LIMIT)
     if ((need > 0) !== (s.need > 0)) { went('need', s.name, need ? `${need} kW too much` : 'nothing is missing') }

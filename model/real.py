@@ -62,18 +62,22 @@ def one(name):
     def hide(x): return np.where(dice.random(x.shape) < 0.05, np.nan, x).astype("f4")
 
     said = {}
-    # As the program does it: a model for the load, moved by how wrong it is about this hour.
+    # As the program did it before 0.19.0: a model for the load, moved by how wrong it is about this hour.
     def moved(model, k): return ask(model, later[new]) * k + (load[new] - ask(model, now[new])[:, 1] * k)[:, None]
-    shipped = xgb.Booster(model_file=HERE / "load.json")
-    shipped.feature_names = None
-    shipped.set_param({"nthread": 1})
-    said["the model of this folder, scaled"] = moved(shipped, mean / 300)
-    said["the same, trained on the building"] = moved(learn(hide(now[old]), load[old]), 1)
+    def ours(file):
+        m = xgb.Booster(model_file=HERE / file)
+        m.feature_names = None
+        m.set_param({"nthread": 1})
+        return m
+    said["before 0.19.0, our model, scaled"] = moved(ours("load.json"), mean / 300)
+    said["before 0.19.0, trained on it"] = moved(learn(hide(now[old]), load[old]), 1)
     for what, guess in {"as this hour": load, "as yesterday": ago(23), "as a week ago": ago(167), "this hour + yesterday's change": load + day, "this hour + last week's change": load + week}.items():
         band = np.quantile((then - guess)[old], QUANTILES)
         band[1] = 0
         said[what] = guess[new][:, None] + band
-    said["a model for the change"] = load[new][:, None] + ask(learn(hide(later[old]), (then - load)[old]), later[new])
+    # As the program does it: the load, and a model for its change.
+    said["our model, scaled"] = load[new][:, None] + ask(ours("change.json"), later[new]) * mean / 300
+    said["our way, trained on it"] = load[new][:, None] + ask(learn(hide(later[old]), (then - load)[old]), later[new])
     past = (np.c_[load, day, week] / mean).astype("f4")
     said["the same, and it knows the past"] = load[new][:, None] + ask(learn(np.c_[hide(later[old]), past[old]], (then - load)[old]), np.c_[later, past][new])
 

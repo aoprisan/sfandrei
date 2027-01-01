@@ -25,7 +25,7 @@ pub struct Plant {
 pub struct Movement { n: u64 = 0, site: str, kind: str, text: str, ago: u64 }
 /// What moved a forecast, in kW.
 @derive(std.Json, Copy)
-pub struct Why { usual: i64, hour: i64, weekday: i64, temperature: i64, cloud: i64, today: i64 }
+pub struct Why { now: i64, usual: i64, hour: i64, weekday: i64, temperature: i64, cloud: i64 }
 @derive(std.Json)
 pub struct Step { name: str, state: str, began: i64, ended: i64 }
 @derive(std.Json)

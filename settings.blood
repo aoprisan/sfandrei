@@ -17,7 +17,7 @@ pub struct Settings {
     /// Where `act` keeps its journal.
     pub journal: str,
     pub names: Vec<str>,
-    pub model: str = "model/load.json",
+    pub model: str = "model/change.json",
     /// A second model that says why, if there is one.
     pub reasons: Option<str> = .None,
     pub limits: Limits,

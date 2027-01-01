@@ -69,7 +69,7 @@ pub fn watch(s: Settings, signals: std.sys.SignalWatcher) -> u8
 {
     draculea.beat()
     let raw = std.sys.Fs.read(s.model) catch { std.sys.IoError { kind, .. } => { complain("watch", "${s.model}: ${kind.message()}"); return FAILED } }
-    let model = load_model(raw) catch { BadModel { why } => { complain("watch", "${s.model}: $why"); return FAILED } }
+    let model = load_change(raw) catch { BadModel { why } => { complain("watch", "${s.model}: $why"); return FAILED } }
     let reasons: Option<transilvania.Forest> = .None
     if s.reasons is .Some(path) {
         let text = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => { complain("watch", "$path: ${kind.message()}"); return FAILED } }

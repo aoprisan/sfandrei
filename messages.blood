@@ -4,9 +4,9 @@
 /// meters    andrei/SITE/load         431.5     kW
 ///           andrei/SITE/temperature  4.5       degrees Celsius
 ///           andrei/SITE/cloud        0.4       0 clear, 1 covered
-/// watch     andrei/SITE/forecast     {"hour":18,"low":380,"mid":402,"high":431,"limit":400,"silent":[]}         retained
+/// watch     andrei/SITE/forecast     {"hour":18,"low":380,"mid":402,"high":431,"limit":400,"silent":[]}         retained; {"silent":["load"]} if there is none
 ///           andrei/SITE/need         {"run":"north-498321","kw":31}, or {"run":"","kw":0} for none             retained
-///           andrei/SITE/why          {"mid":402,"usual":277,"hour":51,"weekday":4,"temperature":17,"cloud":3,"today":50}   retained
+///           andrei/SITE/why          {"mid":402,"now":391,"usual":0,"hour":12,"weekday":-1,"temperature":1,"cloud":-1}   retained
 /// operator  andrei/SITE/approval     {"run":"north-498321","yes":true,"by":"ana"}
 ///           andrei/SITE/verdict      {"run":"north-498321","since":1794000000000000,"happened":true,"by":"ana"}
 /// act       andrei/SITE/activation   {"run":"north-498321","kw":31,"stage":"asking","ask":"...","since":0,"by":""}   retained
@@ -153,14 +153,14 @@ pub fn Activation.words(a: Activation) -> str {
 @derive(Copy, Eq, Show, std.Json)
 pub struct Why {
     pub mid: i64,
-    /// What the model says if it knows nothing.
+    /// What the load meter says.
+    pub now: i64,
+    /// What an hour brings on average.
     pub usual: i64,
     pub hour: i64,
     pub weekday: i64,
     pub temperature: i64,
     pub cloud: i64,
-    /// How wrong the model is about this hour, as the load meter shows. 0 if that is silent.
-    pub today: i64,
 }
 
 /// One step of a run as strigoi has it on disk. Times are milliseconds since 1970, and 0 if there is none.
@@ -328,18 +328,25 @@ pub struct Outgoing { pub topic: str, pub payload: str }
 @derive(Eq, Show, std.Json)
 pub struct Forecast { pub hour: u64, pub low: i64, pub mid: i64, pub high: i64, pub limit: i64, pub silent: Vec<str> }
 
+/// In place of a [[Forecast]] while the load meter is silent.
+@derive(Eq, Show, std.Json)
+pub struct Blind { pub silent: Vec<str> }
+
+priv fn names_of(silent: [bool; 3]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..KINDS { if silent[i] { out.push(Kind.at(i).word()) } }
+    out
+}
+
 /// What a site's actor says, as a message.
 pub fn encode(names: Vec<str>, r: Report) -> Outgoing {
     let name = names[r.site].clone()
     match r.body {
-        .Forecast(o) => {
-            let silent: Vec<str> = []
-            for i in 0..KINDS { if o.silent[i] { silent.push(Kind.at(i).word()) } }
-            Outgoing {
-                topic: topic_of(name, "forecast"),
-                payload: std.json.encode(Forecast { hour: o.hour, low: o.low, mid: o.mid, high: o.high, limit: o.limit, silent }),
-            }
+        .Forecast(o) => Outgoing {
+            topic: topic_of(name, "forecast"),
+            payload: std.json.encode(Forecast { hour: o.hour, low: o.low, mid: o.mid, high: o.high, limit: o.limit, silent: names_of(o.silent) }),
         },
+        .Blind(silent) => Outgoing { topic: topic_of(name, "forecast"), payload: std.json.encode(Blind { silent: names_of(silent) }) },
         .Why(why) => Outgoing { topic: topic_of(name, "why"), payload: std.json.encode(why) },
         .Need { slot, kw } => {
             let need = if kw == 0 { Need { run: "", kw: 0 } } else { Need { run: run_of(name, slot), kw } }

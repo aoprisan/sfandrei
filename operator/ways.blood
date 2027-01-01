@@ -88,7 +88,7 @@ fn plant_ways(m: Page, p: Plant) -> Vec<flows.Flow> {
         let s = p.sites[i]
         let columns: Vec<flows.Stop> = [stop("Hour", "${f.hour}:00"), stop("Temperature", if s.temperature is .Some(t) { "${t / 1000} °C" } else { "unknown" }), stop("Cloud", if s.cloud is .Some(x) { "${x / 10}%" } else { "unknown" })]
         if i < m.depths.len() && m.depths[i].why is .Some(w) {
-            columns = [stop("Usual", "${w.usual} kW"), stop("Hour ${f.hour}:00", more(w.hour)), stop("Weekday", more(w.weekday)), stop(if s.temperature is .Some(t) { "${t / 1000} °C" } else { "Temperature" }, more(w.temperature)), stop(if s.cloud is .Some(x) { "${x / 10}% cloud" } else { "Cloud" }, more(w.cloud)), stop("Today so far", more(w.today))]
+            columns = [stop("Now", "${w.now} kW"), stop("Hour ${f.hour}:00", more(w.hour)), stop("Weekday", more(w.weekday)), stop(if s.temperature is .Some(t) { "${t / 1000} °C" } else { "Temperature" }, more(w.temperature)), stop(if s.cloud is .Some(x) { "${x / 10}% cloud" } else { "Cloud" }, more(w.cloud)), stop("Any hour", more(w.usual))]
         }
         all.push(flows.Flow {
             lib: "transilvania", does: "Decision trees: what is known about the next hour in ${s.name}, the site closest to its limit"
@@ -96,7 +96,7 @@ fn plant_ways(m: Page, p: Plant) -> Vec<flows.Flow> {
             lanes: [[known("What moved it")], [goes("Forecasts, all sites", sum(c, ["forecast"]))]]
         })
     } else {
-        all.push(flows.Flow { lib: "transilvania", does: "Decision trees: the load of the next hour", stops: [[stop("Weather and hour")], [library("Three forests", "low, middle and high")], [stop("No forecast yet")]], lanes: [[known("One row")], [goes("Forecasts, all sites", sum(c, ["forecast"]))]] })
+        all.push(flows.Flow { lib: "transilvania", does: "Decision trees: how the load changes to the next hour", stops: [[stop("Weather and hour")], [library("Three forests", "low, middle and high")], [stop("No forecast yet")]], lanes: [[known("One row")], [goes("Forecasts, all sites", sum(c, ["forecast"]))]] })
     }
 
     // The run whose last step is the newest.

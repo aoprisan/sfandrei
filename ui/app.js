@@ -37,7 +37,7 @@ function show(c, s) {
   put(c.q('.big span'), s.load === null ? 'kW, no word from the meter yet' : silent ? `kW, ${ago(s.age)}` : 'kW now')
   c.q('.big').classList.toggle('old', silent)
   const next = c.q('.next')
-  if (!f) put(next, 'No forecast yet')
+  if (!f) put(next, silent && s.load !== null ? 'No forecast without the load meter' : 'No forecast yet')
   else {
     if (!next.firstElementChild) next.replaceChildren(document.createElement('span'), ' ', document.createElement('strong'))
     put(next.firstElementChild, `Forecast for ${hour(f.hour)}`)

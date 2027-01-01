@@ -64,7 +64,7 @@ function summary(p) {
   const [head, sub] = !p.mqtt ? ['The plant is out of sight', 'The MQTT server does not answer. What you see below is old.']
     : wants.length ? [`${list(wants)} ${wants.length > 1 ? 'need' : 'needs'} your answer`, 'Without an answer nothing is sent to a battery.']
     : gone.length ? [`${list(gone)} ${gone.length > 1 ? 'are' : 'is'} gone`, 'It is started again by itself. If it stays away, look at the log of sfandrei.']
-    : mute.length ? [`No word from ${list(mute)}`, 'The load meter is silent, so the forecast knows less.']
+    : mute.length ? [`No word from ${list(mute)}`, 'The load meter is silent, so there is no forecast.']
     : over.length ? [`${list(over)} may go over the limit`, 'You are asked here before any battery gives power.']
     : ['Nothing needs you', 'You are asked here before any battery gives power.']
   return { head, sub, wants }

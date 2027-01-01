@@ -128,7 +128,8 @@ fehu, a game economy server in Rust, has solved several of the things that taram
 - **Contests**: a wager whose result a program counts from the news, such as who sells the most by six o'clock, with a table of who leads. *Done on 31 December.* `taram contests` does it out of a budget of its own, and two friends who sell to each other get nowhere, see [`DESIGN.md`](taram/DESIGN.md#contests).
 - **Holds**, coins set aside until somebody else answers. Only with the first feature that needs them, such as an auction.
 - **The plant's model on real data.** A public set of load data would say whether the forecast is worth anything. *Measured on 1 January:* it is not. It loses to "the next hour will be as this one" in 81% of 360 buildings, see [ADR 0014](docs/adr/0014-the-forecast-on-real-buildings.md).
-- **A model for the change** to the next hour in place of one for the load. It was better than no model in 98% of the same buildings, with the same four columns.
+- **A model for the change** to the next hour in place of one for the load. *Done on 1 January.* Trained on the building itself it is better than no model in 98% of them. Ours is not, because it knows only made-up data.
+- **A model for each site**, and a way to train it from the readings of the site. Without that the new way is worth nothing in a real plant.
 - **The plant's streams**: a stream of kvisl that hangs is noticed by nobody (ADR 0003).
 - **Measure or drop** pricolici's moving limit at the desk. The kitchen found no gain in one, and a fixed limit is simpler.
 
