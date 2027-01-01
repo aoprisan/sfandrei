@@ -132,6 +132,17 @@ fehu, a game economy server in Rust, has solved several of the things that taram
 - **Nobody waits longer for it**, because nobody waits for company: a command that comes alone is done alone, and as fast as before (1.2 to 1.3 ms, in one run).
 - **Where the time goes now**, in one run with 32 at once: 0.65 ms of work, 0.29 ms for the flush, 0.27 ms for the news, for each command. With 32 to a flush it is 0.48, 0.03 and 0.12 ms. The news gain because their letters share a flush, too. Each of them still waits for the answer of JetStream by itself.
 - **It is built**, for up to 32: three runs in turns gave 1,572 to 1,694 commands a second with 32 at once, where 0.19.0 gave 827 to 953. A backup waits for the end of the round, and `realm answered` kills a bank that has said yes to many at once. Answers that went out a moment before the flush passed that check, because no kill is quick enough. So a test cuts the power at each write, and that one fails then.
+- **The news, several letters at a time, was tried and is not built.** In a copy, the bank gave JetStream the facts of all letters that waited at once, and not one letter after the other. Five runs on 1 January in turns, 500 players, nothing else running:
+
+| Commands at once | One letter at a time (0.20.0) | Several | More, on average |
+|---|---|---|---|
+| 1 | 639 to 815 a second | 692 to 797 | 0.5% |
+| 8 | 1,122 to 1,263 | 1,252 to 1,340 | 11% |
+| 32 | 1,225 to 1,350 | 1,372 to 1,536 | 13% |
+
+  - It helps only a busy bank, and nobody waits for the news: with 32 at once they were at most 22 facts behind at the end, and caught up within 5 ms.
+  - It costs more than it brings. The bank would keep what waits in memory a second time, and the order would hang on a condition between the messages of a batch.
+  - If the bank is ever too slow again, this is how the copy did it: each fact but the first of a batch names the one before it in `Nats-Expected-Last-Msg-Id`. So the stream takes none after one that was lost, and only letters whose facts all arrived are over. No run had a gap, a repeat or a wrong order, but nobody has killed a bank in the middle of a batch.
 
 ## Later
 

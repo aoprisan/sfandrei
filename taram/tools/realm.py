@@ -156,7 +156,8 @@ class Realm:
         """What a game's own program could ask."""
         r = self.program("ask", "-", whom, json.dumps(what))
         assert r.stdout, r.stderr
-        return int(r.stderr.split()[0]), json.loads(r.stdout)
+        # Above the status there may be a line about why there was no answer, such as while the bank begins.
+        return int(r.stderr.splitlines()[-1]), json.loads(r.stdout)
 
     def http(self, path, body=None, key=None, headers=None):
         h = {"Content-Type": "application/json", **({"Authorization": f"Bearer {key}"} if key else {}), **(headers or {})}
@@ -1557,8 +1558,9 @@ def backups():
         Player(r, "zoe")
         r.until(lambda: any("Joined" in x["fact"] and x["fact"]["Joined"]["who"] == "zoe" for x in r.ears.all), "the news of zoe")
         first = min(x["n"] for x in r.ears.all)
-        want = sum(x["fact"]["Given"]["n"] for x in news if x["n"] < first and "Given" in x["fact"] and x["fact"]["Given"]["who"] == "ana")
-        # Stones to ana can still have been on their way to the stream.
+        # What the bank had done by then but not yet said is in the copy, too. It says that now, word for word with the same time.
+        again = {x["n"]: x for x in r.ears.all}
+        want = sum(x["fact"]["Given"]["n"] for x in news if (x["n"] < first or again.get(x["n"]) == x) and "Given" in x["fact"] and x["fact"]["Given"]["who"] == "ana")
         assert first < news[-1]["n"] and ana.goods()["stone"] == want, (first, news[-1]["n"], ana.goods(), want)
         # Life goes on, also for those who read the news.
         def wood(): return next(t["have"] for t in ana.sure("/quests", None, ana.key)[1] if t["name"] == "first-wood")
