@@ -4,14 +4,18 @@ For whoever goes on from here in a new session. Delete this file when its list i
 
 ## Where things stand
 
-- **0.20.0 is prepared**, and out when the owner has published its tag. It has the shared flush of taram's bank, and Blood 0.0.30.
+- **0.20.0 is out**, with the shared flush of taram's bank and Blood 0.0.30. `main` has nothing on top of it but this file.
 - **Everything in `ROADMAP.md` is done or decided**. usturoi is gone.
 - **The nine libraries are merged for Blood 0.0.30**, and both apps use the tags for it. dreyri needs none, as its library is the same as in v0.10.0.
 
 ## Next
 
-- **The news, several letters at a time.** The flush that commands share is built, see `taram/DESIGN.md`. What is left for each command is work, and the news, where each letter still waits for JetStream by itself.
-- Auctions for more than wood in the browser game. The backend has them for every good.
+Nothing is begun. Two things are open, and the owner has not chosen yet:
+
+- **The news, several letters at a time.** Each letter still waits for JetStream by itself (`Vault.tell_news` and `tell_all`).
+  - Do not expect much: with 32 commands to a flush, the news took some 0.12 ms of 0.63 ms for each command. So at most a fifth more commands a second. Try it in a copy first, and build it only if it shows.
+  - The facts have to keep their numbers and their order, without a gap, also if the bank dies in the middle of a batch or the stream takes only a part of it. A letter is over only when all its facts are in the stream.
+- **Auctions for more than wood** in the browser game. The backend has them for every good.
 
 ## How to check
 
@@ -30,12 +34,19 @@ for d in . operator taram taram/web; do (cd $d && blood pkg fetch && blood check
 - They need Mosquitto and nats-server. Two at once can disturb each other's ports and timing, so run the slow ones one after the other.
 - For a Blood beside the pinned one, install it and change `toolchain:` in a copy. The manifest picks the version.
 
+## What was learned about testing the bank
+
+- **A kill does not find everything.** strigoi keeps letters without a flush in the memory of the process, so a kill loses them. But an answer that goes out a fraction of a millisecond before the flush is never caught that way. The test in `taram/bank_tests.blood` that cuts the power at each write finds it.
+- **Whoever beats more often has to ask whether all is well.** The bank stops beating on purpose when one of its threads hangs. More beats, without that question, would have kept it alive for good.
+- **Compare builds in turns**, old and new, on the same machine and the same day. The same code differs by a third from one day to another.
+- **Before a release**, kill a realm of the last version with work on its way, go on with the new one, back, and forward again. Then look for what it had said yes to, and at the audit, the news and the book.
+
 ## What was learned about Blood 0.0.30
 
 - `field == .Some(x)` through a borrowed view is refused. Write `field is .Some(y) && y == x`.
 - `std.os.from_raw` needs `.Ffi`. Tests on the simulated network take `std.os.Fd.virtual(id)`.
 - `msgpack.Reader.with_options` is gone, and `Reader.new` takes the options.
-- **Journals go both ways between 0.0.28 and 0.0.30**, with table files too: 300 wallets, four changes, nothing lost. An activation that waited for a person under 0.0.28 went on under 0.0.30, and the battery of the other one was not called again. 0.0.29 was not tried.
+- **Journals go both ways between 0.0.28 and 0.0.30**, with table files too: 300 wallets, three changes, nothing lost. An activation that waited for a person under 0.0.28 went on under 0.0.30, and the battery of the other one was not called again. 0.0.29 was not tried.
 - `kvisl/CLAUDE.md` has a list of compiler faults to retry with every Blood. Nobody has done that on 0.0.30.
 - The checksum of the Blood archive in pricolici's CI was calculated from the download, not compared with a published one.
 
