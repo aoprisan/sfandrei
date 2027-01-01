@@ -10,7 +10,7 @@ The root Blood package simulates a power plant. Start at `main.blood`. Site logi
 
 Run these commands from the repository root.
 
-- `just setup` installs Blood 0.0.28. Preserve compiler and library pins during unrelated work.
+- `just setup` installs Blood 0.0.30. Preserve compiler and library pins during unrelated work.
 - `just fetch` downloads dependencies. Then run `blood build sfandrei.main -o sfandrei` to build the executable.
 - `just show` starts the local plant and prints dashboard links. Install Mosquitto and nats-server first. Press Ctrl-C to stop.
 
@@ -33,4 +33,4 @@ Run package checks from the affected directory.
 
 ## Commits and Pull Requests
 
-Follow the short, imperative subjects in Git history, such as “Move to Blood 0.0.28”. Explain why the change matters in the body. In pull requests, summarize behavior changes, link relevant issues or ADRs, list checks run, and include screenshots for visible UI changes.
+Follow the short, imperative subjects in Git history, such as “Move to Blood 0.0.30”. Explain why the change matters in the body. In pull requests, summarize behavior changes, link relevant issues or ADRs, list checks run, and include screenshots for visible UI changes.

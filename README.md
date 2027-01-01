@@ -99,7 +99,7 @@ If too many ask at once, `desk` sends some away without delay, and keeps a quart
 ## Try it
 
 ```sh
-just setup      # install Blood 0.0.28
+just setup      # install Blood 0.0.30
 just show       # the whole plant with its page; needs mosquitto and nats-server
 just night      # needs curl, openssl, Python 3, mosquitto, its clients and nats-server
 just storm      # the same, on Linux

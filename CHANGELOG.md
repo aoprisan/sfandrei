@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released yet
+
+- **For Blood 0.0.30.** Blood 0.0.28 still works on the same journals: a bank went from one to the other and back, and an activation that waited for a person went on with the new one. skeyti is taken from the commit for 0.0.30 until its tag is out. The other libraries work as they are.
+
 ## 0.19.0, 1 January 2027
 
 **The plant forecasts how the load changes, and no longer the load itself.** On 360 real buildings the old way was worse than no model. The new one is better in 98% of them if it is trained on the building, and then makes fewer than half as many calls as the old one trained on it.
