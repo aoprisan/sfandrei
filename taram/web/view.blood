@@ -94,6 +94,15 @@ fn screen(m: Page, mut v: dreyri.View<Msg>) {
                     v.button([], "Sell 1 · 🪙 ${m.data.market.bids[0].price}", Msg.Sell { price: m.data.market.bids[0].price })
                 } else { v.leaf("span", [], "No buyers") }
             }
+            v.leaf("h2", [], "Wood auctions")
+            v.button([("title", "For a minute, to the best bid of $HEAP coins or more")], "Auction $HEAP wood", .Auction)
+            if m.data.auctions.lots.is_empty() { v.leaf("p", [], "Nobody sells at the moment") }
+            for l in m.data.auctions.lots {
+                v.el("div", [("class", "row")]) { mut v =>
+                    v.leaf("span", [], "${l.n} from ${l.seller} · ${if l.bids == 0 { "no bid" } else { "🪙 ${l.best}" }} · ${left(l.left)}")
+                    if l.seller != "you" { v.button([("title", "For all of it. If somebody bids more, you have your coins back")], "Bid 🪙 ${l.next}", Msg.Bid { lot: l.lot, price: l.next }) }
+                }
+            }
             v.leaf("h2", [], "Quests")
             for q in m.data.quests {
                 v.el("div", [("class", "row")]) { mut v =>
