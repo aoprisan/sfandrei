@@ -4,8 +4,18 @@ namespace meadow
 pub struct Item { good: str, n: u64 }
 @derive(std.Json)
 pub struct Work { id: str, recipe: str, n: u64, left: u64, gives: Vec<Item> }
+/// `can_pay` is what the player may bid: all but the welcome.
 @derive(std.Json, Default)
-pub struct Bag { coins: u64, goods: Vec<Item>, works: Vec<Work> }
+pub struct Bag { coins: u64, goods: Vec<Item>, works: Vec<Work>, can_pay: u64 = 0, receipts: Vec<Receipt> = [] }
+/// What the page needs of the game file. Everything that differs from game to game comes from there.
+@derive(std.Json, Default)
+pub struct Game { name: str, land: Size, home_x: u64, home_y: u64, goods: Vec<str>, patches: Vec<Spot>, recipes: Vec<Recipe>, places: Vec<Spot> = [], market: str = "" }
+@derive(std.Json, Default, Copy)
+pub struct Size { size: u64 }
+@derive(std.Json)
+pub struct Spot { kind: str, x: u64, y: u64, reach: u64 = 0 }
+@derive(std.Json)
+pub struct Recipe { name: str, takes: Vec<Item>, gives: Vec<Item>, fee: u64 = 0, seconds: u64 = 0 }
 @derive(std.Json)
 pub struct Player { name: str, x: u64, y: u64 }
 @derive(std.Json)
@@ -22,27 +32,33 @@ pub struct Contest { title: str, prizes: Vec<u64>, left: u64, best: Vec<Leader>,
 pub struct Quote { price: u64 }
 @derive(std.Json, Default)
 pub struct Market { bids: Vec<Quote>, asks: Vec<Quote> }
-/// An auction. `next` is the least that the next bid has to be. `left` is filled in here, from `due`.
-@derive(std.Json)
-pub struct Lot { lot: u64, seller: str, n: u64, best: u64, next: u64, bids: u64, due: u64, left: u64 = 0 }
+/// A game can do without quests and contests. `away` names those that were asked and gave no answer.
+/// `now` is the time at which it was read, in milliseconds since 1970.
 @derive(std.Json, Default)
-pub struct Auctions { lots: Vec<Lot> }
-@derive(std.Json, Default)
-pub struct Snapshot { bag: Bag, land: Land, quests: Vec<Quest>, contests: Vec<Contest>, market: Market, auctions: Auctions }
+pub struct Snapshot { bag: Bag, land: Land, quests: Option<Vec<Quest>>, contests: Option<Vec<Contest>>, away: Vec<str>, market: Market, houses: Vec<House>, now: u64 }
 @derive(std.Json)
 pub struct Problem { why: str = "", note: str = "" }
 @derive(std.Json)
 pub struct Order { id: str = "", x: u64 = 0, y: u64 = 0, n: u64 = 1, good: str = "", price: u64 = 0, recipe: str = "", order: str = "", lot: u64 = 0, seconds: u64 = 0 }
 
-/// How much wood one auction sells, and its least price.
-const HEAP: u64 = 5
+/// Looks without quests or contests after they were away. The gate takes each 503 for too much work, and would soon refuse other things, too.
+const REST: u64 = 60
 
 @derive(Default)
 pub struct Page {
     admin: bool, path: str, tally: flows.Tally, access: str, report: Option<Report>, query: str, focus: str,
     pending: str, warning: str, syncing: bool,
     data: Snapshot, note: str, busy: bool, offline: bool,
-    x: u64 = 48, y: u64 = 48
+    /// The game and the player's name. Both are empty until the page knows them.
+    game: Game, who: str,
+    /// The auctions that are known, for each good that was read, and the good that is looked at, or none for all.
+    houses: Vec<House>, only: str, draft: Draft,
+    /// The good that was just traded, and whose turn it was last.
+    traded: str, turn: u64,
+    quests: Vec<Quest>, contests: Vec<Contest>,
+    /// So many looks go by before the page asks for them again, because they were away.
+    quests_rest: u64, contests_rest: u64,
+    x: u64, y: u64
 }
 
 @derive(std.Json)
@@ -59,32 +75,49 @@ pub enum Msg {
     Denied
     Missing
     Gather
-    Saw
-    Brew
-    Kiln
+    Make { recipe: str }
     Stop { order: str }
     Buy { price: u64 }
     Sell { price: u64 }
     Auction
-    Bid { lot: u64, price: u64 }
-    Read
+    Bid { good: str, lot: u64, price: u64 }
+    Look { good: str }
+    Open
+    Opened { game: Game, who: str }
+    /// What to read: the region `x`, `y`, and the auctions of these goods.
+    Read { x: u64, y: u64, wood: bool, quests: bool, contests: bool, goods: Vec<str> }
     Send { act: str, order: Order }
     Loaded { data: Snapshot }
-    Notice { note: str }
+    /// What became of `act`. `good` is what was traded, if anything.
+    Notice { act: str, good: str, ok: bool, note: str }
     Failed
 }
 
 priv fn refresh(mut m: Page, mut fx: dreyri.Effects<Msg>) {
     m.busy = true
-    fx.ask(Msg.Read, Msg.Failed)
+    if m.game.name == "" { fx.ask(Msg.Open, Msg.Failed); return }
+    let size = std.num.max(m.game.land.size, 1)
+    let goods = next_goods(mut m)
+    fx.ask(Msg.Read { x: m.x / size, y: m.y / size, wood: m.game.goods.contains("wood"), quests: m.quests_rest == 0, contests: m.contests_rest == 0, goods }, Msg.Failed)
+    m.quests_rest = std.u64.saturating_sub(m.quests_rest, 1)
+    m.contests_rest = std.u64.saturating_sub(m.contests_rest, 1)
 }
 
-priv fn send(mut fx: dreyri.Effects<Msg>, act: str, order: Order) {
+fn send(mut m: Page, mut fx: dreyri.Effects<Msg>, act: str, order: Order) {
+    // So that the next look has what became of it.
+    if act == "auction" || act == "bid" { m.traded = order.good.clone() }
     fx.ask(Msg.Send { act: act.clone(), order: order.clone() }, Msg.Failed)
 }
 
+/// Whether the page has a way there. The map with its tiles was drawn for the meadow, and other games have a list.
+fn may_go(g: Game, x: u64, y: u64) -> bool {
+    if drawn(g) { return x >= 44 && x <= 52 && y >= 44 && y <= 53 }
+    g.patches.any({ s => s.x == x && s.y == y }) || g.places.any({ s => s.x == x && s.y == y })
+}
+fn drawn(g: Game) -> bool { g.name == "meadow" }
+
 impl dreyri.Live<Msg> for Page {
-    fn title(_m: Page) -> str { "Tărâm · Meadow" }
+    fn title(m: Page) -> str { if m.game.name == "" { "Tărâm" } else { "Tărâm · ${titled(m.game.name)}" } }
     fn style(_m: Page) -> str { "$CSS${flows.CSS}" }
     fn visit(mut m: Page, url: dreyri.Url, mut _fx: dreyri.Effects<Msg>) -> bool {
         if url.path != "/" && url.path != "/admin" && url.path != "/admin/flows" { return false }
@@ -96,7 +129,7 @@ impl dreyri.Live<Msg> for Page {
     }
     fn accepts(m: Page, msg: Msg) -> bool {
         if m.admin { return msg is .Unlock || msg is .Search || msg is .Inspect || msg is .Prepare || msg is .Confirm || msg is .Cancel }
-        msg is .Walk || msg is .Gather || msg is .Saw || msg is .Brew || msg is .Kiln || msg is .Stop || msg is .Buy || msg is .Sell || msg is .Auction || msg is .Bid
+        msg is .Walk || msg is .Gather || msg is .Make || msg is .Stop || msg is .Buy || msg is .Sell || msg is .Auction || msg is .Bid || msg is .Look
     }
     fn start(mut m: Page, mut fx: dreyri.Effects<Msg>) { refresh(mut m, mut fx) }
     fn tick(mut m: Page, mut fx: dreyri.Effects<Msg>) -> bool {
@@ -138,36 +171,56 @@ impl dreyri.Live<Msg> for Page {
                 m.warning = "Admin key refused."
             }
             .Missing => { m.syncing = false; m.pending = ""; m.warning = "Monitor unavailable · waiting for a fresh report" }
-            .Loaded(data) => { m.data = data.clone(); m.busy = false; m.offline = false }
+            .Opened { game, who } => {
+                m.game = game.clone()
+                m.who = who.clone()
+                m.x = game.home_x
+                m.y = game.home_y
+                m.offline = false
+                refresh(mut m, mut fx)
+            }
+            .Loaded(data) => {
+                m.data = data.clone()
+                learn(mut m.houses, data.houses)
+                if data.quests is .Some(q) { m.quests = q.clone() }
+                if data.contests is .Some(c) { m.contests = c.clone() }
+                if data.away.contains("quests") { m.quests_rest = REST }
+                if data.away.contains("contests") { m.contests_rest = REST }
+                m.busy = false
+                m.offline = false
+            }
             .Failed => { m.busy = false; m.offline = true }
-            .Notice(note) => { m.note = note.clone(); refresh(mut m, mut fx) }
+            .Notice { act, good, ok, note } => {
+                // What is wrong with an auction is said at its form.
+                m.note = if act == "auction" && !ok { "" } else { note.clone() }
+                // A look that began before the command may have had its turn meanwhile.
+                if act == "auction" || act == "bid" { m.traded = good.clone() }
+                if act == "auction" { if ok { m.draft.good = ""; m.draft.n = ""; m.draft.price = ""; m.draft.why = "" } else { m.draft.why = note.clone() } }
+                refresh(mut m, mut fx)
+            }
             .Walk { x, y } => {
-                if x < 44 || x > 52 || y < 44 || y > 53 { return }
+                if !may_go(m.game, x, y) { return }
                 m.x = x
                 m.y = y
-                send(mut fx, "walk", Order { x, y })
+                send(mut m, mut fx, "walk", Order { x, y })
             }
-            .Gather => send(mut fx, "gather", Order { x: m.x, y: m.y, n: 5 })
-            .Saw => send(mut fx, "make", Order { recipe: "saw" })
-            .Brew => send(mut fx, "make", Order { recipe: "brew" })
-            .Kiln => send(mut fx, "make", Order { recipe: "kiln" })
+            .Gather => send(mut m, mut fx, "gather", Order { x: m.x, y: m.y, n: 5 })
+            .Make(recipe) => if m.game.recipes.any({ r => r.name == recipe }) { send(mut m, mut fx, "make", Order { recipe: recipe.clone() }) }
             .Stop(order) => {
-                if m.data.bag.works.any({ w => w.id == order }) { send(mut fx, "stop", Order { order: order.clone() }) }
+                if m.data.bag.works.any({ w => w.id == order }) { send(mut m, mut fx, "stop", Order { order: order.clone() }) }
                 else { m.note = "Already finished" }
             }
             .Buy(price) => {
                 if m.data.market.asks.len() > 0 && price == m.data.market.asks[0].price {
-                    send(mut fx, "buy", Order { good: "wood", price })
+                    send(mut m, mut fx, "buy", Order { good: "wood", price })
                 } else { m.note = "Price changed · check the new quote" }
             }
-            .Auction => send(mut fx, "auction", Order { good: "wood", n: HEAP, price: HEAP, seconds: 60 })
-            .Bid { lot, price } => {
-                if m.data.auctions.lots.any({ l => l.lot == lot && l.next == price }) { send(mut fx, "bid", Order { good: "wood", lot, price }) }
-                else { m.note = "Somebody was faster · check the new bid" }
-            }
+            .Auction => sell(mut m, input, mut fx)
+            .Bid { good, lot, price } => bid(mut m, good, lot, price, mut fx)
+            .Look(good) => if good == "" || m.game.goods.contains(good) { m.only = good.clone() }
             .Sell(price) => {
                 if m.data.market.bids.len() > 0 && price == m.data.market.bids[0].price {
-                    send(mut fx, "sell", Order { good: "wood", price })
+                    send(mut m, mut fx, "sell", Order { good: "wood", price })
                 } else { m.note = "Price changed · check the new quote" }
             }
             _ => {}
@@ -182,47 +235,68 @@ priv fn call(port: str, key: str, path: str, body: str = "") -> http.ClientRespo
     http.Client.execute(req.with_bearer(key)?)?
 }
 
-priv fn timed(a: Auctions, now: u64) -> Auctions {
-    let out = a.clone()
-    for i in 0..out.lots.len() { out.lots[i].left = std.u64.saturating_sub(out.lots[i].due, now) }
-    out
+/// What a program said that a game can do without.
+priv fn extra<T: std.Json>(port: str, key: str, path: str, asked: bool, mut away: Vec<str>) -> Option<Vec<T>> needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    if !asked { return .None }
+    let r = call(port, key, path)?
+    if r.is_ok() { return .Some(r.json<Vec<T>>()?) }
+    away.push(path.clone())
+    .None
+}
+
+/// The game file, and whose key this is: the name is its first part.
+priv fn opened(file: str, key: str) -> Msg needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    Msg.Opened { game: std.json.decode<Game>(std.sys.Fs.read_text(file)?)?, who: key.split(".")[0].clone() }
 }
 
 priv fn handle(port: str, key: str, msg: Msg) -> Msg needs { http.Client, std.sys.Random, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.os.Errno } {
-    let now = std.sys.Clock.wall().ns.to_u64() / 1_000_000
     match msg {
-        .Read => Msg.Loaded { data: Snapshot {
-            bag: call(port, key, "me")?.json<Bag>()?
-            land: call(port, key, "region/1/1")?.json<Land>()?
-            quests: call(port, key, "quests")?.json<Vec<Quest>>()?
-            contests: call(port, key, "contests")?.json<Vec<Contest>>()?
-            market: call(port, key, "market/wood")?.json<Market>()?
-            auctions: timed(call(port, key, "auctions/wood")?.json<Auctions>()?, now)
-        } }
+        .Read { x, y, wood, quests, contests, goods } => {
+            let away: Vec<str> = []
+            let houses: Vec<House> = []
+            for g in goods { let r = call(port, key, "auctions/$g")?; if r.is_ok() { houses.push(r.json<House>()?) } }
+            Msg.Loaded { data: Snapshot {
+                bag: call(port, key, "me")?.json<Bag>()?
+                land: call(port, key, "region/$x/$y")?.json<Land>()?
+                quests: extra<Quest>(port, key, "quests", quests, mut away)?
+                contests: extra<Contest>(port, key, "contests", contests, mut away)?
+                away: move away
+                market: if wood { call(port, key, "market/wood")?.json<Market>()? } else { Market { bids: [], asks: [] } }
+                houses: move houses
+                now: std.sys.Clock.wall().ns.to_u64() / 1_000_000
+            } }
+        }
         .Send { act, order } => {
             let cmd = order.clone()
-            cmd.id = std.enc.hex_str(std.sys.Random.bytes(12)?)
+            cmd.id = id_for(act, order, std.enc.hex_str(std.sys.Random.bytes(12)?))
             let body = std.json.encode(cmd)
             // An unanswered command may have settled. Retry only with its original id.
             let r = call(port, key, "act/$act", body)?
             if r.status == 503 || r.status == 504 { r = call(port, key, "act/$act", body)? }
-            if r.is_ok() { return Msg.Notice { note: if act == "walk" { "Walking to ${cmd.x}, ${cmd.y}" } else { "Accepted · $act" } } }
+            if r.is_ok() { return Msg.Notice { act: act.clone(), good: cmd.good.clone(), ok: true, note: if act == "walk" { "Walking to ${cmd.x}, ${cmd.y}" } else { "Accepted · $act" } } }
             // The gate says why, and the bank says it in a note.
             let no = r.json<Problem>()?
-            Msg.Notice { note: if no.why != "" { no.why.clone() } else { no.note.clone() } }
+            Msg.Notice { act: act.clone(), good: cmd.good.clone(), ok: false, note: if no.why != "" { no.why.clone() } else { no.note.clone() } }
         }
         _ => Msg.Failed
     }
 }
 
-priv layer Gate(port: str, key: str, dir: str, secret: str): dreyri.Work needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+priv fn failed(why: str) -> Msg needs { std.sys.Stdio } { std.sys.Stdio.eprintln("meadow: gate request failed: $why"); Msg.Failed }
+
+priv layer Gate(port: str, key: str, dir: str, secret: str, file: str): dreyri.Work needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     fn work(job: str) -> Option<str> {
         let msg = std.json.decode<Msg>(job) catch { std.json.Bad { .. } => return .None }
         if msg is .Observe { access, command } {
             let response = monitor(dir, secret, access, command) catch { std.Malformed { .. } => Msg.Missing, std.sys.IoError { .. } => Msg.Missing, std.json.Bad { .. } => Msg.Missing }
             return .Some(std.json.encode(response))
         }
-        let answer = handle(port, key, msg) catch { _ => { std.sys.Stdio.eprintln("meadow: gate request failed"); Msg.Failed } }
+        if msg is .Open { return .Some(std.json.encode(opened(file, key) catch { _ => { std.sys.Stdio.eprintln("meadow: GAME_FILE is no game"); Msg.Failed } })) }
+        let answer = handle(port, key, msg) catch {
+            std.os.Errno { .. } => failed("no dice")
+            http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => failed("a key that is none")
+            e => failed(e.describe())
+        }
         .Some(std.json.encode(answer))
     }
 }
@@ -235,6 +309,7 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
         let raw = std.sys.Env.var("GAME_PORT") ?? { return }
         let port = std.num.parse_u64(raw) catch { std.Malformed { .. } => return, std.Overflow { .. } => return }
         let key = std.sys.Env.var("GAME_KEY") ?? { return }
+        let file = std.sys.Env.var("GAME_FILE") ?? { return }
         let dir = std.sys.Env.var("GAME_MONITOR") ?? ""
         let secret = std.sys.Env.var("GAME_ADMIN") ?? ""
         let web = std.num.parse_u64(std.sys.Env.var("WEB_PORT") ?? "8081") catch { std.Malformed { .. } => return, std.Overflow { .. } => return }
@@ -242,7 +317,7 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
         let lane = dreyri.Lane.new()
         defer lane.release()
         scope {
-            let worker = fork { provide { Gate("$port", key.clone(), dir.clone(), secret.clone()) } { lane.run() } }
+            let worker = fork { provide { Gate("$port", key.clone(), dir.clone(), secret.clone(), file.clone()) } { lane.run() } }
             defer std.tasks.Task.join_ok(move worker)
             defer lane.close()
             std.sys.Stdio.eprintln("Tărâm · http://127.0.0.1:$web/")
@@ -262,18 +337,6 @@ test "a player can only take back work that is there" {
     let m: Page = Default.default()
     let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
     dreyri.Live.update(mut m, Msg.Stop { order: "x" }, dreyri.Input {}, mut fx)
-    assert m.note != ""
-}
-
-test "a bid that somebody has beaten is not sent, and the time is that of this moment" {
-    let m: Page = Default.default()
-    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
-    let all = Auctions { lots: [Lot { lot: 3, seller: "ana", n: 5, best: 20, next: 21, bids: 1, due: 9_000 }] }
-    m.data.auctions = timed(all, 4_000)
-    assert m.data.auctions.lots[0].left == 5_000 && timed(all, 10_000).lots[0].left == 0
-    dreyri.Live.update(mut m, Msg.Bid { lot: 3, price: 21 }, dreyri.Input {}, mut fx)
-    assert m.note == ""
-    dreyri.Live.update(mut m, Msg.Bid { lot: 3, price: 20 }, dreyri.Input {}, mut fx)
     assert m.note != ""
 }
 

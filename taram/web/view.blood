@@ -5,13 +5,35 @@ fn amount(bag: Bag, good: str) -> u64 {
     0
 }
 
-fn board(m: Page, mut v: dreyri.View<Msg>) {
-    let px = 48u64
-    let py = 48u64
-    for b in m.data.land.bodies {
-        if b.name == "you" { px = b.x / 1000; py = b.y / 1000 }
+fn titled(name: str) -> str {
+    if name == "" { return "" }
+    let first = std.text.ascii_upper_str(name[0..1].clone())
+    "$first${name[1..name.len()]}"
+}
+
+/// A picture for goods that we know. A game may have any others.
+fn icon(good: str) -> str {
+    match good { "wood" => "🪵", "plank" => "🪚", "stone" => "🪨", "berry" => "🫐", "tonic" => "⚗️", "fish" => "🐟", "stew" => "🍲", _ => "📦" }
+}
+
+/// Where the player stands, in thousandths of a tile, if that is in sight. Whoever has never walked is at home, and the world does not
+/// list them.
+fn standing_at(m: Page) -> Option<(u64, u64)> {
+    for b in m.data.land.bodies { if b.name == m.who { return .Some((b.x, b.y)) } }
+    if m.x == m.game.home_x && m.y == m.game.home_y { .Some((m.x * 1000 + 500, m.y * 1000 + 500)) } else { .None }
+}
+
+/// The ways of a game that has no drawn map.
+fn ways_to(m: Page, mut v: dreyri.View<Msg>) {
+    v.el("div", [("class", "actions")]) { mut v =>
+        for all in [m.game.places.clone(), m.game.patches.clone()] { for s in all { v.button([("aria-pressed", if s.x == m.x && s.y == m.y { "true" } else { "false" })], "${titled(s.kind)} · ${s.x}, ${s.y}", Msg.Walk { x: s.x, y: s.y }) } }
     }
-    v.el("div", [("class", "board")]) { mut v =>
+}
+
+fn board(m: Page, mut v: dreyri.View<Msg>) {
+    let at = standing_at(m)
+    let (px, py) = match at { .Some(p) => (p.0 / 1000, p.1 / 1000), .None => (m.game.home_x, m.game.home_y) }
+    if !drawn(m.game) { ways_to(m, mut v) } else { v.el("div", [("class", "board")]) { mut v =>
         for y in [44u64, 46, 48, 52, 53] {
             for x in [44u64, 46, 48, 50, 52] {
                 let icon = ""
@@ -27,8 +49,8 @@ fn board(m: Page, mut v: dreyri.View<Msg>) {
                 v.button([("class", style), ("aria-label", label.clone()), ("title", label.clone())], icon, Msg.Walk { x, y })
             }
         }
-    }
-    v.leaf("p", [], "You · $px, $py   /   Select a tile to walk there, then gather at a resource.")
+    } }
+    v.leaf("p", [], if at is .None && !drawn(m.game) { "You are on your way" } else { "You · $px, $py   /   Select ${if drawn(m.game) { "a tile" } else { "a place" }} to walk there, then gather at a resource." })
     v.leaf("output", [("role", "status")], if m.offline { "Gate unavailable · reconnecting" } else if m.note.starts_with("Walking") && px == m.x && py == m.y { "Arrived" } else { m.note.clone() })
 }
 
@@ -47,6 +69,13 @@ fn left(ms: u64) -> str {
     if s == 0 { "any moment" } else if s < 60 { "$s s" } else if s < 3600 { "${s / 60} min ${s % 60} s" } else { "${s / 3600} h ${s % 3600 / 60} min" }
 }
 
+fn listed(all: Vec<Item>) -> str { std.text.join(["${x.n} ${x.good}" for x in all], " + ") }
+/// What a recipe takes, and how long.
+fn costs(r: Recipe) -> str {
+    let what = if r.fee == 0 { listed(r.takes) } else { "${listed(r.takes)} + ${r.fee} ${if r.fee == 1 { "coin" } else { "coins" }}" }
+    "$what, ${left(r.seconds * 1000)}"
+}
+
 fn screen(m: Page, mut v: dreyri.View<Msg>) {
     let bag = m.data.bag
     v.el("header", []) { mut v =>
@@ -56,14 +85,14 @@ fn screen(m: Page, mut v: dreyri.View<Msg>) {
     }
     v.el("div", [("class", "layout")]) { mut v =>
         v.el("section", []) { mut v =>
-            v.leaf("h2", [], "🌿 Meadow")
+            v.leaf("h2", [], "🌿 ${titled(m.game.name)}")
             board(m, mut v)
         }
         v.el("aside", []) { mut v =>
             v.leaf("h2", [], "Inventory")
-            for (good, label) in [("wood", "🪵  Wood"), ("plank", "🪚  Planks"), ("stone", "🪨  Stone"), ("berry", "🫐  Berries"), ("tonic", "⚗️  Tonics")] {
+            for good in m.game.goods {
                 v.el("div", [("class", "row")]) { mut v =>
-                    v.leaf("span", [], label)
+                    v.leaf("span", [], "${icon(good)}  ${titled(good)}")
                     v.leaf("b", [], "${amount(bag, good)}")
                 }
             }
@@ -73,11 +102,9 @@ fn screen(m: Page, mut v: dreyri.View<Msg>) {
                 }
             }
             v.el("div", [("class", "actions")]) { mut v =>
-                v.button([("title", "2 wood + 1 coin")], "Saw 3 planks", .Saw)
-                v.button([("title", "3 berries + 1 stone + 2 coins")], "Brew tonic", .Brew)
-                v.button([("title", "4 wood + 2 coins, ready in an hour")], "Fire 8 planks", .Kiln)
+                for r in m.game.recipes { v.button([("title", costs(r))], "${titled(r.name)} ${listed(r.gives)}", Msg.Make { recipe: r.name.clone() }) }
             }
-            v.leaf("small", [], "Saw · 2 wood + 1 coin    /    Brew · 3 berries, 1 stone + 2 coins    /    Fire · 4 wood + 2 coins, one hour")
+            v.leaf("small", [], std.text.join([ "${titled(r.name)} · ${costs(r)}" for r in m.game.recipes ], "    /    "))
             if bag.works.len() > 0 { v.leaf("h2", [], "In the making") }
             for w in bag.works {
                 v.el("div", [("class", "row")]) { mut v =>
@@ -85,33 +112,27 @@ fn screen(m: Page, mut v: dreyri.View<Msg>) {
                     v.button([("title", "Everything it took comes back")], "Take back", Msg.Stop { order: w.id.clone() })
                 }
             }
-            v.leaf("h2", [], "Wood market")
-            v.el("div", [("class", "actions")]) { mut v =>
-                if m.data.market.asks.len() > 0 {
-                    v.button([], "Buy 1 · 🪙 ${m.data.market.asks[0].price}", Msg.Buy { price: m.data.market.asks[0].price })
-                } else { v.leaf("span", [], "No sellers") }
-                if m.data.market.bids.len() > 0 {
-                    v.button([], "Sell 1 · 🪙 ${m.data.market.bids[0].price}", Msg.Sell { price: m.data.market.bids[0].price })
-                } else { v.leaf("span", [], "No buyers") }
-            }
-            v.leaf("h2", [], "Wood auctions")
-            v.button([("title", "For a minute, to the best bid of $HEAP coins or more")], "Auction $HEAP wood", .Auction)
-            if m.data.auctions.lots.is_empty() { v.leaf("p", [], "Nobody sells at the moment") }
-            for l in m.data.auctions.lots {
-                v.el("div", [("class", "row")]) { mut v =>
-                    v.leaf("span", [], "${l.n} from ${l.seller} · ${if l.bids == 0 { "no bid" } else { "🪙 ${l.best}" }} · ${left(l.left)}")
-                    if l.seller != "you" { v.button([("title", "For all of it. If somebody bids more, you have your coins back")], "Bid 🪙 ${l.next}", Msg.Bid { lot: l.lot, price: l.next }) }
+            if m.game.goods.contains("wood") {
+                v.leaf("h2", [], "Wood market")
+                v.el("div", [("class", "actions")]) { mut v =>
+                    if m.data.market.asks.len() > 0 {
+                        v.button([], "Buy 1 · 🪙 ${m.data.market.asks[0].price}", Msg.Buy { price: m.data.market.asks[0].price })
+                    } else { v.leaf("span", [], "No sellers") }
+                    if m.data.market.bids.len() > 0 {
+                        v.button([], "Sell 1 · 🪙 ${m.data.market.bids[0].price}", Msg.Sell { price: m.data.market.bids[0].price })
+                    } else { v.leaf("span", [], "No buyers") }
                 }
             }
-            v.leaf("h2", [], "Quests")
-            for q in m.data.quests {
+            auctions(m, mut v)
+            if m.quests.len() > 0 { v.leaf("h2", [], "Quests") }
+            for q in m.quests {
                 v.el("div", [("class", "row")]) { mut v =>
                     v.leaf("span", [], "${q.title} · ${q.have}/${q.n}")
                     v.leaf("small", [], "${q.state} · 🪙 +${q.coins}")
                 }
             }
-            v.leaf("h2", [], "Contests")
-            for c in m.data.contests {
+            if m.contests.len() > 0 { v.leaf("h2", [], "Contests") }
+            for c in m.contests {
                 v.el("div", [("class", "row")]) { mut v =>
                     v.leaf("span", [], c.title)
                     v.leaf("small", [], "${left(c.left)} · 🪙 ${c.prizes[0]}")
@@ -123,7 +144,7 @@ fn screen(m: Page, mut v: dreyri.View<Msg>) {
 }
 
 const CSS: str = r#"
-:root{color:#20331b;background:#fcf5e7;font:18px Georgia,serif;--line:#b99d65;--accent:#416733;--bad:#8f3019;--card:#fffcf4;--ink:#20331b}
+:root{color-scheme:light;color:#20331b;background:#fcf5e7;font:18px Georgia,serif;--line:#b99d65;--accent:#416733;--bad:#8f3019;--card:#fffcf4;--ink:#20331b}
 body{margin:0}
 a{font:600 .93rem system-ui;color:#305328;margin-left:auto;padding:.6rem}
 header{flex-wrap:wrap}
@@ -162,9 +183,19 @@ button:focus-visible{outline:3px solid #9c4600;z-index:2}
 .here:not(:empty):after{justify-items:end;align-items:end;font-size:.86em}
 .row{padding:.49rem 0;border-color:#deceb1}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:.7rem;align-items:center;margin:.9rem 0 .5rem}
+.sell{display:grid;grid-template-columns:1fr 1fr;gap:.6rem .7rem;margin:.9rem 0 .5rem}
+.sell label{display:grid;gap:.2rem;min-width:0;font:.81rem/1.4 system-ui;color:#576044}
+.sell input,.sell select{font:1rem system-ui;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:7px;padding:.55rem;min-width:0;width:100%;box-sizing:border-box}
+.sell button{grid-column:1/-1}
+.chips{display:flex;flex-wrap:wrap;gap:.4rem;margin:.9rem 0 .3rem}
+.chips button{padding:.45rem .7rem;font-size:.9rem}
+button[aria-pressed=true]{background:#8c521f}
+button:disabled{background:#6d7263;cursor:not-allowed;filter:none}
+.row button,.row small{flex:none}.row button{padding:.55rem .7rem}
+.said{margin:.3rem 0}
 .take{width:100%;margin-top:.8rem}
 small,p,output{font: .81rem/1.5 system-ui;color:#576044}
 output{font-weight:bold}
 #dreyri:not([data-online]):after{content:'Connecting…';position:fixed;bottom:1rem;background:#fff2cf;padding:.6rem}
-@media(max-width:800px){.layout{grid-template-columns:1fr;gap:0;margin:0}section:after{display:none}.tile{font-size:9vw}#dreyri{max-width:550px}header{font-size:1.2rem}.row{font-size:.92rem}}
+@media(max-width:800px){.layout{grid-template-columns:1fr;gap:0;margin:0}section:after{display:none}.tile{font-size:9vw}#dreyri{max-width:550px}header{font-size:1.2rem}.row{font-size:.92rem}.row button,.chips button,.sell input,.sell select{min-height:44px}}
 "#

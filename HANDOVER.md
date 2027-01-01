@@ -4,18 +4,22 @@ For whoever goes on from here in a new session. Delete this file when its list i
 
 ## Where things stand
 
-- **0.20.0 is out**, with the shared flush of taram's bank and Blood 0.0.30. `main` has nothing on top of it but this file.
+- **0.20.0 is out**, with the shared flush of taram's bank and Blood 0.0.30. On top of it is the browser game with auctions for every good, see `CHANGELOG.md`.
 - **Everything in `ROADMAP.md` is done or decided**. usturoi is gone.
 - **The nine libraries are merged for Blood 0.0.30**, and both apps use the tags for it. dreyri needs none, as its library is the same as in v0.10.0.
 
 ## Next
 
-Nothing is begun. Two things are open, and the owner has not chosen yet:
+One thing is open, and the owner decides:
 
 - **The news, several letters at a time.** Each letter still waits for JetStream by itself (`Vault.tell_news` and `tell_all`).
   - Do not expect much: with 32 commands to a flush, the news took some 0.12 ms of 0.63 ms for each command. So at most a fifth more commands a second. Try it in a copy first, and build it only if it shows.
   - The facts have to keep their numbers and their order, without a gap, also if the bank dies in the middle of a batch or the stream takes only a part of it. A letter is over only when all its facts are in the stream.
-- **Auctions for more than wood** in the browser game. The backend has them for every good.
+
+## What was learned about the gate
+
+- **A program that is away makes the gate refuse others.** pricolici counts each 503 of a handler as `Overload`, and the gate answers 503 when nobody listens, such as quests in a game without them. A page that asked for quests and contests every second got 503 for `/me` and `/region`, too. The page now asks once a minute. The gate is as it was: another client can still run into it.
+- Somebody who has never walked is at home, but `/region/X/Y` does not list them.
 
 ## How to check
 

@@ -28,6 +28,6 @@ load:
 train:
     python3 model/train.py
 
-# Play Meadow in a browser with the local demo player
-play:
-    tools/show.py --web
+# Play in a browser with the local demo player: the meadow, or another game, such as `just play games/valley.json`
+play *game:
+    tools/show.py --web {{game}}

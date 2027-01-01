@@ -53,7 +53,7 @@ fn dashboard(m: Page, mut v: dreyri.View<Msg>) {
     v.el("header", []) { mut v =>
         v.leaf("h1", [], "Tărâm")
         for (path, title) in [("/admin", "Overview"), ("/admin/flows", "Libraries")] { v.link([("aria-current", if m.path == path { "page" } else { "false" })], path, title) }
-        v.link([], "/", "Return to Meadow")
+        v.link([], "/", "Return to the game")
     }
     v.el("div", [("class", "console")]) { mut v =>
         v.leaf("h2", [], "Realm administration")

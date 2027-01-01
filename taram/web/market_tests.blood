@@ -1,0 +1,122 @@
+/// The auctions of the page, without a browser and without a bank.
+namespace meadow
+
+/// A page that knows the game and what `who` has.
+fn at_play(goods: Vec<str>, bag: Bag) -> Page {
+    let m: Page = Default.default()
+    m.game = Game { name: "valley", land: Size { size: 32 }, home_x: 32, home_y: 32, goods: goods.clone(), patches: [], recipes: [] }
+    m.who = "you"
+    m.data.bag = bag.clone()
+    m
+}
+fn bagful() -> Bag { Bag { coins: 250, goods: [Item { good: "fish", n: 3 }], works: [], can_pay: 50 } }
+fn fields(good: str, n: str, price: str) -> dreyri.Input {
+    dreyri.Input { fields: [dreyri.Field { name: "good", value: good.clone() }, dreyri.Field { name: "n", value: n.clone() }, dreyri.Field { name: "price", value: price.clone() }, dreyri.Field { name: "seconds", value: "600" }] }
+}
+fn on_sale(lot: u64, seller: str, next: u64, due: u64) -> Lot { Lot { lot, seller: seller.clone(), n: 5, best: 0, next, bids: 0, due } }
+fn shown(m: Page) -> str { let v: dreyri.View<Msg> = dreyri.View.new(); auctions(m, mut v); dreyri.View.finish(move v) }
+
+test "every good of the game has its turn, and a look reads two at most" {
+    let m = at_play(["a", "b", "c", "d", "e"], bagful())
+    let seen: Vec<str> = []
+    for _i in 0..3u64 { let some = next_goods(mut m); assert some.len() == 2; for g in some { if !seen.contains(g) { seen.push(g.clone()) } } }
+    assert seen.len() == 5
+    // What is looked at is read each time, and what was just traded comes first, once.
+    m.only = "c"
+    m.traded = "e"
+    assert next_goods(mut m) == ["e", "c"]
+    for _i in 0..3u64 { let some = next_goods(mut m); assert some[0] == "c" && some.len() == 2 && some[1] != "c" }
+    let one = at_play(["a"], bagful())
+    assert next_goods(mut one) == ["a"]
+}
+
+test "what was read of one good leaves the others alone" {
+    let all: Vec<House> = [House { good: "wood", lots: [on_sale(1, "ana", 5, 9)] }, House { good: "fish", lots: [] }]
+    learn(mut all, [House { good: "fish", lots: [on_sale(4, "ben", 5, 9)] }, House { good: "stew", lots: [] }])
+    assert all.len() == 3 && all[0].lots.len() == 1 && all[1].lots[0].lot == 4
+}
+
+test "only what the player has can be sold, and what was typed stays with the reason" {
+    let m = at_play(["wood", "fish"], bagful())
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    for (good, n, price) in [("wood", "1", "5"), ("fish", "4", "5"), ("fish", "0", "5"), ("fish", "x", "5"), ("fish", "2", "0"), ("fish", "-1", "5")] {
+        dreyri.Live.update(mut m, Msg.Auction, fields(good, n, price), mut fx)
+        assert m.draft.why != "" && m.draft.n == n && m.draft.price == price && m.traded == ""
+    }
+    dreyri.Live.update(mut m, Msg.Auction, fields("fish", "2", "9"), mut fx)
+    assert m.draft.why == "" && m.traded == "fish" && m.draft.seconds == 600
+    // The bank's no is at the form, and its yes clears it.
+    dreyri.Live.update(mut m, Msg.Notice { act: "auction", good: "fish", ok: false, note: "you have 3 auctions" }, dreyri.Input {}, mut fx)
+    assert m.draft.why == "you have 3 auctions" && m.draft.n == "2" && shown(m).contains("you have 3 auctions")
+    dreyri.Live.update(mut m, Msg.Notice { act: "auction", good: "fish", ok: true, note: "Accepted" }, dreyri.Input {}, mut fx)
+    assert m.draft.why == "" && m.draft.n == "" && m.draft.seconds == 600
+}
+
+test "a bid is for one good, at the price of this moment, with coins that may be bid" {
+    let m = at_play(["wood", "fish"], bagful())
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    m.houses = [House { good: "fish", lots: [on_sale(3, "ana", 21, 9_000), on_sale(4, "ana", 51, 9_000)] }]
+    for (good, lot, price) in [("fish", 3u64, 20u64), ("wood", 3u64, 21u64), ("fish", 9u64, 21u64), ("fish", 4u64, 51u64)] {
+        m.note = ""
+        dreyri.Live.update(mut m, Msg.Bid { good: good.clone(), lot, price }, dreyri.Input {}, mut fx)
+        assert m.note != "" && m.traded == ""
+    }
+    m.note = ""
+    dreyri.Live.update(mut m, Msg.Bid { good: "fish", lot: 3, price: 21 }, dreyri.Input {}, mut fx)
+    assert m.note == "" && m.traded == "fish"
+}
+
+test "the page says whose auction it is, who leads, and what became of it" {
+    let m = at_play(["wood", "fish"], bagful())
+    m.data.now = 1_000
+    m.houses = [House { good: "fish", lots: [on_sale(3, "ana", 21, 9_000), on_sale(4, "you", 5, 5_000)] }, House { good: "wood", lots: [on_sale(3, "ben", 60, 2_000)] }]
+    let page = shown(m)
+    // The one that ends first is on top, and one that is too dear cannot be pressed.
+    assert page.find("lot-wood-3")? < page.find("lot-fish-4")? && page.find("lot-fish-4")? < page.find("lot-fish-3")?
+    assert page.contains("yours") && page.contains("disabled") && !page.contains("you lead")
+    let order = Order { good: "fish", lot: 3 }
+    m.data.bag.receipts = [Receipt { id: id_for("bid", order, "0123456789abcdef01234567"), state: "Working", note: "the best bid for lot 3" }, Receipt { id: "0123", state: "Done", note: "it is ready" }]
+    assert leads(m.data.bag, "fish", 3) && !leads(m.data.bag, "wood", 3) && !leads(m.data.bag, "fish", 30)
+    assert shown(m).contains("you lead") && outcomes(m.data.bag) == []
+    m.data.bag.receipts[0] = Receipt { id: m.data.bag.receipts[0].id.clone(), state: "Refused", note: "somebody bid 22 for lot 3, and yours is back" }
+    assert !leads(m.data.bag, "fish", 3) && outcomes(m.data.bag) == ["fish · somebody bid 22 for lot 3, and yours is back"]
+    m.only = "fish"
+    assert !shown(m).contains("lot-wood-3")
+}
+
+test "an id says what it is for, and always fits" {
+    let order = Order { good: "a-name-as-long-as-it-can", lot: 12345 }
+    for act in ["bid", "auction", "make"] { let id = id_for(act, order, "0123456789abcdef01234567"); assert id.len() <= 40 && id.ends_with("0123") || id.len() == 24 || id.len() == 40 }
+    assert id_for("bid", order, "0123456789abcdef01234567").starts_with("b_a-name-as-long-as-it-can_12345_")
+}
+
+test "a game with a market shows the way until the player is there" {
+    let m = at_play(["fish"], bagful())
+    assert way(m) is .None
+    m.game.market = "market"
+    m.game.places = [Spot { kind: "sawmill", x: 32, y: 33, reach: 3 }, Spot { kind: "market", x: 60, y: 60, reach: 5 }, Spot { kind: "market", x: 32, y: 44, reach: 5 }]
+    m.data.land.bodies = [Player { name: "you", x: 32_500, y: 32_500 }]
+    assert way(m) is .Some(Spot { x: 32, y: 44, .. }) && shown(m).contains("Walk to the market")
+    assert may_go(m.game, 32, 44) && !may_go(m.game, 32, 45)
+    m.data.land.bodies[0].y = 39_500
+    assert way(m) is .None && !shown(m).contains("Walk to the market")
+    m.data.land.bodies[0].y = 39_400
+    assert way(m) is .Some(_)
+}
+
+test "quests and contests that are away are left alone for a while, and what was known stays" {
+    let m = at_play(["fish"], bagful())
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    let q = Quest { title: "Gather", have: 0, n: 1, coins: 2, state: "Open" }
+    let data: Snapshot = Default.default()
+    data.quests = .Some([q])
+    data.away = ["contests"]
+    dreyri.Live.update(mut m, Msg.Loaded { data: data.clone() }, dreyri.Input {}, mut fx)
+    assert m.quests.len() == 1 && m.quests_rest == 0 && m.contests_rest == REST
+    data.quests = .None
+    data.away = ["quests"]
+    dreyri.Live.update(mut m, Msg.Loaded { data }, dreyri.Input {}, mut fx)
+    assert m.quests.len() == 1 && m.quests_rest == REST
+    for _i in 0..REST { dreyri.Live.update(mut m, Msg.Notice { act: "walk", good: "", ok: true, note: "" }, dreyri.Input {}, mut fx) }
+    assert m.quests_rest == 0 && m.contests_rest == 0
+}
