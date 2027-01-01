@@ -6,29 +6,8 @@ For whoever goes on from here in a new session. Delete this file when its list i
 
 - **0.19.0 is out.** `main` has Blood 0.0.30 on top, in `CHANGELOG.md` under "Not released yet".
 - **Everything in `ROADMAP.md` is done or decided**, apart from the flush below. usturoi is gone.
-- **The nine libraries are merged for Blood 0.0.30**, each in `main` of its own repository. Their tags are not out.
-
-## First: the tags
-
-Only the owner publishes tags. Until then the READMEs of the libraries name versions that do not exist yet.
-
-| Library | Tag wanted on `main` | Library code |
-|---|---|---|
-| skeyti | v0.3.4 | two comparisons in the Sparkplug host, or 0.0.30 refuses it |
-| vircolac | v0.16.6 | one call in the SignalR client, which we do not use |
-| kvisl, leikari | v0.2.3 | the same |
-| draculea, transilvania | v0.3.4 | the same |
-| pricolici | v0.2.4 | the same |
-| strigoi | v0.8.1 | the same |
-| dreyri | none needed | the same. Its changelog has an "Unreleased" part |
-
-`package.blood` and `taram/package.blood` take **skeyti by `rev`**, the merge commit for 0.0.30. The others are still on their tags from before, which work with 0.0.30.
-
-When the tags are out:
-
-1. Put all of them into `package.blood` and `taram/package.blood`, skeyti back from `rev` to `tag`. Run `blood pkg update` and `blood pkg fetch` in both.
-2. Change the versions at the end of `docs/index.html`, and the skeyti sentence in `CHANGELOG.md`.
-3. Run the checks below, then prepare a release if the owner wants one.
+- **The nine libraries are merged for Blood 0.0.30**, and both apps use the tags for it. dreyri needs none, as its library is the same as in v0.10.0.
+- **A release is open to the owner.** What it would hold stands in `CHANGELOG.md`.
 
 ## Next: one flush for many commands, in taram's bank
 
