@@ -1,10 +1,10 @@
 # Changelog
 
-## Not released yet
+## 0.19.0, 1 January 2027
 
 **The plant forecasts how the load changes, and no longer the load itself.** On 360 real buildings the old way was worse than no model. The new one is better in 98% of them if it is trained on the building, and then makes fewer than half as many calls as the old one trained on it.
 
-**Before you upgrade:** a `MODEL` or `MODEL_WHY` of your own has to be trained anew, for the change to the next hour, and `watch` refuses an old one. Give the old `MODEL` to `panel` as `MODEL_LOAD`. Whoever reads `SITE/forecast` has to expect `{"silent":["load"]}`, and `SITE/why` has `now` in place of `today`.
+**Before you upgrade:** a `MODEL` or `MODEL_WHY` of your own has to be trained anew, for the change to the next hour, and `watch` refuses an old one. Give the old `MODEL` to `panel` as `MODEL_LOAD`. Whoever reads `SITE/forecast` has to expect `{"silent":["load"]}`, and `SITE/why` has `now` in place of `today`. Journals and vaults need nothing: a plant and a realm of 0.18.0 were killed in the middle of their work and went on with this version.
 
 - **A model for each site.** `sfandrei record` writes the readings down, `model/learn.py` makes a model out of them, and `MODELS` names the folder. It uses trees only if they beat "as it is now" on readings that it has not seen, and says so. `record` needs an account at the MQTT server, see `tools/mosquitto.acl`. [ADR 0015](docs/adr/0015-a-model-for-each-site.md) says how many readings it takes.
 - **Limits for each site.** `LIMIT_KW=400,north=650` is 650 kW for north and 400 for all others, and `BATTERY_KW` takes the same. A name that is no site is refused at the start.
