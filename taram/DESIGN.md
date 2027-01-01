@@ -46,7 +46,7 @@ The program that writes to a folder copies it, between two pieces of work. So no
 
 The bank comes last. What quests, contests or prices know and the bank does not would never have happened, and they would take the next facts with these numbers for old and leave them out. The other way round they only miss a moment.
 
-This rests on how `kv` 0.0.28 writes its files. A new Blood has to pass that test before anybody trusts a backup.
+This rests on how `kv` 0.0.30 writes its files. A new Blood has to pass that test before anybody trusts a backup.
 
 ## Payments, and the welcome
 

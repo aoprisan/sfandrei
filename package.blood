@@ -1,11 +1,11 @@
 Package {
     name: "sfandrei"
     version: "0.19.0"
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     entry: "sfandrei.main"
     caps: [.Net, .Clock, .Env, .Process, .Stdio, .Random, .Scheduler, .Fs]
     deps: [
-        Dep { name: "skeyti", source: .Git { url: "https://github.com/aoprisan/skeyti.git", tag: "v0.3.3" }, caps: [.Net, .Clock, .Fs, .Random] }
+        Dep { name: "skeyti", source: .Git { url: "https://github.com/aoprisan/skeyti.git", rev: "49179b42ad96584596cde502cbc83b72a0e3fd3f" }, caps: [.Net, .Clock, .Fs, .Random] }
         Dep { name: "kvisl", source: .Git { url: "https://github.com/aoprisan/kvisl.git", tag: "v0.2.2" } }
         Dep { name: "leikari", source: .Git { url: "https://github.com/aoprisan/leikari.git", tag: "v0.2.2" }, caps: [.Clock, .Random, .Scheduler] }
         Dep { name: "draculea", source: .Git { url: "https://github.com/aoprisan/draculea.git", tag: "v0.3.3" }, caps: [.Clock, .Process, .Scheduler, .Stdio] }
