@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released yet
+
+- **The plant's forecast was tried on 360 real buildings, and it is worse than no model.** [ADR 0014](docs/adr/0014-the-forecast-on-real-buildings.md) says why and what would be better, and `model/real.py` measures it again. The program has not changed.
+
 ## 0.18.0, 1 January 2027
 
 **In taram there are contests, and work that takes time can be seen and taken back.**

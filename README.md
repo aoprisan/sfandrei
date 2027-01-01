@@ -2,7 +2,7 @@
 
 A sample application for Blood that needs eight libraries at once. It forecasts the electricity load of a few sites and calls a site's battery before its grid connection is full, and it goes on doing that while parts of it crash, trap and hang.
 
-**Experimental.** Blood is early pre-alpha, and so are these packages. The model is trained on made-up data. Do not use this to control real equipment.
+**Experimental.** Blood is early pre-alpha, and so are these packages. The model is trained on made-up data, and on real buildings it is worse than no model. Do not use this to control real equipment.
 
 The name: the night of *Sfântul Andrei*, 30 November, is when the strigoi walk in Romanian folklore. Here they do so on purpose.
 
@@ -209,7 +209,7 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 - **A person can be wrong.** If the verdict on a doubt is "it did not happen" and it did, the battery is told twice.
 - **It is only as safe as the two servers are set up.** The samples in `tools/` have TLS and accounts, and [ADR 0006](docs/adr/0006-who-may-ask.md) says what is left: for example, a battery can lie about what it did.
 - **TLS is Blood's own, and nobody has audited it.**
-- **The forecast is simple.** It shifts the model's answer by today's error. The model has never seen real data.
+- **The forecast is worse than none.** On 360 real buildings it lost to "the next hour will be as this one" in 81% of them, and training it on real data does not help. A model that learns the change to the next hour would, in 98% ([ADR 0014](docs/adr/0014-the-forecast-on-real-buildings.md)).
 - **Only the actors are watched for hanging**, not the threads of the streams.
 - **One activation at a time for each battery.** The next one waits.
 - **A crowd of more than about 2,000 requests at once** overflows the mailbox in front of the waiting room, and those get no answer at all.
@@ -223,7 +223,7 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 
 ## Development
 
-`just ci` checks and tests. The design decisions are in [`docs/adr`](docs/adr), and what comes next is in the [roadmap](ROADMAP.md). `model/train.py` trains both models again.
+`just ci` checks and tests. The design decisions are in [`docs/adr`](docs/adr), and what comes next is in the [roadmap](ROADMAP.md). `model/train.py` trains both models again, and `model/real.py` tries the forecast on real buildings.
 
 ## One more application
 
