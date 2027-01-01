@@ -47,7 +47,7 @@ pub struct Wish {
 }
 
 /// Whether this is about a site's actor, and no answer to a question.
-pub fn Wish.is_admin(w: Wish) -> bool { w.word == "restart" || w.word == "crash" || w.word == "trap" || w.word == "hang" }
+pub fn Wish.is_admin(w: Wish) -> bool { w.word == "restart" || w.word == "crash" || w.word == "trap" || w.word == "hang" || w.word == "stall" }
 
 /// What became of a [[Wish]]. `state` is `sending`, `ok`, `refused` or `unknown`. It says which question was answered:
 /// a yes that was passed on is no answer to the doubt that came of it.

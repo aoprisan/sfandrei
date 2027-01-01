@@ -79,7 +79,7 @@ If there is no desk, NATS says so at once. If `desk` or the server dies or hangs
 | `andrei.SITE.ask` | anything |
 | `andrei.SITE.approval.WHO`, `andrei.SITE.verdict.WHO` | the same as over MQTT, without `by` |
 | `andrei.SITE.restart.WHO` | anything: starts the actor of the site over, if `watch` is there |
-| `andrei.SITE.haunt.WHO` | `crash`, `trap` or `hang`, only with `HAUNTED=1` |
+| `andrei.SITE.haunt.WHO` | `crash`, `trap`, `hang` or `stall`, only with `HAUNTED=1` |
 | `andrei.SITE.activation` | not a request: each new activation, for whoever listens |
 
 **WHO is the name of the login.** The server lets everybody use only their own, so the journal, the page and the desk's book can say who said yes ([ADR 0012](docs/adr/0012-who-said-yes.md)). `tools/operators.sh ana ben > room/nats.conf` makes the rules for ana and ben. Without WHO a request counts as well if the server lets it through, but nobody can say who it was.
@@ -118,7 +118,7 @@ The [operator package](operator/) uses Dreyri 0.10.0 and requires no JavaScript 
 `just night` tells the whole story in about ten seconds, plus the build, and checks every part of it:
 
 1. The forecast crosses the limit, and two sites ask for their battery.
-2. An actor crashes, the process traps, and an actor hangs. Three deaths, and each time somebody else notices.
+2. An actor crashes, the process traps, an actor hangs, and a stream hangs. Four deaths, and each time somebody else notices.
 3. The operator says yes on the page, which shows itself to nobody without its key. The order goes out, and `act` hangs before it can write that down. Its next life does not guess: it finds the battery's report. The battery is told once.
 4. The control room's NATS server dies and comes back, and only `desk` cares. Somebody who may only look tries to answer, and a stranger tries to look; both fail. Over MQTT a meter and a battery try to say yes, to give orders and to throw `act` out, all in vain. Then the operator says no at the other site over NATS, and the reservation is given back.
 5. The broker is killed and forgets everything. It is told again.
@@ -193,7 +193,7 @@ Settings come from the environment:
 | `NATS_CA` | none | a file with the certificate authorities to trust, instead of this machine's |
 | `PANEL_PORT`, `UI` | 8080, `ui` | for `panel`: the port on 127.0.0.1, and the folder with the page |
 | `RECORD_S` | 300 | for `record`: seconds for each line |
-| `HAUNTED` | none | with `1`, `andrei/SITE/haunt` takes `crash`, `trap` or `hang`, the page has buttons for them, and `act` hangs after every order |
+| `HAUNTED` | none | with `1`, `andrei/SITE/haunt` takes `crash`, `trap`, `hang` or `stall` (a stream hangs, and not an actor), the page has buttons for them, and `act` hangs after every order |
 
 ### A model for each site
 
@@ -232,7 +232,6 @@ To look into the journal while `act` runs, use strigoi's sexton: `tend chronicle
 - **TLS is Blood's own, and nobody has audited it.**
 - **The model that comes with it is for trying out.** It has only seen made-up data, and on 360 real buildings it loses to "the next hour will be as this one" in 75% of them. Trained on the building itself the same way of forecasting wins in 98% ([ADR 0014](docs/adr/0014-the-forecast-on-real-buildings.md)). So [make one for each site](#a-model-for-each-site). Nobody has tried that on the readings of a real plant yet.
 - **Without its load meter a site has no forecast**, so no battery is called, however high the load is. The page says so.
-- **Only the actors are watched for hanging**, not the threads of the streams.
 - **One activation at a time for each battery.** The next one waits.
 - **A crowd of more than about 2,000 requests at once** overflows the mailbox in front of the waiting room, and those get no answer at all.
 - **A damaged journal needs a person.** The program then ends with exit code 3 and leaves the journal as it was ([ADR 0010](docs/adr/0010-a-person.md)).

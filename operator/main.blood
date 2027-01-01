@@ -39,7 +39,7 @@ fn valid(m: Page, c: Choice) -> bool {
         if p.room != "" || !p.mqtt { return false }
         for s in p.sites {
             if s.name != c.name { continue }
-            if c.word == "restart" || c.word == "crash" || c.word == "trap" || c.word == "hang" {
+            if c.word == "restart" || c.word == "crash" || c.word == "trap" || c.word == "hang" || c.word == "stall" {
                 return c.run == "" && c.since == 0
             }
             if c.run != s.now.run || c.since != s.now.since { return false }

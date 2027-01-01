@@ -503,7 +503,7 @@ def strike_at_random():
         room.process.send_signal(signal.SIGCONT)
     elif what == "haunt":
         if father.haunted:
-            how = dice.choice(["crash", "trap", "hang"])
+            how = dice.choice(["crash", "trap", "hang", "stall"])
             count("haunt " + how)
             say("andrei/%s/haunt" % dice.choice(SITES), how)
     elif what == "cut":

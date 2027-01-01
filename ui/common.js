@@ -55,6 +55,7 @@ const ADMIN = [
   { word: 'crash', ghost: true, label: () => 'Crash it', title: s => `Crash the actor of ${s.name}?`, text: 'leikari starts it over.', sure: 'Crash it' },
   { word: 'trap', ghost: true, label: () => 'Kill watch', title: () => 'Kill the whole of watch?', text: 'draculea starts it over.', sure: 'Kill it' },
   { word: 'hang', ghost: true, label: () => 'Hang it', title: s => `Hang the actor of ${s.name}?`, text: 'leikari sees that it is stuck, watch stops its beat, and draculea kills it.', sure: 'Hang it' },
+  { word: 'stall', ghost: true, label: () => 'Hang a stream', title: () => 'Hang the averages of all sites?', text: 'The stream has no pulse any more, watch stops its beat, and draculea kills it.', sure: 'Hang it' },
 ]
 
 // The most important thing first: what needs an answer, then what we cannot see. "Nothing needs you" is only said when we do see.

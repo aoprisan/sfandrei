@@ -105,7 +105,7 @@ priv fn energy(mut v: dreyri.View<Msg>, m: Page, p: Plant) {
                     v.leaf("b", [], s.name)
                     action(mut v, "Restart actor", Choice { name: s.name.clone(), word: "restart" })
                     if m.health.watch is .Some(w) && w.haunted {
-                        for word in ["crash", "trap", "hang"] { action(mut v, word, Choice { name: s.name.clone(), word: word.clone() }) }
+                        for word in ["crash", "trap", "hang", "stall"] { action(mut v, word, Choice { name: s.name.clone(), word: word.clone() }) }
                     }
                 }
             }

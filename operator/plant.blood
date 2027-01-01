@@ -43,7 +43,7 @@ fn site(mut v: dreyri.View<Msg>, s: Tile, enabled: bool) {
             }
             v.el("details", []) { mut v =>
                 v.leaf("summary", [], "Site administration")
-                for word in ["restart", "crash", "trap", "hang"] {
+                for word in ["restart", "crash", "trap", "hang", "stall"] {
                     action(mut v, word, Choice { name: s.name.clone(), word: word.clone() })
                 }
             }

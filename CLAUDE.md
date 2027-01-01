@@ -35,7 +35,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - **The page can do no more than its MQTT and NATS accounts**, listens only on 127.0.0.1 and wants its key (ADR 0007). In `ui/*.js` everything from the network goes in with `textContent`, and nothing is inline, or the `content-security-policy` stops it. After a change look at it in a browser, dark, light, 390 px wide and with reduced motion: `just show`, and the demo.
 - **No `FileStore`.** skeyti would send an open order again behind strigoi's back.
 - **The forecast is the load of now and its change** (ADR 0014). Without a load there is none, and nobody guesses one.
-- **Beat only from the loop that does the work, and in `watch` only if `Plant.is_well`** (ADR 0003).
+- **Beat only from the loop that does the work, and in `watch` only if `Plant.is_well`**, which asks the actors and the streams (ADR 0003).
 - Confirm a message to the server only after its content is in the journal. The session is clean, so nothing unconfirmed comes back: whatever a new life must hear is retained or asked again.
 - **A verdict names its doubt** with `since`. Any answer may come late or twice.
 - **What `desk` lets in, it answers.** A `Guest` is linear for that. Answers have places of their own (ADR 0008).

@@ -61,7 +61,7 @@ test "only a haunted desk sends ghosts, and an actor starts over only if somebod
     let ghosts = sfandrei.Board.new(names(), true)
     let _ = ghosts.note(from("andrei/watch", "online", true))
     assert why(ghosts.read("andrei.north.haunt", b"party")) == "no such ghost"
-    assert ghosts.read("andrei.north.haunt", b"trap") is .Pass { out, .. } && out.payload == "trap"
+    for how in ["crash", "trap", "hang", "stall"] { assert ghosts.read("andrei.north.haunt", std.bytes.of_str(how)) is .Pass { out, .. } && out.payload == how }
     assert sfandrei.is_urgent("andrei.north.approval") && !sfandrei.is_urgent("andrei.north.ask")
 }
 

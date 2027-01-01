@@ -131,7 +131,7 @@ fehu, a game economy server in Rust, has solved several of the things that taram
 - **A model for the change** to the next hour in place of one for the load. *Done on 1 January.* Trained on the building itself it is better than no model in 98% of them. Ours is not, because it knows only made-up data.
 - **A model for each site**, and a way to train it from the readings of the site. *Done on 1 January.* `sfandrei record` keeps the readings and `model/learn.py` makes the models. On real buildings that beats no model in 91% of them after three months, see [ADR 0015](docs/adr/0015-a-model-for-each-site.md).
 - **Limits for each site**: one grid connection is not like the other. *Done on 1 January.* `LIMIT_KW=400,north=650`.
-- **The plant's streams**: a stream of kvisl that hangs is noticed by nobody (ADR 0003).
+- **The plant's streams**: a stream of kvisl that hangs was noticed by nobody. *Done on 1 January.* It has a pulse now ([ADR 0003](docs/adr/0003-who-may-beat.md)).
 - **Measure or drop** pricolici's moving limit at the desk. The kitchen found no gain in one, and a fixed limit is simpler.
 
 ## Not now

@@ -119,7 +119,7 @@
         if (w.word === 'restart') { went('restart', s.name, 'start over'); count.restarts++; tell(s.name, 'its actor starts over') }
         if (w.word === 'crash') { count.crashes++; tell(s.name, 'its actor crashed, and leikari started it over') }
         if (w.word === 'trap') at(400, () => die('watch', 'a trap'))
-        if (w.word === 'hang') at(2500, () => die('watch', 'it hung'))
+        if (w.word === 'hang' || w.word === 'stall') at(2500, () => die('watch', 'it hung'))
       }
       went(a.state, s.name, a.why ? `${w.word}: ${a.why}` : w.word)
     })

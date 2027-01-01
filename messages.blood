@@ -43,7 +43,7 @@ priv fn Kind.fits(k: Kind, milli: i64) -> bool {
     }
 }
 
-/// Three ways to die, to see who notices. Only taken when `HAUNTED` is set.
+/// Four ways to die, to see who notices. Only taken when `HAUNTED` is set.
 @derive(Copy, Eq, Show)
 pub enum Haunt {
     /// The actor gives up: leikari starts it over.
@@ -52,6 +52,8 @@ pub enum Haunt {
     Trap,
     /// The actor never returns: leikari sees it, stops the beats, and draculea kills the process.
     Hang,
+    /// A stream never returns: watch sees that it has no pulse, and the rest is the same.
+    Stall,
 }
 
 /// Something for a site's actor. Sites go by their place in the list of names.
@@ -96,6 +98,7 @@ pub fn decode_reading(names: Vec<str>, m: skeyti.Message) -> Result<Inbound, Ref
             "crash" => Haunt.Crash,
             "trap" => Haunt.Trap,
             "hang" => Haunt.Hang,
+            "stall" => Haunt.Stall,
             _ => return .Err(.Unreadable),
         }
         return .Ok(.Haunted { site, how })

@@ -84,7 +84,7 @@ pub fn Board.read(b: Board, subject: str, payload: [u8]) -> Task {
     if leaf == "restart" || leaf == "haunt" {
         let text = if leaf == "restart" { "now" } else { std.text.from_utf8_slice(payload) catch { std.Malformed { .. } => return .Refuse { site: .Some(site), why: "no such ghost" } } }
         if leaf == "haunt" && !b.haunted { return .Refuse { site: .Some(site), why: "no ghosts here: that needs HAUNTED=1" } }
-        if leaf == "haunt" && text != "crash" && text != "trap" && text != "hang" { return .Refuse { site: .Some(site), why: "no such ghost" } }
+        if leaf == "haunt" && text != "crash" && text != "trap" && text != "hang" && text != "stall" { return .Refuse { site: .Some(site), why: "no such ghost" } }
         if !b.watch_is_there { return .Refuse { site: .Some(site), why: "watch is away, say it again later" } }
         return .Pass { site, out: Outgoing { topic, payload: text.clone() }, who }
     }
