@@ -4,7 +4,7 @@ The README says what it does. This is about the decisions, and what was thrown a
 
 ## Value moves only inside letters
 
-Every holder of value is an undead actor of strigoi with a small state: `p.NAME` (wallet), `m.GOOD` (order book), `w.ID` (wager), `b.NAME` (budget), and `treasury`. A wallet that pays takes the coins out of its state and puts them into the letter, and strigoi writes both in one go. So there is no moment in which something is in two places or in none, and no transaction over two accounts is needed.
+Every holder of value is an undead actor of strigoi with a small state: `p.NAME` (wallet), `m.GOOD` (order book), `a.GOOD` (auctions), `w.ID` (wager), `b.NAME` (budget), and `treasury`. A wallet that pays takes the coins out of its state and puts them into the letter, and strigoi writes both in one go. So there is no moment in which something is in two places or in none, and no transaction over two accounts is needed.
 
 - A letter from outside has an id, and an actor takes each id once. Ids belong to the recipient, so all commands of a player go through the player's own wallet, also those for a market or a wager. They begin with `c:` if a player chose them, `g:` for gifts and `k:` for charges, so nobody can use up the ids of somebody else.
 - **No letter may ever fail.** strigoi keeps a letter that fails, and the actor would be stuck with it for good. So whatever does not fit is refused, and the value goes back with the refusal.
@@ -87,7 +87,7 @@ Another program next to the bank. A wager with a program as its judge would have
 
 - **The end is a fact and no moment.** When the clock says six, the bank may be dead with a sale in its journal that nobody has heard of. The numbers of the news have no gap, so the first fact from after six proves that everything before it was heard. The program therefore listens to all facts, also to those that count for nothing. In a realm where nothing happens nobody wins, until something does.
 - **A gap makes the round void.** Whoever is missing in the news cannot be told, so paying anybody could be wrong. For a quest a gap only costs some progress, but here it would give the prize to somebody else.
-- **Sales count net, and a debt stays.** Goods pass from player to player only by sales. So what a group of friends sells among itself adds up to nothing, in one round and over many. A limit for each pair, or a list of suspects, would have to guess.
+- **Sales count net, and a debt stays.** Goods pass from player to player only by sales, on the market or in an auction. So what a group of friends sells among itself adds up to nothing, in one round and over many. A limit for each pair, or a list of suspects, would have to guess.
 - **One file, and no journal.** Like the prices it writes its state whole, at most once a second, with the number of the last fact in it. Winners and debts are in the same write, and a prize is only asked for when that is on disk. So another life reads the same facts, finds the same winners and asks with the same ids.
 - **Its consumer has a fixed name** and is made anew in each life, because it has to begin where the file ends. A name for each life, as the prices have, would need an account that may delete everybody's consumers.
 
@@ -149,6 +149,18 @@ NATS knows accounts, and can only decide by subject. So the subject says what is
 ## The gate's limit is fixed
 
 A kitchen that was tried on these libraries found no gain in a limit that follows latency ([ADR 0013](../docs/adr/0013-what-the-kitchen-taught.md), one run each). Here nobody tried, so it is the simpler one. Places are kept for money, because a player who cannot walk waits, and one whose bet does not come through before the close is wronged.
+
+## Auctions
+
+For a thing that has no price yet, and the first feature for which coins have to be set aside until somebody else answers. That needed no new way to hold anything: the house has the goods and the best bid in its state, as a market has an offer.
+
+- **One house for each good**, `a.GOOD`, and not an actor for each auction. Actors stay for good, so players could have filled the disk with them. 100 lots fit in a house, and 3 of one player.
+- **Only the best bid is held.** The letter that takes it in sends the one before it back, so nobody has coins in an auction that they have lost.
+- **The welcome is not for bidding.** Whoever sells in an auction knows who will bid, if they want to. So a script could have come under a thousand names and bought a piece of wood from itself with each. A bid therefore has to leave as much in the wallet as a payment does. On the market this hole is only small, because whoever asks less sells first.
+- **A late bid makes it longer**, by 10 seconds from then. Otherwise the last one to click wins, and programs click best. Each bid is 5% more, so that comes to an end.
+- **One letter for each lot is on its way**, for when its time is over. If a late bid has moved that, the letter goes out once more. One for each bid would have been up to the players.
+- **Contests count it as a sale.** They rest on goods going from player to player in one way only. With a second way that nobody counts, two friends could have sold on the market and handed back in an auction, and won every contest of sellers.
+- The price history does not have it. What one player gave another for a heap of 50 is no price of the market.
 
 ## Places
 

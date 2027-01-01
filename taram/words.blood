@@ -25,7 +25,7 @@ pub const FOUND: str = "taram.found"
 pub struct Command {
     /// Chosen by the player. The same one again is the same command, and gets the same answer.
     pub id: str = "",
-    /// `walk`, `gather`, `buy`, `sell`, `cancel`, `make`, `stop`, `bet` or `pay`.
+    /// `walk`, `gather`, `buy`, `sell`, `cancel`, `make`, `stop`, `bet`, `pay`, `auction` or `bid`.
     pub act: str = "",
     pub x: u64 = 0,
     pub y: u64 = 0,
@@ -38,6 +38,10 @@ pub struct Command {
     pub wager: str = "",
     pub pick: u64 = 0,
     pub stake: u64 = 0,
+    /// For `bid`: the number of the auction. For both, `good` says of what, and `price` is for all of it.
+    pub lot: u64 = 0,
+    /// For `auction`: how long it takes.
+    pub seconds: u64 = 0,
     /// For `pay`: to whom, and how much.
     pub to: str = "",
     pub coins: u64 = 0,
@@ -54,6 +58,7 @@ pub enum Ask {
     /// Ends the key with this number, if it is still the good one. Like `Join`, it answers with the number of the good one.
     Rekey { who: str, claim: str, turn: u64 },
     Market { good: str },
+    Auctions { good: str },
     Wagers,
     // From here on only for programs, never for players.
     Open { id: str, title: str, picks: Vec<Pick>, closes: i64, due: i64 },
@@ -116,7 +121,7 @@ pub fn Command.is_worldly(c: Command) -> bool { c.act == "walk" || c.act == "gat
 
 /// The kind of place where this has to be done, or nothing.
 pub fn Command.place(c: Command, g: Game) -> str {
-    if c.act == "buy" || c.act == "sell" { return g.market.clone() }
+    if c.act == "buy" || c.act == "sell" || c.act == "auction" || c.act == "bid" { return g.market.clone() }
     if c.act == "make" { if g.recipe(c.recipe) is .Some(i) { return g.recipes[i].at.clone() } }
     ""
 }
@@ -131,11 +136,13 @@ pub struct Bound { pub place: str }
 pub fn Command.letter(c: Command, g: Game, wagers: Vec<str>) -> Result<Letter, Reply> {
     if !is_id(c.id) { return .Err(no(400, "it needs an id of your own: 1 to 40 letters and digits")) }
     let id = c.id.clone()
-    if c.act == "buy" || c.act == "sell" || c.act == "cancel" {
+    if c.act == "buy" || c.act == "sell" || c.act == "cancel" || c.act == "auction" || c.act == "bid" {
         if !g.has_good(c.good) { return .Err(no(404, "there is no such good")) }
         return .Ok(match c.act {
             "buy" => .Order { id, side: .Buy, good: c.good.clone(), n: c.n, price: c.price },
             "sell" => .Order { id, side: .Sell, good: c.good.clone(), n: c.n, price: c.price },
+            "auction" => .Auction { id, good: c.good.clone(), n: c.n, least: c.price, seconds: c.seconds },
+            "bid" => .Raise { id, good: c.good.clone(), lot: c.lot, coins: c.price },
             _ => .Cancel { id, good: c.good.clone(), order: c.order.clone() },
         })
     }
@@ -149,7 +156,7 @@ pub fn Command.letter(c: Command, g: Game, wagers: Vec<str>) -> Result<Letter, R
         if !is_name(c.to) { return .Err(no(404, "nobody has this name")) }
         return .Ok(.Pay { id, to: c.to.clone(), coins: c.coins })
     }
-    .Err(no(400, "act is one of walk, gather, buy, sell, cancel, make, stop, bet and pay"))
+    .Err(no(400, "act is one of walk, gather, buy, sell, cancel, make, stop, bet, pay, auction and bid"))
 }
 
 pub fn is_gift(g: Game, x: Gift) -> bool {

@@ -76,6 +76,8 @@ priv fn Contest.counts(x: Contest, f: Fact) -> Vec<(str, i64)> {
             if k == 0 { [] } else { [(who.clone(), k)] }
         },
         .Sold { good, n, seller, buyer, .. } => if x.deed == .Sell && x.good == good && seller != buyer { [(seller.clone(), n.to_i64()), (buyer.clone(), 0 - n.to_i64())] } else { [] },
+        // Goods pass from player to player here as well. If it did not count, two friends could sell on the market and hand back in an auction.
+        .Auctioned { good, n, seller, buyer, .. } => if x.deed == .Sell && x.good == good { [(seller.clone(), n.to_i64()), (buyer.clone(), 0 - n.to_i64())] } else { [] }
         _ => [],
     }
 }

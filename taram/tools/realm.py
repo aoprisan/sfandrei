@@ -352,6 +352,43 @@ def works():
         return "an hour of work was there after each death of the bank, and what was taken back came back whole and once"
 
 
+def auctions():
+    """Two bid for the same thing, and the bank is dead when the time is over."""
+    with Realm("auctions", "bank", "world", "gate") as r:
+        ana, bob, cat = Player(r, "ana"), Player(r, "bob"), Player(r, "cat")
+        topics = r.dir / "mqtt.txt"
+        ears = subprocess.Popen(["mosquitto_sub", "-p", str(r.mqtt), "-t", "taram/#", "-v"], stdout=open(topics, "w"))
+        try:
+            r.rich("ana", wood=12)
+            for p in (bob, cat): r.rich(p.name, 100)
+            assert ana.act("auction", good="wood", n=5, price=20, seconds=5)[0] == 409 and ana.act("auction", good="gold", n=5, price=20, seconds=20)[0] == 404
+            assert ana.act("auction", good="wood", n=5, price=20, seconds=12)[0] == 202 and ana.goods() == {"wood": 7}
+            code, said = r.http("/auctions/wood")
+            x = said["lots"][0]
+            assert code == 200 and len(said["lots"]) == 1 and (x["seller"], x["n"], x["best"], x["next"], x["bids"]) == ("ana", 5, 0, 20, 0), said
+            assert r.http("/auctions/gold")[0] == 404 and bob.act("bid", good="wood", lot=99, price=20)[0] == 409
+            # The coins for coming are not for auctions: bob has 300, and 100 of them are free.
+            assert bob.act("bid", good="wood", lot=x["lot"], price=101)[0] == 409 and bob.act("bid", good="wood", lot=x["lot"], price=40)[0] == 202
+            assert bob.me()["coins"] == 260 and cat.act("bid", good="wood", lot=x["lot"], price=41)[0] == 409
+            r.audit()
+            # A yes, and at once the end. The next bank has to know who leads, and that the other one has their coins back.
+            assert cat.act("bid", good="wood", lot=x["lot"], price=42)[0] == 202
+            r.kill_son("bank")
+            r.until(lambda: bob.me()["coins"] == 300 and cat.me()["coins"] == 258, "the coins of whoever was outbid")
+            # The same command again is the same bid.
+            assert cat.sure("/act/bid", cat.done[-1][1], cat.key)[0] == 202 and cat.me()["coins"] == 258
+            r.until(lambda: '"best":42' in topics.read_text(), "the best bid over MQTT")
+            r.alive["bank"].kill(), r.alive["bank"].wait()
+            time.sleep(14)
+            r.start("bank")
+            r.until(lambda: cat.goods() == {"wood": 5}, "the wood")
+            assert ana.me()["coins"] == 242 and r.http("/auctions/wood")[1]["lots"] == [] and cat.sure("/act/bid", cat.done[-1][1], cat.key)[0] == 200
+            assert "cat" not in "".join(t for t in topics.read_text().splitlines() if t.startswith("taram/auction/")), "who bids is nobody's business"
+            r.audit()
+        finally: ears.kill(), ears.wait()
+        return "the best bid got the wood although the bank was dead when the time ran out, and whoever was outbid had their coins back at once"
+
+
 def accounts():
     """Every account tries everything. What it may is written down here a second time, so that a slip in nats.conf does not pass."""
     gift = lambda budget, *goods: {"Give": {"gift": {"who": "ana", "id": f"try-{budget}", "coins": 1, "goods": list(goods), "budget": budget}}}
@@ -564,7 +601,13 @@ def idle(r, p, dice, stop, pause=0):
     while not stop.wait(pause):
         good = dice.choice(["wood", "plank", "stone"])
         if dice.random() < 0.01: p.new_key()
-        match dice.randrange(10):
+        match dice.randrange(12):
+            case 10: p.act("auction", good=good, n=dice.randrange(1, 10), price=dice.randrange(1, 12), seconds=dice.randrange(10, 20))
+            case 11:
+                lots = p.sure(f"/auctions/{good}", None, None)[1]["lots"]
+                if lots:
+                    x = dice.choice(lots)
+                    p.act("bid", good=good, lot=x["lot"], price=x["next"] + dice.randrange(-1, 5))
             case 0: p.act("walk", x=dice.randrange(128), y=dice.randrange(96))
             case 1 | 2: p.act("gather", x=52, y=46, n=dice.randrange(1, 6))
             case 3 | 4: p.act("buy", good=good, n=dice.randrange(1, 20), price=dice.randrange(1, 12))
@@ -604,7 +647,7 @@ def killed():
         again = once_more(r, crowd)
         n = sum(len(p.done) for p in crowd)
         kinds = {a for p in crowd for a, _, c, _ in p.done if c < 300}
-        assert kinds >= {"walk", "gather", "buy", "sell", "make", "stop", "bet", "pay"}, kinds
+        assert kinds >= {"walk", "gather", "buy", "sell", "make", "stop", "bet", "pay", "auction", "bid"}, kinds
         story += quest_book(r, crowd) + price_book(r) + contest_book(r)
         return f"{len(dead)} deaths ({', '.join(f'{dead.count(x)} {x}' for x in sorted(set(dead)))}), {n} commands of {len(crowd)} players, {again} of them sent again: not a coin and not a plank too many or too few. {story}"
 
@@ -659,7 +702,7 @@ def ledger(r, crowd):
     # Nothing in the meadow takes stone, so all of it is found, given, bought or sold.
     for p in crowd:
         stone = sum(f["n"] for k in ("Found", "Given") for f in by(k) if f["who"] == p.name and f["good"] == "stone")
-        stone += sum(f["n"] * ((f["buyer"] == p.name) - (f["seller"] == p.name)) for f in by("Sold") if f["good"] == "stone")
+        stone += sum(f["n"] * ((f["buyer"] == p.name) - (f["seller"] == p.name)) for f in by("Sold") + by("Auctioned") if f["good"] == "stone")
         assert p.goods().get("stone", 0) == stone, (p.name, p.goods(), stone)
     # What somebody was told that they have picked is in the bank. It may be more: a yes can get lost, and then there is nothing left.
     for p in crowd:
@@ -726,7 +769,7 @@ def judged(news, c, since, skip=("merchant",)):
         moves = []
         if kind == "Found" and c["deed"] == "Find" and c.get("good", f["good"]) == f["good"]: moves = [(f["who"], f["n"])]
         if kind == "Made" and c["deed"] == "Make": moves = [(f["who"], sum(s["n"] for s in f["goods"] if c.get("good", s["good"]) == s["good"]))]
-        if kind == "Sold" and c["deed"] == "Sell" and c["good"] == f["good"] and f["seller"] != f["buyer"]: moves = [(f["seller"], f["n"]), (f["buyer"], -f["n"])]
+        if kind in ("Sold", "Auctioned") and c["deed"] == "Sell" and c["good"] == f["good"] and f["seller"] != f["buyer"]: moves = [(f["seller"], f["n"]), (f["buyer"], -f["n"])]
         for who, n in moves:
             if who in skip or not n: continue
             had, at = runs.get(who, (0, 0))
@@ -843,6 +886,7 @@ def quiet(r, crowd):
         for x in p.me()["works"]:
             if x["recipe"] == "kiln": p.act("stop", order=x["id"])
     r.until(lambda: all(p.me()["making"] == 0 for p in crowd), "the saw")
+    r.until(lambda: not any(r.http(f"/auctions/{g}")[1]["lots"] for g in ("wood", "plank", "stone")), "the end of the auctions", 60)
     # What a bank held when it died comes to the next one only after 10 s, and may be for somebody who is not in the crowd.
     r.until(lambda: found_waiting(r) == 0, "the finds in the stream", 60)
     last = None
@@ -1507,7 +1551,7 @@ def backups():
         return f"a backup of {size['files']} files took the bank {size['ms']} ms while 12 players went on, and later the whole realm went back to it: {news[-1]['n'] - first + 1} facts were forgotten, ana had the {want} stones of that moment, and quests and prices counted on"
 
 
-ALL = (a_day, works, accounts, places, sights, budgets, quests, contests, prices, payments, outsiders, strangers, keys, killed, answered, hangs, late_gifts, borders, races, void, backups)
+ALL = (a_day, works, auctions, accounts, places, sights, budgets, quests, contests, prices, payments, outsiders, strangers, keys, killed, answered, hangs, late_gifts, borders, races, void, backups)
 
 if __name__ == "__main__":
     subprocess.run(["blood", "build", "taram.main", "-o", PROGRAM], cwd=HERE, check=True, stdout=subprocess.DEVNULL)

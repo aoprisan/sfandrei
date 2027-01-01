@@ -1,0 +1,75 @@
+/// The auctions of one good. The house holds what is for sale and the best bid, and nothing else: whoever is outbid has their coins back
+/// in the same moment. There is one house for each good and not one for each auction, or players could fill the disk with them. Pure.
+namespace taram
+
+/// Lots in one house, and those of one player in it.
+pub const LOTS: u64 = 100
+pub const OWN_LOTS: u64 = 3
+/// How long an auction may take, in seconds.
+pub const SHORTEST_SALE: u64 = 10
+pub const LONGEST_SALE: u64 = 86400
+/// After a bid there are at least so many seconds for the next one, so nobody wins by being the last.
+pub const LATE: i64 = 10
+
+@derive(Eq, Show, std.Json)
+pub struct Bidder { pub who: str, pub id: str, pub coins: u64 }
+
+/// `id` is that of the command that began it. The seller gives `n` things for one price. `due` is in nanoseconds since 1970.
+@derive(Eq, Show, std.Json)
+pub struct Lot { pub lot: u64, pub seller: str, pub id: str, pub n: u64, pub least: u64, pub due: i64, pub best: Option<Bidder> = .None, pub bids: u64 = 0 }
+
+/// `count` is the number of the last lot. None is ever used twice, or a late bid would go to another one.
+@derive(Eq, Show, std.Json)
+pub struct House { pub lots: Vec<Lot> = [], pub count: u64 = 0 }
+
+/// What the next bid has to be: 5% more, and at least one coin.
+pub fn Lot.next(l: Lot) -> u64 { if l.best is .Some(b) { b.coins + std.num.max(b.coins / 20, 1) } else { l.least } }
+
+pub fn House.has(h: House, lot: u64) -> bool { h.lots.any({ l => l.lot == lot }) }
+
+pub fn House.hear(mut h: House, good: str, l: Letter, now: i64, mut out: Vec<Post>) {
+    match l {
+        .Lot { who, id, n, least, seconds } => {
+            let why = if h.lots.len() >= LOTS { "$LOTS auctions of this good at most" }
+                else if h.lots.filter({ x => x.seller == who }).len() >= OWN_LOTS { "you have $OWN_LOTS auctions of this good already" }
+                else { "" }
+            if why != "" { told(mut out, who, id, .Refused, why, 0, [Stack { good: good.clone(), n }]); return }
+            h.count += 1
+            let due = now + seconds.to_i64() * SECOND
+            h.lots.push(Lot { lot: h.count, seller: who.clone(), id: id.clone(), n, least, due })
+            told(mut out, who, id, .Working, "lot ${h.count}, and nobody has bid", 0, [])
+            out.push(Post { to: house_of(good), at: .Some(due), letter: .Hammer { lot: h.count } })
+        },
+        .Bid { who, id, lot, coins } => {
+            let .Some(i) = h.lots.find_index({ x => x.lot == lot && x.due > now }) else { told(mut out, who, id, .Refused, "there is no such auction any more", coins, []); return }
+            let next = h.lots[i].next()
+            let leads = if h.lots[i].best is .Some(b) { b.who == who } else { false }
+            let why = if h.lots[i].seller == who { "it is yours" }
+                else if leads { "yours is the best bid already" }
+                else if coins < next { "the next bid is $next or more" }
+                else { "" }
+            if why != "" { told(mut out, who, id, .Refused, why, coins, []); return }
+            if h.lots[i].best is .Some(b) { told(mut out, b.who, b.id, .Refused, "somebody bid $coins for lot $lot, and yours is back", b.coins, []) }
+            h.lots[i].best = .Some(Bidder { who: who.clone(), id: id.clone(), coins })
+            h.lots[i].bids += 1
+            h.lots[i].due = std.num.max(h.lots[i].due, now + LATE * SECOND)
+            told(mut out, who, id, .Working, "the best bid for lot $lot", 0, [])
+            told(mut out, h.lots[i].seller, h.lots[i].id, .Working, "lot $lot, and the best bid is $coins", 0, [])
+        },
+        // There is always exactly one of these on its way for each lot.
+        .Hammer { lot } => {
+            let .Some(i) = h.lots.find_index({ x => x.lot == lot }) else { return }
+            if h.lots[i].due > now { out.push(Post { to: house_of(good), at: .Some(h.lots[i].due), letter: .Hammer { lot } }); return }
+            if (try h.lots.remove(i)).ok() is .Some(x) { x.knock_down(good, mut out) }
+        },
+        _ => (),
+    }
+}
+
+priv fn Lot.knock_down(x: Lot, good: str, mut out: Vec<Post>) {
+    let goods: Vec<Stack> = [Stack { good: good.clone(), n: x.n }]
+    let .Some(b) = x.best.clone() else { told(mut out, x.seller, x.id, .Done, "nobody bid for lot ${x.lot}, and it is back", 0, goods); return }
+    told(mut out, x.seller, x.id, .Done, "lot ${x.lot} is sold for ${b.coins}", b.coins, [])
+    told(mut out, b.who, b.id, .Done, "lot ${x.lot} is yours for ${b.coins}", 0, goods)
+    fact(mut out, .Auctioned { good: good.clone(), n: x.n, coins: b.coins, seller: x.seller.clone(), buyer: b.who.clone() })
+}

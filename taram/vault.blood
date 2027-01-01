@@ -38,7 +38,7 @@ pub fn Vault.open(dir: str, move game: Game) -> Vault needs { std.sys.Fs, std.sy
     let old: Vec<(i64, str)> = []
     for t in v.crypt.tombs()? {
         // Markets are shown again: nobody may have heard their last words. So are the last wagers, below.
-        if t.name.starts_with("m.") { v.changed.push(t.name.clone()) }
+        if t.name.starts_with("m.") || t.name.starts_with("a.") { v.changed.push(t.name.clone()) }
         if t.name.starts_with("w.") {
             let due = if v.crypt.look<Wager>(t.name)? is .Some(w) { w.closes } else { 0 }
             old.push((due, t.name[2..t.name.len()].clone()))
@@ -103,6 +103,8 @@ priv fn Vault.wake(mut v: Vault, name: str) -> bool needs { std.sys.Fs, std.sys.
         let woke = v.crypt.wake(name, Market {}) { n, s: Market, l: Letter => let m = s.clone(); m.hear(key, l, mut out, mut trades); send_all(mut n, out, now); m }?
         for t in trades { v.trades.push((key.clone(), t)) }
         woke
+    } else if name.starts_with("a.") {
+        v.crypt.wake(name, House {}) { n, s: House, l: Letter => let h = s.clone(); h.hear(key, l, now, mut out); send_all(mut n, out, now); h }?
     } else if name.starts_with("b.") {
         v.crypt.wake(name, Budget {}) { n, s: Budget, l: Letter => let b = s.clone(); b.hear(key, l, mut out); send_all(mut n, out, now); b }?
     } else {
@@ -148,6 +150,7 @@ pub fn Vault.wallet(mut v: Vault, who: str) -> Option<Wallet> needs { std.sys.Fs
 pub fn Vault.treasury(mut v: Vault) -> Treasury needs { std.sys.Fs } fails { strigoi.Halt } { v.crypt.look<Treasury>(TREASURY)? ?? Treasury {} }
 pub fn Vault.budget(mut v: Vault, name: str) -> Budget needs { std.sys.Fs } fails { strigoi.Halt } { v.crypt.look<Budget>(budget_of(name))? ?? Budget {} }
 pub fn Vault.market(mut v: Vault, good: str) -> Market needs { std.sys.Fs } fails { strigoi.Halt } { v.crypt.look<Market>(market_of(good))? ?? Market {} }
+pub fn Vault.house(mut v: Vault, good: str) -> House needs { std.sys.Fs } fails { strigoi.Halt } { v.crypt.look<House>(house_of(good))? ?? House {} }
 pub fn Vault.wager(mut v: Vault, id: str) -> Option<Wager> needs { std.sys.Fs } fails { strigoi.Halt } { v.crypt.look<Wager>(wager_of(id))? }
 
 /// Opens a wager. The caller has asked [[opens]]. The same id again changes nothing.
@@ -171,6 +174,7 @@ pub fn Vault.audit(mut v: Vault) -> Audit needs { std.sys.Fs, std.sys.Clock } fa
         else if t.name == NEWS { continue }
         else if t.name.starts_with("b.") { if v.crypt.look<Budget>(t.name)? is .Some(s) { c.budget(s) } }
         else if t.name.starts_with("m.") { let good = t.name[2..t.name.len()].clone(); if v.crypt.look<Market>(t.name)? is .Some(s) { c.market(good, s) } }
+        else if t.name.starts_with("a.") { let good = t.name[2..t.name.len()].clone(); if v.crypt.look<House>(t.name)? is .Some(s) { c.house(good, s) } }
         else { if v.crypt.look<Wager>(t.name)? is .Some(s) { c.wager(s) } }
     }
     let a = c.verdict()

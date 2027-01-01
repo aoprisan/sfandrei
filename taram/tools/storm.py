@@ -280,7 +280,7 @@ def one(name, seed, seconds):
         # Counting stops the derby and the merchant.
         s.look([w for w in ROLES if w not in ("derby", "merchant")])
         for w in ROLES: assert "blood trap" not in r.log(w), f"{w} trapped: {r.log(w)[-800:]}"
-        assert seconds < 30 or kinds >= {"walk", "gather", "buy", "sell", "make", "stop", "bet", "pay"} and sum(s.counts.values()) >= seconds / 15, f"the storm was too weak to prove anything: {kinds}, {s.counts}"
+        assert seconds < 30 or kinds >= {"walk", "gather", "buy", "sell", "make", "stop", "bet", "pay", "auction", "bid"} and sum(s.counts.values()) >= seconds / 15, f"the storm was too weak to prove anything: {kinds}, {s.counts}"
         tell(f"{name}: {sum(s.counts.values())} strikes: " + "; ".join(f"{k}: {v}" for k, v in sorted(s.counts.items())))
         tell(f"{name}: {n} commands, {again} of them sent again, and {len(s.gifts)} gifts and finds; {saved}. {story}")
         tell(f"{name}: the bank's folder has {size:.0f} MB")

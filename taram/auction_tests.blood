@@ -1,0 +1,89 @@
+namespace taram
+
+fn Paper.lot(mut p: Paper, who: str, id: str, n: u64, least: u64, seconds: u64) { p.tell(wallet_of(who), .Auction { id: id.clone(), good: "wood", n, least, seconds }) }
+fn Paper.raise(mut p: Paper, who: str, id: str, lot: u64, coins: u64) { p.tell(wallet_of(who), .Raise { id: id.clone(), good: "wood", lot, coins }) }
+fn Paper.house(p: Paper) -> House { p.houses.get("wood") ?? House {} }
+fn Paper.passes(mut p: Paper, seconds: i64) { p.now += seconds * SECOND; p.deliver() }
+
+/// Ana has wood, and the others have 100 coins besides their welcome.
+fn bidders() -> Paper {
+    let p = paper()
+    for who in ["ana", "ben", "cat"] { p.join(who); if who != "ana" { p.tell(TREASURY, .Reward { who: who.clone(), coins: 100, id: "q" }) } }
+    p.tell("p.ana", .Found { good: "wood", n: 50 })
+    p
+}
+
+test "the best bid gets all of it, and whoever is outbid has their coins back at once" {
+    let p = bidders()
+    p.lot("ana", "s", 10, 20, 60)
+    assert count(p.wallet("ana").goods, "wood") == 40 && p.how("ana", "s") == .Working
+    p.raise("ben", "b1", 1, 19)
+    assert p.how("ben", "b1") == .Refused && p.wallet("ben").coins == 1100
+    p.raise("ben", "b2", 1, 40)
+    assert p.wallet("ben").coins == 1060
+    // 5% more than 40 is 42.
+    p.raise("cat", "c1", 1, 41); p.raise("cat", "c2", 1, 42)
+    assert p.how("cat", "c1") == .Refused && p.how("cat", "c2") == .Working && p.how("ben", "b2") == .Refused
+    assert p.wallet("ben").coins == 1100 && p.wallet("cat").coins == 1058
+    check_audit(p)
+    p.passes(59); assert p.house().lots.len() == 1
+    p.passes(1)
+    assert p.house().lots == [] && p.wallet("ana").coins == 1042 && count(p.wallet("cat").goods, "wood") == 10
+    assert p.how("ana", "s") == .Done && p.how("cat", "c2") == .Done
+    assert p.facts.filter({ f => f is .Auctioned { .. } }) == [Fact.Auctioned { good: "wood", n: 10, coins: 42, seller: "ana", buyer: "cat" }]
+    // It was no sale on the market, and draws no price.
+    assert p.trades == [] && p.mail == []
+    p.raise("ben", "b3", 1, 90)
+    assert p.how("ben", "b3") == .Refused && p.wallet("ben").coins == 1100
+    check_audit(p)
+}
+
+test "what nobody wants goes back" {
+    let p = bidders()
+    p.lot("ana", "s", 10, 20, 10); p.passes(10)
+    assert count(p.wallet("ana").goods, "wood") == 50 && p.how("ana", "s") == .Done && p.house().lots == [] && p.mail == []
+    check_audit(p)
+}
+
+test "a bid at the last moment leaves time for another" {
+    let p = bidders()
+    p.lot("ana", "s", 1, 1, 60)
+    p.passes(59); p.raise("ben", "b", 1, 5)
+    p.passes(9); assert p.house().lots.len() == 1
+    p.raise("cat", "c", 1, 6)
+    p.passes(9); assert p.house().lots.len() == 1
+    p.passes(1)
+    assert p.house().lots == [] && count(p.wallet("cat").goods, "wood") == 1 && p.wallet("ben").coins == 1100 && p.mail == []
+    check_audit(p)
+}
+
+test "nobody bids for their own, against themselves, or with the welcome" {
+    let p = bidders()
+    p.lot("ana", "s", 1, 10, 60)
+    p.raise("ana", "a", 1, 10); p.raise("ben", "b1", 1, 10); p.raise("ben", "b2", 1, 50)
+    p.raise("cat", "c1", 1, 101)
+    for (who, id) in [("ana", "a"), ("ben", "b2"), ("cat", "c1")] { assert p.how(who, id) == .Refused }
+    p.raise("cat", "c2", 1, 100)
+    assert p.how("cat", "c2") == .Working && p.wallet("cat").coins == 1000
+    // Somebody with many names cannot buy worthless things from themselves with what each of them got for coming.
+    p.join("fake"); p.raise("fake", "f", 1, 200)
+    assert p.how("fake", "f") == .Refused && p.wallet("fake").coins == 1000
+    check_audit(p)
+}
+
+test "an auction that makes no sense takes nothing, and a house is never more than full" {
+    let p = bidders()
+    for (id, n, least, seconds) in [("a", 0u64, 1u64, 60u64), ("b", 51, 1, 60), ("c", 1, 0, 60), ("d", 1, MOST + 1, 60), ("e", 1, 1, 9), ("f", 1, 1, 86401), ("g", 1, 1, std.u64.MAX)] {
+        p.lot("ana", id, n, least, seconds)
+        assert p.how("ana", id) == .Refused
+    }
+    for i in 0..4u64 { p.lot("ana", "s$i", 1, 1, 60) }
+    assert p.how("ana", "s2") == .Working && p.how("ana", "s3") == .Refused && count(p.wallet("ana").goods, "wood") == 47
+    for i in 0..40u64 {
+        let who = "x$i"
+        p.join(who); p.tell(wallet_of(who), .Found { good: "wood", n: 3 })
+        for k in 0..3u64 { p.lot(who, "s$k", 1, 1, 60) }
+    }
+    assert p.house().lots.len() == LOTS && count(p.wallet("x39").goods, "wood") == 3
+    check_audit(p)
+}

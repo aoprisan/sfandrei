@@ -22,7 +22,7 @@ fn ways(r: Report) -> Vec<flows.Flow> {
     let all: Vec<flows.Flow> = []
     let every: Vec<str> = []
     for item in r.flow { if item.good.starts_with("news.") { every.push(item.good.clone()) } }
-    let traders = [stop("Bank", "wallets, markets, wagers"), stop("World", "the map")]
+    let traders = [stop("Bank", "wallets, markets, auctions"), stop("World", "the map")]
 
     all.push(flows.Flow {
         lib: "pricolici", does: "Limiter at the gate: lets in as many as can be served, and says no to the rest at once"
@@ -70,7 +70,7 @@ fn ways(r: Report) -> Vec<flows.Flow> {
     all.push(flows.Flow {
         lib: "skeyti", does: "MQTT: tells everybody what has changed. Nothing comes in this way"
         stops: [traders.to_vec(), [library("skeyti", "always the whole state of a topic")], [stop("Whoever listens")]]
-        lanes: [[went(r, "Changes", ["mqtt.land", "mqtt.market", "mqtt.bar", "mqtt.wager"])], [went(r, "Land", ["mqtt.land"]), went(r, "Markets", ["mqtt.market"]), went(r, "Bars", ["mqtt.bar"]), went(r, "Wagers", ["mqtt.wager"])]]
+        lanes: [[went(r, "Changes", ["mqtt.land", "mqtt.market", "mqtt.auction", "mqtt.bar", "mqtt.wager"])], [went(r, "Land", ["mqtt.land"]), went(r, "Markets", ["mqtt.market", "mqtt.auction"]), went(r, "Bars", ["mqtt.bar"]), went(r, "Wagers", ["mqtt.wager"])]]
     })
 
     let sons: Vec<flows.Stop> = []

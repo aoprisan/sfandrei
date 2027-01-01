@@ -1,6 +1,6 @@
 # taram
 
-A backend for open-world games: a map that many players share, goods that grow and can be made, a market, and wagers. The second application on the same eight libraries as [sfandrei](../README.md).
+A backend for open-world games: a map that many players share, goods that grow and can be made, a market, auctions, and wagers. The second application on the same eight libraries as [sfandrei](../README.md).
 
 The name: *tărâm*, the other realm, where people in Romanian fairy tales end up when they go down the wrong well.
 
@@ -42,17 +42,19 @@ curl -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"i
 | `POST /act/stop` | `order`: the id of the `make`. Takes it back before it is ready, with all that it took and the fee |
 | `POST /act/buy`, `/act/sell` | `good`, `n`, `price`: stays in the book until it is met or taken back |
 | `POST /act/cancel` | `good`, `order`: the id of the offer |
+| `POST /act/auction` | `good`, `n`, `price`, `seconds`: all of it goes to the best bid, and back to you if nobody bids `price` or more. 10 seconds to a day, and up to 3 at once for each good. It cannot be taken back |
+| `POST /act/bid` | `good`, `lot`, `price` for all of it: at least 5% more than the last bid. Whoever is outbid has their coins back at once. A bid in the last 10 seconds makes it 10 seconds longer |
 | `POST /act/bet` | `wager`, `pick` (from 0), `stake` |
 | `POST /act/pay` | `to`, `coins`: to another player, out of what you have beyond your welcome |
 | `GET /me` | coins, goods, how the last 64 commands went, how much you `can_pay` to others, the last 16 payments that you `got`, and what you have in the making: `works`, with `due` in milliseconds since 1970 and `left` in milliseconds by the clock of the bank |
 | `GET /quests` | every quest, how far you are, and what it brings |
 | `GET /contests` | who leads in each contest, how long it still is, and who won the last round, without a key. With one also your own place |
 | `GET /prices/GOOD/SPAN` | what a good has cost, in bars of a `minute`, an `hour` or a `day`, without a key |
-| `GET /region/X/Y` (with its places), `/market/GOOD`, `/wagers` | what everybody may see, without a key |
+| `GET /region/X/Y` (with its places), `/market/GOOD`, `/auctions/GOOD`, `/wagers` | what everybody may see, without a key |
 
 **Every command but `walk` has an `id` that you choose. After 503, 504 or no answer at all, send the same again:** it happens once. An id is good for a week. After 429 you were too fast: a player has 4 commands a second that are written down, and 20 others. `200` is done, `202` under way, `409` refused, and `/me` tells how it ended. If it was refused only because you are at the wrong place, the answer says where the next one is, and the same id still works there.
 
-The same news comes over MQTT, always as the whole state of a topic and retained: `taram/land/X/Y`, `taram/market/GOOD`, `taram/bar/GOOD` (prices in spans of 10 seconds), `taram/wager/ID`. Nothing comes in that way.
+The same news comes over MQTT, always as the whole state of a topic and retained: `taram/land/X/Y`, `taram/market/GOOD`, `taram/auction/GOOD`, `taram/bar/GOOD` (prices in spans of 10 seconds), `taram/wager/ID`. Nothing comes in that way.
 
 ## Your own game
 
@@ -207,7 +209,7 @@ players ─HTTP─▶ gate ─NATS─▶ world ──JetStream──▶ bank
 
 | Library | Here |
 |---|---|
-| strigoi | Wallets, markets and wagers are undead actors, so a letter with coins in it is delivered once, whoever dies when |
+| strigoi | Wallets, markets, auction houses and wagers are undead actors, so a letter with coins in it is delivered once, whoever dies when |
 | leikari | An actor for each region of the map |
 | draculea | The fathers |
 | vircolac | Requests between the programs, a stream for what was gathered while the bank is away, and one for the news |
@@ -271,7 +273,7 @@ Three guarantees were taken out one at a time to see it fail: that a new life de
 
 `blood test` has the same rules without the processes: random commands with a count after every step, and random crossings of borders with crashes in between.
 
-Money rules that a player may want to know: you can give away only what you have beyond the coins that you got for coming, and those you can only spend. A payment is final. An offer is paid when it is made, and never fails later. A buyer pays the price of the offer that was there first, and gets the rest back. Nobody can trade with themselves. When a side of a book is full with 200 offers, the worst gives way to a better one, and its owner gets everything back. All stakes of a wager are one pool: who was right gets the stake back and shares what the others lost, less the part of the treasury (5% in the meadow). So the house cannot lose, and a winner never gets less than the stake.
+Money rules that a player may want to know: you can also bid only with what you have beyond those coins. you can give away only what you have beyond the coins that you got for coming, and those you can only spend. A payment is final. An offer is paid when it is made, and never fails later. A buyer pays the price of the offer that was there first, and gets the rest back. Nobody can trade with themselves. When a side of a book is full with 200 offers, the worst gives way to a better one, and its owner gets everything back. All stakes of a wager are one pool: who was right gets the stake back and shares what the others lost, less the part of the treasury (5% in the meadow). So the house cannot lose, and a winner never gets less than the stake.
 
 ## What is missing
 
@@ -282,7 +284,8 @@ Money rules that a player may want to know: you can give away only what you have
 - **With several gates, one that has not changed a key itself may still let it walk, gather and look at quests** for up to 2 seconds. Nothing leaves the account that way. Trade and payments stop at once at every gate.
 - **Somebody can come as many players.** All newcomers together are held to 2 a second, and what they get for a welcome comes out of a treasury that ends. They cannot pay it to one of them, but they can buy worthless things from that one at a high price, if nobody else offers the same for less, or lose bets to them. And what quests and merchants give them is theirs, so it can be paid on. A game that minds sets `welcome` to 0 and keeps such rewards small.
 - **The bank keeps every wager and every player for good.** What they replace takes no room for long: after 200,000 commands of 500 players the folder had 25 MB, and never more than 44. Ids are forgotten after a week, old wagers and players never.
-- **Many false players can still be a nuisance.** They can fill a wager, which takes 500 bets, and crowd the place where newcomers begin, which takes 500 bodies. It costs them stakes, and gives them nothing.
+- **An auction is between two players.** It draws no price in the history, and quests do not count it. Contests do, as a sale.
+- **Many false players can still be a nuisance.** They can fill an auction house, which takes 34 of them with 3 things each, until the longest auction ends after a day. They can fill a wager, which takes 500 bets, and crowd the place where newcomers begin, which takes 500 bodies. It costs them stakes, and gives them nothing.
 - **Where everybody stands is worth less than money**: it is written every 2 seconds, and what a patch had left can be up to that old after a crash.
 - **A place counts only for players.** Programs speak to the bank directly, so a merchant trades from nowhere. And only the moment of the command counts: an offer stays in the book when its owner walks away.
 - **Two friends can sell the same wood to each other** until a quest for selling is done. It brings them the reward once in each round and no more, so do not make such a reward large.
@@ -318,7 +321,7 @@ A wager with 3000 bets is paid out in about 0.2 seconds, and nobody else is serv
 
 ## Files
 
-- Pure: `game.blood` (the game file), `letters.blood` (what actors of the bank say to each other), `wallet.blood`, `market.blood`, `wager.blood`, `budget.blood`, `audit.blood`; `news.blood` (what happened); `region.blood` and `atlas.blood` (the map), `sight.blood` (who comes and goes); `words.blood` (what goes over NATS), `rights.blood` (under which subject), `shown.blood` (over MQTT); `race.blood` (rules of the races); `stall.blood` (the merchant's prices); `quest.blood` (what counts for a quest); `contest.blood` (who wins a contest); `price.blood` (the bars of the price history); `book.blood` (what came in and went out).
+- Pure: `game.blood` (the game file), `letters.blood` (what actors of the bank say to each other), `wallet.blood`, `market.blood`, `auction.blood`, `wager.blood`, `budget.blood`, `audit.blood`; `news.blood` (what happened); `region.blood` and `atlas.blood` (the map), `sight.blood` (who comes and goes); `words.blood` (what goes over NATS), `rights.blood` (under which subject), `shown.blood` (over MQTT); `race.blood` (rules of the races); `stall.blood` (the merchant's prices); `quest.blood` (what counts for a quest); `contest.blood` (who wins a contest); `price.blood` (the bars of the price history); `book.blood` (what came in and went out).
 - `vault.blood`: the bank on disk. `backup.blood`: a copy of a folder while its program runs. `bank.blood`, `world.blood`, `gate.blood`, `derby.blood`, `merchant.blood`, `quests.blood`, `contests.blood`, `prices.blood`: the programs. `herald.blood`: MQTT, with `outbox.blood` from sfandrei. `grant.blood`: what the owner gives to merchant, quests and contests. `father.blood`: starts each program, and again when it dies or hangs. `pulse.blood`: who of its loops still works, asked before every beat.
 - `tools/nats.conf`, `tools/mosquitto.acl`: the accounts. `tools/realm.py`: the checks. `tools/storm.py`: random deaths. `tools/show.py`: the realm to look at. `tools/load.py`: how much the bank can take. `model/train.py` makes the model and LightGBM's own answers; do not edit those by hand.
 - [`DESIGN.md`](DESIGN.md): why it is built like this.

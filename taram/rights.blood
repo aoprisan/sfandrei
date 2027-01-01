@@ -2,7 +2,7 @@
 ///
 /// ```text
 /// taram.bank.do.ana         a command of ana, and also `join`, `me` and `key`
-/// taram.bank.look           markets, wagers and budgets
+/// taram.bank.look           markets, auctions, wagers and budgets
 /// taram.bank.wager.race     opens and settles wagers whose id is `race` or begins with `race-`
 /// taram.bank.give.quests    coins out of the budget `quests`
 /// taram.bank.goods.quests   the same, with goods, which come out of nothing
@@ -32,7 +32,7 @@ pub fn Ask.subject(a: Ask) -> str {
         .Do { who, .. } => "do.${named(who)}",
         .Me { who, .. } => "me.${named(who)}",
         .Rekey { who, .. } => "key.${named(who)}",
-        .Market { .. } | .Wagers | .Budget { .. } => "look",
+        .Market { .. } | .Auctions { .. } | .Wagers | .Budget { .. } => "look",
         .Open { id, .. } => "wager.${family(id)}",
         .Result { id, .. } => "wager.${family(id)}",
         .Give { gift } => if gift.goods.is_empty() { "give.${named(gift.budget)}" } else { "goods.${named(gift.budget)}" },

@@ -82,6 +82,7 @@ fn Vault.answer(mut v: Vault, a: Ask) -> Reply needs { std.sys.Fs, std.sys.Clock
             } else if command.act == "stop" {
                 if !w.works.any({ x => x.id == command.order }) { return no(409, "there is no such work any more") }
             } else if w.receipts.len() >= RECEIPTS && !w.receipts.any({ r => r.state != .Working }) { return no(409, "too much of yours is open: take something back first") }
+            if command.act == "bid" && v.game.has_good(command.good) && !v.house(command.good)?.has(command.lot) { return no(409, "there is no such auction any more") }
             let letter = match command.letter(v.game, v.wagers) { .Ok(l) => l.clone(), .Err(why) => return why.clone() }
             // Before the letter, or it would make a wallet for nobody.
             if letter is .Pay { to, .. } { if v.wallet(to)?.is_none() { return no(404, "nobody has this name") } }
@@ -93,6 +94,7 @@ fn Vault.answer(mut v: Vault, a: Ask) -> Reply needs { std.sys.Fs, std.sys.Clock
         },
         .Me { who, turn } => match v.wallet(who)? { .Some(w) => spent(w, turn) ?? yes(200, mine(w, v.game, now)), .None => no(404, "join first") },
         .Market { good } => if v.game.has_good(good) { yes(200, board(good, v.market(good)?)) } else { no(404, "there is no such good") },
+        .Auctions { good } => if v.game.has_good(good) { yes(200, auctions(good, v.house(good)?)) } else { no(404, "there is no such good") },
         .Wagers => {
             let all: Vec<Slip> = []
             let ids = v.wagers.clone()
@@ -157,6 +159,7 @@ fn Vault.show(mut v: Vault, news: std.sync.Channel<kvisl.Stamped<Sold>>) needs {
         if name.len() < 3 { continue }
         let key = name[2..name.len()].clone()
         if name.starts_with("m.") { Hall.tell("market/$key", std.json.encode(board(key, v.market(key)?))) }
+        if name.starts_with("a.") { Hall.tell("auction/$key", std.json.encode(auctions(key, v.house(key)?))) }
         if name.starts_with("w.") { if v.wager(key)? is .Some(w) { Hall.tell("wager/$key", std.json.encode(slip(key, w))) } }
     }
     let trades = std.mem.take(mut v.trades)

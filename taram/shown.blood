@@ -25,6 +25,18 @@ priv fn levels(all: Vec<Offer>) -> Vec<Level> {
 
 pub fn board(good: str, m: Market) -> Board { Board { good: good.clone(), last: m.last, bids: levels(m.bids), asks: levels(m.asks) } }
 
+/// One auction. `next` is what the next bid has to be, and `best` is 0 if nobody has bid. Who did is nobody's business. `due` is in
+/// milliseconds since 1970, and a late bid moves it.
+@derive(Eq, Show, std.Json)
+pub struct OnSale { pub lot: u64, pub seller: str, pub n: u64, pub best: u64, pub next: u64, pub bids: u64, pub due: u64 }
+
+@derive(Eq, Show, std.Json)
+pub struct Auctions { pub good: str, pub lots: Vec<OnSale> }
+
+pub fn auctions(good: str, h: House) -> Auctions {
+    Auctions { good: good.clone(), lots: [OnSale { lot: l.lot, seller: l.seller.clone(), n: l.n, best: if l.best is .Some(b) { b.coins } else { 0 }, next: l.next(), bids: l.bids, due: l.due.to_u64() / 1_000_000 } for l in h.lots] }
+}
+
 @derive(Eq, Show, std.Json)
 pub struct Odds { pub name: str, pub chance: u64, pub pool: u64 }
 
