@@ -5,24 +5,14 @@ For whoever goes on from here in a new session. Delete this file when its list i
 ## Where things stand
 
 - **0.19.0 is out.** `main` has Blood 0.0.30 on top, in `CHANGELOG.md` under "Not released yet".
-- **Everything in `ROADMAP.md` is done or decided**, apart from the flush below. usturoi is gone.
+- **Everything in `ROADMAP.md` is done or decided**. usturoi is gone.
 - **The nine libraries are merged for Blood 0.0.30**, and both apps use the tags for it. dreyri needs none, as its library is the same as in v0.10.0.
 - **A release is open to the owner.** What it would hold stands in `CHANGELOG.md`.
 
-## Next: one flush for many commands, in taram's bank
+## Next
 
-Tried in a copy, not built. It does 1,450 to 1,730 commands a second where 0.19.0 does 880 to 930, and a command that comes alone is as fast as before. The numbers are in `ROADMAP.md`, step 8.
-
-How the copy did it: the bank takes what waits, up to 8 or 32 commands, puts all of it into one of strigoi's sheaves (`Crypt.gather` and `bind`; they nest, and only the outer `bind` flushes), and answers after the flush.
-
-Before it may be merged:
-
-- **No answer before the flush.** Anything else breaks the promise of the bank.
-- **A backup must not copy the folder in the middle of a batch.** Today it runs between two pieces of work.
-- **`realm answered` has to kill a bank that has said yes to many at once**, and `tools/storm.py` has to fail when the answer goes out first. Take the guarantee out in a copy and see.
-- The news still waits for JetStream letter by letter. That is the next limit, and a piece of work of its own.
-
-After that: auctions for more than wood in the browser game. The backend has them for every good.
+- **The news, several letters at a time.** The flush that commands share is built, see `taram/DESIGN.md`. What is left for each command is work, and the news, where each letter still waits for JetStream by itself.
+- Auctions for more than wood in the browser game. The backend has them for every good.
 
 ## How to check
 

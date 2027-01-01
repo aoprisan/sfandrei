@@ -72,15 +72,15 @@ test "news that did not arrive waits on the disk, and keeps its numbers" {
             v.say("p.ana", "g:1", .Found { good: "wood", n: 2 })?
             // The first arrives, and the server is gone before the second.
             let more = true
-            assert !v.tell_news(9, { all => if more { more = false; for x in all { heard.push(x.clone()) }; true } else { false } })?
+            assert !v.tell_news(9, std.u64.MAX, { all => if more { more = false; for x in all { heard.push(x.clone()) }; true } else { false } })?
             v.say("p.ana", "g:2", .Found { good: "wood", n: 3 })?
             assert v.has_news() && v.audit()?.wrong == []
         }
         let v = Vault.open(path, small_game())?
         defer Vault.close(move v) ?? ()
         assert v.has_news()
-        assert v.tell_news(1, { all => for x in all { heard.push(x.clone()) }; true })? && v.has_news()
-        assert v.tell_news(9, { all => for x in all { heard.push(x.clone()) }; true })? && !v.has_news()
+        assert v.tell_news(1, std.u64.MAX, { all => for x in all { heard.push(x.clone()) }; true })? && v.has_news()
+        assert v.tell_news(9, std.u64.MAX, { all => for x in all { heard.push(x.clone()) }; true })? && !v.has_news()
         assert [x.n for x in heard] == [1, 2, 3, 4]
         assert [x.fact.clone() for x in heard] == [Fact.Joined { who: "ana" }, .Welcomed { who: "ana", coins: 1000 }, .Found { who: "ana", good: "wood", n: 2 }, .Found { who: "ana", good: "wood", n: 3 }]
         assert v.audit()?.wrong == []

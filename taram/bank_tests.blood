@@ -1,0 +1,104 @@
+/// What the bank does between its inbox and its answers.
+namespace taram
+
+/// What the bank gets over NATS.
+fn asked(a: Ask) -> Job { .Asked(vircolac.nats.Message { subject: a.subject(), reply: .None, headers: vircolac.nats.Headers.new(), status: .None, payload: std.bytes.of_str(std.json.encode(a)) }) }
+
+test "a round does all that waits, and a backup in the middle of it has all of it" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Stdio.Null } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/bank"
+        let v = Vault.open(path, small_game())?
+        defer Vault.close(move v) ?? ()
+        let inbox: std.sync.Channel<Job> = std.sync.Channel.new(64)
+        defer std.sync.Channel.release(move inbox)
+        assert round(mut v, .None, inbox, true)?.len() == 0
+        for i in 0..40u64 {
+            if i == 5 { let _in = inbox.send(asked(.Backup { name: "one" })) } else { let _in = inbox.send(asked(.Join { who: "p$i", claim: "c" })) }
+        }
+        let first = round(mut v, inbox.try_recv().ok(), inbox, true)?
+        // No more than this, however much there is, and in the order in which it came.
+        assert first.len() <= ROUND && first.len() > 5
+        for i in 0..first.len() { if i == 5 { assert first[i].1 is .Copy("one") } else { assert first[i].1 is .Answer(Reply { status: 200, .. }) } }
+        assert !std.sys.Fs.exists("$path.backups")?
+        assert keep_copy(path, "one").status == 200
+        let old = Vault.open("$path.backups/one", small_game())?
+        defer Vault.close(move old) ?? ()
+        for i in 0..first.len() { assert old.wallet("p$i")?.is_some() == (i != 5) }
+        assert old.audit()?.wrong == []
+        let rest = first.len()
+        while inbox.try_recv().ok() is .Some(j) { rest += round(mut v, .Some(move j), inbox, true)?.len() }
+        assert rest == 40 && v.audit()?.wrong == []
+    }
+}
+
+/// How many newcomers have heard yes.
+shareable service Promised {
+    fn forget()
+    fn yes(n: u64)
+    fn count() -> u64
+}
+
+layer Crier(): Promised {
+    let n: Shared<Mutex<u64>> = Shared.new_mutex<u64>(0)
+    fn forget() { Shared.with_mutex<u64, ()>(n) { mut x: u64 => x = 0 } }
+    fn yes(k: u64) { Shared.with_mutex<u64, ()>(n) { mut x: u64 => x = std.num.max(x, k) } }
+    fn count() -> u64 { Shared.with_mutex<u64, u64>(n) { mut x: u64 => x } }
+}
+
+const NEWCOMERS: u64 = 9
+
+/// A life of the bank in which newcomers come three at a time.
+fn a_life() needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, Promised } fails { strigoi.Halt } {
+    let v = Vault.open("/bank", small_game())?
+    defer Vault.close(move v)?
+    let inbox: std.sync.Channel<Job> = std.sync.Channel.new(8)
+    defer std.sync.Channel.release(move inbox)
+    let told: u64 = 0
+    for i in 0..NEWCOMERS {
+        let _in = inbox.send(asked(.Join { who: "p$i", claim: "c" }))
+        if i % 3 == 2 { while inbox.try_recv().ok() is .Some(j) { told += round(mut v, .Some(move j), inbox, true)?.len(); Promised.yes(told) } }
+    }
+}
+
+/// Whether the first `n` newcomers are there, and the money adds up.
+fn knows(n: u64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { strigoi.Halt } {
+    let v = Vault.open("/bank", small_game())?
+    defer Vault.close(move v)?
+    for i in 0..n { if v.wallet("p$i")?.is_none() { return false } }
+    v.audit()?.wrong == []
+}
+
+layer Dark: std.sim.CutSweepTarget needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, Promised } {
+    fn setup() fails { std.sys.IoError } { Promised.forget() }
+    fn run() fails { std.sys.IoError } { a_life() catch { _ => fail std.sys.io(.Invalid, "/bank") } }
+    fn verify() -> bool fails { std.sys.IoError } {
+        if (try knows(Promised.count())) != .Ok(true) { return false }
+        // And the next life goes on from there.
+        (try a_life()).is_ok() && (try knows(NEWCOMERS)) == .Ok(true)
+    }
+}
+
+test "what a round has said yes to is there, wherever the power fails" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Test, std.sys.Stdio.Null, Crier(), Dark } {
+        let sweep = std.sim.sim_fs_cut_sweep()?
+        assert sweep.baseline() && sweep.edges() > 20
+        assert sweep.passed()
+    }
+}
+
+test "a bank in which somebody hangs does its work, and does not beat" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Test, std.sys.Stdio.Capture } {
+        let v = Vault.open("/bank", small_game())?
+        defer Vault.close(move v) ?? ()
+        let inbox: std.sync.Channel<Job> = std.sync.Channel.new(8)
+        defer std.sync.Channel.release(move inbox)
+        for well in [false, true] {
+            for i in 0..3u64 { let _in = inbox.send(asked(.Join { who: "p$i", claim: "c" })) }
+            let before = std.sys.Stdio.CaptureControl.stdout_bytes().len()
+            assert round(mut v, inbox.try_recv().ok(), inbox, well)?.len() == 3
+            assert (std.sys.Stdio.CaptureControl.stdout_bytes().len() > before) == well
+        }
+    }
+}
