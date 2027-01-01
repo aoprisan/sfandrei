@@ -44,7 +44,7 @@ A program that is told of a sale after the bank has written it down can miss it:
 
 The program that writes to a folder copies it, between two pieces of work. So no snapshot of the store is needed: the copy is what a sudden death at that moment would leave, and the storm shows that a bank gets up again from that. `kv` writes tables and blobs once and aside, so they are linked, and only the log, the manifest and strigoi's mark are copied. Link the log too, and the copy goes on changing: a test fails then.
 
-The bank comes last. What quests or prices know and the bank does not would never have happened, and they would take the next facts with these numbers for old and leave them out. The other way round they only miss a moment.
+The bank comes last. What quests, contests or prices know and the bank does not would never have happened, and they would take the next facts with these numbers for old and leave them out. The other way round they only miss a moment.
 
 This rests on how `kv` 0.0.28 writes its files. A new Blood has to pass that test before anybody trusts a backup.
 
@@ -80,6 +80,16 @@ Each player has a diary, an actor in a crypt of its own. The letter with a fact 
 The end of a quest and the debt are one write. Then the bank is asked until it says yes, with an id made of quest and round, and only then the debt is crossed out. Whoever dies in between asks again, and the bank knows the id for a week.
 
 Rounds go by the time in the fact and not by the clock when it is read, or a program that catches up would count yesterday's berries for today.
+
+## Contests
+
+Another program next to the bank. A wager with a program as its judge would have needed somebody to open it, bets, and a list of who takes part. Here everybody takes part by playing.
+
+- **The end is a fact and no moment.** When the clock says six, the bank may be dead with a sale in its journal that nobody has heard of. The numbers of the news have no gap, so the first fact from after six proves that everything before it was heard. The program therefore listens to all facts, also to those that count for nothing. In a realm where nothing happens nobody wins, until something does.
+- **A gap makes the round void.** Whoever is missing in the news cannot be told, so paying anybody could be wrong. For a quest a gap only costs some progress, but here it would give the prize to somebody else.
+- **Sales count net, and a debt stays.** Goods pass from player to player only by sales. So what a group of friends sells among itself adds up to nothing, in one round and over many. A limit for each pair, or a list of suspects, would have to guess.
+- **One file, and no journal.** Like the prices it writes its state whole, at most once a second, with the number of the last fact in it. Winners and debts are in the same write, and a prize is only asked for when that is on disk. So another life reads the same facts, finds the same winners and asks with the same ids.
+- **Its consumer has a fixed name** and is made anew in each life, because it has to begin where the file ends. A name for each life, as the prices have, would need an account that may delete everybody's consumers.
 
 ## The price history
 

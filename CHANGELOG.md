@@ -2,10 +2,12 @@
 
 ## Not released yet
 
-**In taram, work that takes time can be seen and taken back.**
+**In taram there are contests, and work that takes time can be seen and taken back.**
 
-**Before you upgrade:** nothing has to be converted, and what a bank of 0.17.0 has in the making is still ready in time. **Do not go back to an earlier version of taram afterwards**: it does not know the new letters.
+**Before you upgrade:** nothing has to be converted, and what a bank of 0.17.0 has in the making is still ready in time. **Do not go back to an earlier version of taram afterwards**: it does not know the new letters. With [`nats.conf`](taram/tools/nats.conf) the server needs a `CONTESTS_PASSWORD` now, also if you have no contests.
 
+- **`taram contests`** pays who found, made or sold the most by the end of a round, as [a file](taram/games/contests.json) says. `GET /contests` shows who leads. What somebody buys counts against what they sell, so two friends who sell to each other get nowhere, and a round is only over when everything before its end was heard.
+- `taram backup` copies the contests as well, and does not mind if there are none.
 - **`/me` has `works`**: what is in the making, when it is ready and how long that still is.
 - **`POST /act/stop`** takes one of them back before it is ready, with everything it took and the fee.
 - The fee of a recipe goes to the treasury when the goods are ready, and no longer at the start. Until then the audit counts it, and what the recipe took, as the player's.

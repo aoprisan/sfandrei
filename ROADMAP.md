@@ -125,7 +125,7 @@ fehu, a game economy server in Rust, has solved several of the things that taram
 ## Later
 
 - **Work that takes time**: a recipe that is ready in an hour. *Done on 31 December.* Recipes could take a week before, and what they made came once, also after a crash. But nobody could see what was in the making, or take it back. Now `/me` shows it and `stop` takes it back, see [`DESIGN.md`](taram/DESIGN.md#work-that-takes-time).
-- **Contests**: a wager whose result a program counts from the news, such as who sells the most by six o'clock, with a table of who leads. Quests count already and races settle already, so this is a program next to the platform.
+- **Contests**: a wager whose result a program counts from the news, such as who sells the most by six o'clock, with a table of who leads. *Done on 31 December.* `taram contests` does it out of a budget of its own, and two friends who sell to each other get nowhere, see [`DESIGN.md`](taram/DESIGN.md#contests).
 - **Holds**, coins set aside until somebody else answers. Only with the first feature that needs them, such as an auction.
 - **The plant's model on real data.** A public set of load data would say whether the forecast is worth anything. So far nobody knows.
 - **The plant's streams**: a stream of kvisl that hangs is noticed by nobody (ADR 0003).

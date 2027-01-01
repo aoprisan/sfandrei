@@ -32,6 +32,15 @@ fn board(m: Page, mut v: dreyri.View<Msg>) {
     v.leaf("output", [("role", "status")], if m.offline { "Gate unavailable · reconnecting" } else if m.note.starts_with("Walking") && px == m.x && py == m.y { "Arrived" } else { m.note.clone() })
 }
 
+/// Who leads, and where the player is.
+fn standing(c: Contest) -> str {
+    let first = if c.best.is_empty() { "Nobody has begun" } else { "${c.best[0].who} leads with ${c.best[0].n}" }
+    let .Some(you) = c.you else { return first }
+    if you.place == 1 { return "You lead with ${you.n}" }
+    if you.place > 0 { return "$first · you are number ${you.place} with ${you.n}" }
+    if you.n < 0 { "$first · you have bought ${0 - you.n} more than you sold" } else { first }
+}
+
 /// How long until something is ready. Rounded up, so that it never says less than it takes.
 fn left(ms: u64) -> str {
     let s = (ms + 999) / 1000
@@ -91,6 +100,14 @@ fn screen(m: Page, mut v: dreyri.View<Msg>) {
                     v.leaf("span", [], "${q.title} · ${q.have}/${q.n}")
                     v.leaf("small", [], "${q.state} · 🪙 +${q.coins}")
                 }
+            }
+            v.leaf("h2", [], "Contests")
+            for c in m.data.contests {
+                v.el("div", [("class", "row")]) { mut v =>
+                    v.leaf("span", [], c.title)
+                    v.leaf("small", [], "${left(c.left)} · 🪙 ${c.prizes[0]}")
+                }
+                v.leaf("p", [], standing(c))
             }
         }
     }

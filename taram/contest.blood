@@ -1,0 +1,200 @@
+/// Who did the most by the end of a round, and what they get for it. Pure.
+///
+/// Nobody enters a contest: whatever players do counts, and the program reads it in the news from the bank.
+///
+/// Two rules matter more than the rest:
+///
+/// - **A round is over when a later fact is heard**, and not when a clock says so. The facts have numbers without a gap, so then everything
+///   before it has been heard, too. Silence would prove nothing: the bank may be away, with a sale that nobody has been told of yet.
+/// - **A sale counts for the seller and against the buyer.** Goods go from one player to another only by a sale. So two friends who sell the
+///   same planks to each other get nowhere. What somebody has bought more than sold follows them into the next rounds, or the two could take
+///   turns at winning.
+namespace taram
+
+@derive(Eq, Show, std.Json)
+pub struct Contest {
+    pub name: str,
+    /// For players.
+    pub title: str,
+    /// `Find`, `Make` or `Sell`.
+    pub deed: Deed,
+    /// Empty for any good, but not for `Sell`: goods that are bought and sold have to be the same, or they could not be held against each other.
+    pub good: str = "",
+    /// How long a round is, in seconds.
+    pub every_s: u64,
+    /// When rounds begin, in seconds after midnight UTC, or for a week after the midnight in which Thursday begins.
+    pub from_s: u64 = 0,
+    /// Coins for the first, the second and so on.
+    pub prizes: Vec<u64>,
+}
+
+/// The file of the contests. `name` is the name of the budget that pays, `budget` all the coins that it ever gets, and `skip` who is no player.
+@derive(Eq, Show, std.Json)
+pub struct Contests { pub name: str, pub budget: u64, pub skip: Vec<str> = [], pub contests: Vec<Contest> }
+
+/// The contests of one file, at most.
+const CONTESTS: u64 = 16
+/// How many of the best everybody can see. There are no more prizes than that.
+pub const BEST: u64 = 10
+const WEEK_S: u64 = 604_800
+
+/// The first thing that is wrong with it in this game.
+pub fn Contests.wrong(q: Contests, g: Game) -> Option<str> {
+    if !is_name(q.name) || q.budget == 0 || q.budget > MOST_SUPPLY { return .Some("name or budget") }
+    if q.contests.is_empty() || q.contests.len() > CONTESTS { return .Some("contests: 1 to $CONTESTS") }
+    for i in 0..q.contests.len() {
+        let x = q.contests[i].clone()
+        if !is_name(x.name) || q.contests.find_index({ y => y.name == x.name }) != .Some(i) || x.title.len() > 200 { return .Some("the contest ${x.name}: name or title") }
+        if x.deed != .Find && x.deed != .Make && x.deed != .Sell { return .Some("the contest ${x.name}: deed is Find, Make or Sell") }
+        if x.good != "" && !g.has_good(x.good) || x.good == "" && x.deed == .Sell { return .Some("the contest ${x.name}: good") }
+        if x.every_s < 10 || x.every_s > WEEK_S || x.from_s >= x.every_s { return .Some("the contest ${x.name}: every_s is 10 seconds to a week, and from_s less than that") }
+        if x.prizes.is_empty() || x.prizes.len() > BEST || x.prizes.any({ p => p == 0 || p > MOST }) { return .Some("the contest ${x.name}: 1 to $BEST prizes") }
+    }
+    .None
+}
+
+pub fn read_contests(raw: [u8], g: Game) -> Result<Contests, str> {
+    let q = std.json.decode_bytes<Contests>(raw) catch { std.json.Bad { .. } => return .Err("it is not the JSON of contests") }
+    if q.wrong(g) is .Some(why) { return .Err(why) }
+    .Ok(q)
+}
+
+/// The number of the round at `at`. All times here are in milliseconds since 1970.
+pub fn Contest.round(x: Contest, at: u64) -> u64 { std.u64.saturating_sub(at, x.from_s * 1000) / (x.every_s * 1000) }
+pub fn Contest.ends(x: Contest, round: u64) -> u64 { ((round + 1) * x.every_s + x.from_s) * 1000 }
+
+/// What makes it this contest. If a file says something else under the same name, it is a new one.
+priv fn Contest.rule(x: Contest) -> str { "${std.json.encode(x.deed)} ${x.good} ${x.every_s} ${x.from_s}" }
+
+/// Who gets how much for a fact, or loses it.
+priv fn Contest.counts(x: Contest, f: Fact) -> Vec<(str, i64)> {
+    match f {
+        .Found { who, good, n } => if x.deed == .Find && (x.good == "" || x.good == good) { [(who.clone(), n.to_i64())] } else { [] },
+        .Made { who, goods, .. } => {
+            let k: i64 = 0
+            if x.deed == .Make { for s in goods { if x.good == "" || x.good == s.good { k += s.n.to_i64() } } }
+            if k == 0 { [] } else { [(who.clone(), k)] }
+        },
+        .Sold { good, n, seller, buyer, .. } => if x.deed == .Sell && x.good == good && seller != buyer { [(seller.clone(), n.to_i64()), (buyer.clone(), 0 - n.to_i64())] } else { [] },
+        _ => [],
+    }
+}
+
+/// `n` can be below zero in a contest of sellers. `at` is the number of the fact that last added something: with the same `n` the first who had
+/// it is better.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Runner { pub n: i64 = 0, pub at: u64 = 0 }
+
+@derive(Eq, Show, std.Json)
+pub struct Winner { pub who: str, pub n: i64, pub coins: u64 }
+
+/// A round that is over. `void` means that news was missing, so nobody can know who won.
+@derive(Eq, Show, std.Json)
+pub struct Past { pub ended: u64, pub void: bool, pub winners: Vec<Winner> }
+
+/// `since` is when it began to count, somewhere in a round.
+@derive(Eq, Show, std.Json)
+pub struct Track { pub name: str, pub rule: str, pub since: u64, pub round: u64, pub runners: Map<str, Runner> = Map.new(), pub void: bool = false, pub last: Option<Past> = .None }
+
+/// All that the program knows, in one file. `owed` are prizes that the bank has not confirmed.
+@derive(Eq, Show, std.Json)
+pub struct Arena { pub mark: Bookmark = Bookmark {}, pub tracks: Vec<Track> = [], pub owed: Vec<Gift> = [] }
+
+fn Track.new(x: Contest, now: u64) -> Track { Track { name: x.name.clone(), rule: x.rule(), since: now, round: x.round(now) } }
+
+/// Makes room for the contests of the file, and forgets those that are not in it any more. What is owed stays.
+pub fn Arena.prepare(mut a: Arena, q: Contests, now: u64) {
+    a.tracks.retain({ t => q.contests.any({ x => x.name == t.name && x.rule() == t.rule }) })
+    for x in q.contests { if !a.tracks.any({ t => t.name == x.name }) { a.tracks.push(Track.new(x, now)) } }
+}
+
+/// Hears one fact, which the stream got at `time`. False if it was known.
+pub fn Arena.hear(mut a: Arena, q: Contests, x: News, time: u64) -> bool fails { Lost } {
+    // An old number with a new time: that was somebody else. Going on would mean to be silent until they have caught up.
+    if x.n <= a.mark.heard && x.at > a.mark.at { fail .OtherBank }
+    if x.n <= a.mark.heard { return false }
+    let missed = a.mark.heard > 0 && x.n > a.mark.heard + 1
+    a.mark = Bookmark { heard: x.n, at: std.num.max(a.mark.at, x.at), time: std.num.max(a.mark.time, time) }
+    let owed: Vec<Gift> = []
+    for c in q.contests {
+        if a.tracks.find_index({ t => t.name == c.name }) is .Some(i) { a.tracks[i].hear(c, q, x, missed, mut owed) }
+    }
+    for g in owed { a.owed.push(g.clone()) }
+    true
+}
+
+priv fn Track.hear(mut t: Track, c: Contest, q: Contests, x: News, missed: bool, mut owed: Vec<Gift>) {
+    if x.at < t.since { return }
+    // What is missing may belong to the round before, or to this one.
+    if missed { t.void = true }
+    let round = c.round(x.at)
+    if round > t.round { t.close(c, q, mut owed); t.round = round; t.void = missed }
+    // A clock that went back opens no round again.
+    if round < t.round { return }
+    for (who, k) in c.counts(x.fact) {
+        if q.skip.any({ s => s == who }) { continue }
+        let r = t.runners.lookup(who) ?? Runner {}
+        t.runners.insert(who.clone(), Runner { n: r.n + k, at: if k > 0 { x.n } else { r.at } })
+    }
+}
+
+/// Ends the round. The prizes are owed from now on, in the same write.
+priv fn Track.close(mut t: Track, c: Contest, q: Contests, mut owed: Vec<Gift>) {
+    let winners: Vec<Winner> = []
+    if !t.void {
+        for (who, r) in t.best(c.prizes.len()) {
+            let coins = c.prizes[winners.len()]
+            owed.push(Gift { who: who.clone(), id: "contest-${c.name}-${t.round}-${winners.len() + 1}", coins, budget: q.name.clone() })
+            winners.push(Winner { who: who.clone(), n: r.n, coins })
+        }
+    }
+    t.last = .Some(Past { ended: c.ends(t.round), void: t.void, winners })
+    // Whoever has bought more than sold still has to sell that much before anything counts.
+    t.runners.retain({ _who, r => r.n < 0 })
+}
+
+priv fn Runner.beats(a: Runner, b: Runner) -> bool { a.n > b.n || a.n == b.n && a.at < b.at }
+
+/// The best `k`, the first one first. It goes over all of them once, because anybody may ask.
+pub fn Track.best(t: Track, k: u64) -> Vec<(str, Runner)> {
+    let out: Vec<(str, Runner)> = []
+    t.runners.for_each({ who, r =>
+        if r.n > 0 && (out.len() < k || r.beats(out[out.len() - 1].1)) {
+            let i = out.find_index({ o => r.beats(o.1) }) ?? out.len()
+            out.insert(i, (who.clone(), r)) ?? ()
+            if out.len() > k { let _last = try out.pop() }
+        }
+    })
+    out
+}
+
+/// `place` counts from 1. It is 0 for who has nothing, or has bought more than sold.
+@derive(Eq, Show, std.Json)
+pub struct Standing { pub place: u64, pub who: str, pub n: i64 }
+
+/// What everybody may see. `left` is how long the round still is, by the clock of this program. `over` means that the time is up, and that the winners are known as soon as anything else happens in the realm.
+@derive(Eq, Show, std.Json)
+pub struct Table { pub name: str, pub title: str, pub deed: Deed, pub good: str, pub prizes: Vec<u64>, pub since: u64, pub ends: u64, pub left: u64, pub over: bool, pub best: Vec<Standing>, pub you: Option<Standing>, pub last: Option<Past> }
+
+/// All contests, as `who` sees them. Without a name it is for somebody who has none.
+pub fn Arena.tables(a: Arena, q: Contests, who: str, now: u64) -> Vec<Table> {
+    let all: Vec<Table> = []
+    for c in q.contests {
+        let .Some(i) = a.tracks.find_index({ t => t.name == c.name }) else { continue }
+        let t: view Track = a.tracks[i]
+        // A round without any fact is over without a word, and nobody has done anything in the next one.
+        let fresh = c.round(now) > t.round && !t.runners.values().any({ r => r.n > 0 }) && !t.void
+        let ends = c.ends(if fresh { c.round(now) } else { t.round })
+        let best: Vec<Standing> = []
+        for (name, r) in t.best(BEST) { best.push(Standing { place: best.len() + 1, who: name.clone(), n: r.n }) }
+        let you: Option<Standing> = .None
+        if who != "" {
+            let me = t.runners.lookup(who) ?? Runner {}
+            let place: u64 = 1
+            t.runners.for_each({ _name, r => if r.beats(me) { place += 1 } })
+            you = .Some(Standing { place: if me.n > 0 { place } else { 0 }, who: who.clone(), n: me.n })
+        }
+        all.push(Table { name: c.name.clone(), title: c.title.clone(), deed: c.deed, good: c.good.clone(), prizes: c.prizes.clone(), since: t.since, ends, left: std.u64.saturating_sub(ends, now), over: now >= ends, best, you, last: t.last.clone() })
+    }
+    all
+}

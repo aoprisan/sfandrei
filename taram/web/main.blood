@@ -14,12 +14,16 @@ pub struct Patch { good: str, x: u64, y: u64, left: u64 }
 pub struct Land { bodies: Vec<Player>, patches: Vec<Patch> }
 @derive(std.Json)
 pub struct Quest { title: str, have: u64, n: u64, coins: u64, state: str }
+@derive(std.Json)
+pub struct Leader { place: u64, who: str, n: i64 }
+@derive(std.Json)
+pub struct Contest { title: str, prizes: Vec<u64>, left: u64, best: Vec<Leader>, you: Option<Leader> }
 @derive(std.Json, Copy)
 pub struct Quote { price: u64 }
 @derive(std.Json, Default)
 pub struct Market { bids: Vec<Quote>, asks: Vec<Quote> }
 @derive(std.Json, Default)
-pub struct Snapshot { bag: Bag, land: Land, quests: Vec<Quest>, market: Market }
+pub struct Snapshot { bag: Bag, land: Land, quests: Vec<Quest>, contests: Vec<Contest>, market: Market }
 @derive(std.Json)
 pub struct Problem { why: str }
 @derive(std.Json)
@@ -169,6 +173,7 @@ priv fn handle(port: str, key: str, msg: Msg) -> Msg needs { http.Client, std.sy
             bag: call(port, key, "me")?.json<Bag>()?
             land: call(port, key, "region/1/1")?.json<Land>()?
             quests: call(port, key, "quests")?.json<Vec<Quest>>()?
+            contests: call(port, key, "contests")?.json<Vec<Contest>>()?
             market: call(port, key, "market/wood")?.json<Market>()?
         } }
         .Send { act, order } => {
@@ -237,6 +242,18 @@ test "a player can only take back work that is there" {
 
 test "the time that is left is never too short" {
     assert left(0) == "any moment" && left(3_200) == "4 s" && left(60_001) == "1 min 1 s" && left(3_600_000) == "1 h 0 min"
+}
+
+test "a contest says who leads and where the player is" {
+    let c = Contest { title: "Sell", prizes: [100], left: 5000, best: [], you: .Some(Leader { place: 0, who: "you", n: 0 }) }
+    assert standing(c) == "Nobody has begun"
+    c.best = [Leader { place: 1, who: "ana", n: 9 }]
+    c.you = .Some(Leader { place: 2, who: "you", n: 4 })
+    assert standing(c) == "ana leads with 9 · you are number 2 with 4"
+    c.you = .Some(Leader { place: 1, who: "you", n: 9 })
+    assert standing(c) == "You lead with 9"
+    c.you = .Some(Leader { place: 0, who: "you", n: 0 - 3 })
+    assert standing(c) == "ana leads with 9 · you have bought 3 more than you sold"
 }
 
 test "a stale quote asks the player to check the price" {

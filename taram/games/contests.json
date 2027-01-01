@@ -1,0 +1,9 @@
+{
+  "name": "contests",
+  "budget": 100000,
+  "skip": ["merchant"],
+  "contests": [
+    {"name": "sellers", "title": "Sell the most planks by six in the evening, UTC", "deed": "Sell", "good": "plank", "every_s": 86400, "from_s": 64800, "prizes": [100, 50, 25]},
+    {"name": "pickers", "title": "Pick the most berries this hour", "deed": "Find", "good": "berry", "every_s": 3600, "prizes": [20, 10]}
+  ]
+}

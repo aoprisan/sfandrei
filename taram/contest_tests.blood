@@ -1,0 +1,143 @@
+/// Contests without the bank, and their file on a real disk.
+namespace taram
+
+fn a_contest(name: str, deed: Deed, good: str) -> Contest { Contest { name: name.clone(), title: "", deed, good: good.clone(), every_s: 100, prizes: [30, 10] } }
+
+/// The rounds last 100 s.
+fn some_contests() -> Contests {
+    Contests { name: "contests", budget: 1000, skip: ["shop"], contests: [a_contest("sell", .Sell, "wood"), a_contest("find", .Find, "")] }
+}
+
+/// An arena that begins at 0, and the number of its next fact.
+struct Play { q: Contests, a: Arena, n: u64 }
+fn play() -> Play { let p = Play { q: some_contests(), a: Arena {}, n: 1 }; p.a.prepare(p.q, 0); p }
+fn Play.tell(mut p: Play, second: u64, fact: Fact) fails { Lost } { let _new = p.a.hear(p.q, News { n: p.n, at: second * 1000, fact: fact.clone() }, 0)?; p.n += 1 }
+fn Play.sells(mut p: Play, second: u64, seller: str, buyer: str, n: u64) fails { Lost } { p.tell(second, .Sold { good: "wood", n, price: 1, seller: seller.clone(), buyer: buyer.clone() })? }
+fn Play.winners(p: Play, i: u64) -> Vec<(str, i64, u64)> { if p.a.tracks[i].last is .Some(l) { [(w.who.clone(), w.n, w.coins) for w in l.winners] } else { [] } }
+
+test "the best get the prizes when a later fact shows that the round is over, and once" {
+    let p = play()
+    p.tell(5, .Found { who: "ana", good: "wood", n: 3 })?
+    p.tell(6, .Found { who: "ben", good: "berry", n: 5 })?
+    p.tell(7, .Found { who: "cat", good: "wood", n: 5 })?
+    p.tell(8, .Found { who: "shop", good: "wood", n: 50 })?
+    // What the bank told late still counts, and time alone ends nothing.
+    p.tell(99, .Found { who: "ana", good: "wood", n: 1 })?
+    assert p.a.owed.is_empty() && p.a.tables(p.q, "", 500_000)[1].over
+    p.tell(100, .Joined { who: "dan" })?
+    // With the same number the first who had it is better.
+    assert p.winners(1) == [("ben", 5, 30), ("cat", 5, 10)]
+    assert p.a.owed == [Gift { who: "ben", id: "contest-find-0-1", coins: 30, budget: "contests" }, Gift { who: "cat", id: "contest-find-0-2", coins: 10, budget: "contests" }]
+    // An old round does not open again when the clock goes back.
+    p.tell(99, .Found { who: "ana", good: "wood", n: 100 })?
+    p.tell(101, .Joined { who: "eve" })?
+    assert p.a.owed.len() == 2 && p.a.tracks[1].runners.is_empty()
+}
+
+test "two friends who sell to each other get nowhere, not even by turns" {
+    let p = play()
+    for round in 0..4u64 {
+        let t = round * 100
+        // An honest seller, and two who hand the same 500 back and forth.
+        p.sells(t + 1, "ana", "shop", 5)?
+        for _i in 0..3 { p.sells(t + 2, "x", "y", 500)?; p.sells(t + 3, "y", "x", 500)? }
+        p.tell(t + 100, .Joined { who: "somebody" })?
+        assert p.winners(0) == [("ana", 5, 30)]
+    }
+    // In each round one sells and the other buys. Only the first of all these sales was real.
+    let q = play()
+    q.sells(1, "x", "y", 500)?
+    for round in 1..5u64 {
+        if round % 2 == 1 { q.sells(round * 100, "y", "x", 500)? } else { q.sells(round * 100, "x", "y", 500)? }
+        let won = q.winners(0)
+        assert if round == 1 { won == [("x", 500, 30)] } else { won.is_empty() }
+    }
+}
+
+test "without all of the news nobody wins" {
+    let p = play()
+    p.tell(1, .Found { who: "ana", good: "wood", n: 3 })?
+    p.n += 1
+    p.tell(50, .Found { who: "ana", good: "wood", n: 3 })?
+    p.tell(100, .Joined { who: "ben" })?
+    assert p.a.tracks[1].last == .Some(Past { ended: 100_000, void: true, winners: [] }) && p.a.owed.is_empty()
+    // What is missing at the change of rounds may belong to both.
+    p.tell(110, .Found { who: "ana", good: "wood", n: 3 })?
+    p.n += 7
+    p.tell(200, .Found { who: "ana", good: "wood", n: 3 })?
+    assert p.a.tracks[1].last is .Some(Past { void: true, .. }) && p.a.tracks[1].void
+    p.tell(300, .Joined { who: "cat" })?
+    p.tell(301, .Found { who: "ana", good: "wood", n: 3 })?
+    p.tell(400, .Joined { who: "dan" })?
+    assert p.winners(1) == [("ana", 3, 30)]
+}
+
+test "facts that come again count once, and those of another bank are refused" {
+    let p = play()
+    let x = News { n: 1, at: 1000, fact: .Found { who: "ana", good: "wood", n: 3 } }
+    assert p.a.hear(p.q, x, 0)? && !p.a.hear(p.q, x, 0)?
+    assert p.a.tracks[1].runners.lookup("ana") == .Some(Runner { n: 3, at: 1 })
+    assert (try p.a.hear(p.q, News { at: 2000, ..x }, 0)) is .Err(.OtherBank)
+}
+
+test "a contest begins when somebody starts it, and again when its rule changes" {
+    let p = play()
+    p.a = Arena {}
+    p.a.prepare(p.q, 50_000)
+    p.tell(49, .Found { who: "ana", good: "wood", n: 9 })?
+    p.tell(50, .Found { who: "ben", good: "wood", n: 1 })?
+    assert p.a.tables(p.q, "", 60_000)[1].best == [Standing { place: 1, who: "ben", n: 1 }]
+    let q = p.q.clone()
+    q.contests[1].prizes = [1]
+    p.a.prepare(q, 60_000)
+    assert !p.a.tracks[1].runners.is_empty()
+    q.contests[1].good = "wood"
+    p.a.prepare(q, 60_000)
+    assert p.a.tracks.len() == 2 && p.a.tracks.any({ t => t.name == "find" && t.runners.is_empty() && t.since == 60_000 })
+}
+
+test "a table says who leads and where I am" {
+    let p = play()
+    for i in 1..15u64 { p.sells(i, "p$i", "shop", i)? }
+    p.sells(20, "p14", "p1", 3)?
+    let t = p.a.tables(p.q, "p3", 30_000)[0].clone()
+    assert t.best.len() == BEST && t.best[0] == Standing { place: 1, who: "p14", n: 17 } && t.best[9].who == "p5"
+    assert t.you == .Some(Standing { place: 12, who: "p3", n: 3 }) && t.ends == 100_000 && !t.over
+    assert p.a.tables(p.q, "p1", 30_000)[0].you == .Some(Standing { place: 0, who: "p1", n: 0 - 2 })
+    // Nothing was found, so for that one a new round is open without a word.
+    assert p.a.tables(p.q, "", 230_000)[1].ends == 300_000 && p.a.tables(p.q, "", 230_000)[0].over
+}
+
+test "a file of contests that makes no sense is refused" {
+    let g = small_game()
+    assert some_contests().wrong(g).is_none()
+    let all: Vec<Contests> = [some_contests() for _i in 0..9]
+    all[0].contests[0].good = ""
+    all[1].contests[1].good = "gold"
+    all[2].contests[0].deed = .Buy
+    all[3].contests[0].every_s = 9
+    all[4].contests[0].from_s = 100
+    all[5].contests[0].prizes = []
+    all[6].contests[0].prizes = [5, 0]
+    all[7].contests[0].name = "find"
+    all[8].budget = 0
+    for q in all { assert q.wrong(g).is_some() }
+}
+
+test "a new life of the contests goes on where the file ends, and still owes the prize" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/contests"
+        for life in 0..3u64 {
+            let s = Stadium.open(path, some_contests(), 1000 * life)?
+            defer Stadium.close(move s)
+            for i in 0..2u64 { assert s.arena.tracks[i].since == 0 }
+            // The stream begins a minute earlier each time.
+            for n in 1..4u64 { s.hear(News { n, at: n * 40_000, fact: .Found { who: "ana", good: "wood", n: 1 } }, n)? }
+            assert s.arena.owed.len() == 1 && s.arena.tracks[1].runners.lookup("ana") == .Some(Runner { n: 1, at: 3 })
+            // This one dies before it has written that down.
+            if life > 0 { s.save()? }
+        }
+    }
+}

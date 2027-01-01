@@ -32,8 +32,8 @@ fn ways(r: Report) -> Vec<flows.Flow> {
 
     all.push(flows.Flow {
         lib: "vircolac", does: "NATS: questions between the programs, and streams that remember finds and news"
-        stops: [[stop("Gate"), stop("Derby, merchant"), stop("World")], [library("vircolac", "NATS and JetStream")], [stop("Bank"), stop("World"), stop("Quests, prices", "follow the news")]]
-        lanes: [[went(r, "Questions", ["nats.bank", "nats.world", "nats.quests", "nats.prices"]), went(r, "Finds", ["nats.found"])], [went(r, "News", every)]]
+        stops: [[stop("Gate"), stop("Derby, merchant"), stop("World")], [library("vircolac", "NATS and JetStream")], [stop("Bank"), stop("World"), stop("Quests, contests, prices", "follow the news")]]
+        lanes: [[went(r, "Questions", ["nats.bank", "nats.world", "nats.quests", "nats.contests", "nats.prices"]), went(r, "Finds", ["nats.found"])], [went(r, "News", every)]]
     })
 
     all.push(flows.Flow {

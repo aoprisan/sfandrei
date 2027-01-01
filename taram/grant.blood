@@ -1,7 +1,7 @@
 /// What the owner gives to a program of a game before it can begin. The programs themselves may not: whoever can fill their own budget has none.
 namespace taram
 
-/// The files of the merchant and of the quests have both.
+/// The files of the merchant, the quests and the contests have both.
 @derive(Eq, Show, std.Json)
 priv struct Grantee { name: str, budget: u64 }
 
@@ -29,7 +29,7 @@ fn granted(c: vircolac.nats.Client, what: str, a: Ask) -> bool needs { std.tasks
     r.status == 200
 }
 
-/// Fills the budget of a merchant or of quests up to what their file says, and settles a merchant in. The same again changes nothing, also
+/// Fills the budget of a merchant, of quests or of contests up to what their file says, and settles a merchant in. The same again changes nothing, also
 /// after months.
 fn grant(url: str, path: str) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
     let raw = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("taram: $path: ${kind.message()}"); return WRONG } }

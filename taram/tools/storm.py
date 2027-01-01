@@ -3,14 +3,14 @@
 
     tools/storm.py [SECONDS] [SEED]
 
-Two realms at once, each with servers of its own, 24 players and all seven programs. Sons are killed and frozen, fathers are killed or asked
+Two realms at once, each with servers of its own, 24 players and all eight programs. Sons are killed and frozen, fathers are killed or asked
 to stop, and NATS and Mosquitto die and come back. Before most deaths of the bank it gets a pile of work, so that it dies in the middle. After each strike the bank has to add up. Every ten minutes at most it gets calm, everything
 is counted as in `tools/realm.py`, and a new realm begins. It fails if
 
 - a coin or a good is missing or too many, or a command that is sent again does something again
 - the last backup from the middle of the storm is no bank that adds up
 - a gift or a find does not arrive exactly once, or a player was told of a find that never came
-- wallets, quests, prices and the news tell different stories
+- wallets, quests, contests, prices and the news tell different stories
 - a son outlives its father, a program says that a person has to look, or something traps
 - somebody gets no answer for a minute
 - the bank's folder is larger than FOLDER_MB (default 100) at the end
@@ -28,7 +28,7 @@ FOLDER_MB = int(os.environ.get("FOLDER_MB", "100"))
 ROUND = 600
 # They do nothing but take gifts. Whoever plays wakes their own wallet all the time, and hides that the bank has forgotten a letter to it.
 QUIET = [f"quiet-{n}" for n in range(24)]
-ROLES = ("bank", "world", "gate", "derby", "merchant", "quests", "prices")
+ROLES = ("bank", "world", "gate", "derby", "merchant", "quests", "contests", "prices")
 # A father gives up at the sixth death within a minute, which is what he is for. Before that he is struck himself, and the next one counts anew.
 DEATHS, WINDOW = 3, 65
 started = time.time()
@@ -239,7 +239,7 @@ def patient(check, seconds=60):
 
 
 def one(name, seed, seconds):
-    with realm.Realm(name, *ROLES) as r:
+    with realm.Realm(name, *ROLES, rounds=20) as r:
         r.ears = Told(r)
         s = Storm(r, seed)
         crowd = [realm.Player(r, f"p{n}") for n in range(24)]
@@ -275,7 +275,7 @@ def one(name, seed, seconds):
         kinds = {a for p in crowd for a, _, c, _ in p.done if c < 300}
         story = realm.ledger(r, crowd)
         again = realm.once_more(r, crowd)
-        story += patient(lambda: realm.quest_book(r, crowd)) + realm.price_book(r)
+        story += patient(lambda: realm.quest_book(r, crowd)) + realm.price_book(r) + realm.contest_book(r)
         s.once(r.ears.facts())
         # Counting stops the derby and the merchant.
         s.look([w for w in ROLES if w not in ("derby", "merchant")])

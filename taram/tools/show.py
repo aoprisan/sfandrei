@@ -16,7 +16,7 @@ if __name__ == "__main__":
         subprocess.run(["blood", "build", "meadow.main", "-o", web], cwd=realm.HERE / "web", check=True)
     stop = threading.Event()
     try:
-        with realm.Realm("show", "bank", "world", "gate", "derby", "merchant", "quests", "prices", betting=20) as r:
+        with realm.Realm("show", "bank", "world", "gate", "derby", "merchant", "quests", "contests", "prices", betting=20) as r:
             if "--web" in sys.argv:
                 stop = monitor.Crowd(r.dir)
             crowd = [realm.Player(r, n) for n in ("ana", "ben", "cid")]
@@ -33,7 +33,7 @@ if __name__ == "__main__":
                 subprocess.run([web], env=env, check=True)
                 sys.exit(0)
             site = f"http://127.0.0.1:{r.door}"
-            print(f"""ana, ben and cid are at play, a merchant buys and sells, and there are quests. You are `you`:
+            print(f"""ana, ben and cid are at play, a merchant buys and sells, and there are quests and contests. You are `you`:
 
     curl {site}/wagers
     curl {site}/region/1/1
@@ -41,6 +41,7 @@ if __name__ == "__main__":
     curl {site}/prices/wood/minute
     curl -H 'Authorization: Bearer {you.key}' {site}/me
     curl -H 'Authorization: Bearer {you.key}' {site}/quests
+    curl {site}/contests
     curl -H 'Authorization: Bearer {you.key}' -H 'Content-Type: application/json' -d '{{"id": "1", "x": 52, "y": 46}}' {site}/act/walk
     curl -H 'Authorization: Bearer {you.key}' -H 'Content-Type: application/json' -d '{{"id": "2", "x": 52, "y": 46, "n": 5}}' {site}/act/gather
     {realm.PROGRAM} ask {r.at('owner')} bank '"Audit"'

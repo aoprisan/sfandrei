@@ -216,15 +216,15 @@ fn show_book(url: str, days: u64) -> u8 needs { std.sys.Net, std.sys.Dns, std.sy
     }
 }
 
-fn say_lost(l: Lost) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("prices: ${l.words()}")
+fn say_lost(who: str, l: Lost) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("$who: ${l.words()}")
     match l { .Files(_) => 1, _ => HOPELESS }
 }
 
 fn prices(url: str, game: Game, dir: str, signals: std.sys.SignalWatcher) -> u8
     needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.sys.Fs, std.sys.Random, std.tasks.Tasks }
 {
-    let a = Annals.open(dir, game.goods) catch { l => return say_lost(l) }
+    let a = Annals.open(dir, game.goods) catch { l => return say_lost("prices", l) }
     defer Annals.close(move a)
     let inbox: std.sync.Channel<Knock> = std.sync.Channel.new(64)
     provide { vircolac.Transport.Tcp } {
@@ -247,7 +247,7 @@ fn prices(url: str, game: Game, dir: str, signals: std.sys.SignalWatcher) -> u8
                     let asking = fork { asked_prices(c, inbox) }
                     let following = fork { follow_facts(c, name, inbox) }
                     std.sys.Stdio.eprintln("prices: open")
-                    let end: u8 = try { keep_annals(mut a, c, inbox, signals)? } catch { l => say_lost(l) }
+                    let end: u8 = try { keep_annals(mut a, c, inbox, signals)? } catch { l => say_lost("prices", l) }
                     std.sys.Process.exit(end)
                     std.tasks.Task.join_ok(move asking)
                     std.tasks.Task.join_ok(move following)
