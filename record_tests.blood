@@ -1,0 +1,25 @@
+namespace sfandrei.tests
+
+test "a line is the mean of five minutes, and a silent meter leaves a gap" {
+    let n = sfandrei.Notes.new(2, 300)
+    assert n.turn(600) == []
+    n.add(0, .Load, 430000)
+    n.add(0, .Load, 431001)
+    n.add(0, .Temperature, -50)
+    // Nobody can learn from the weather alone.
+    n.add(1, .Cloud, 400)
+    assert n.turn(899) == []
+    assert n.turn(900) == [sfandrei.Noted { site: 0, text: "1970-01-01T00:10:00Z,430.500,-0.050,\n" }]
+    assert n.turn(1200) == []
+    n.add(1, .Load, 7)
+    assert n.close() == [sfandrei.Noted { site: 1, text: "1970-01-01T00:20:00Z,0.007,,\n" }]
+}
+
+test "half a line of a crash spoils no other" {
+    provide { std.sys.MemFs } {
+        sfandrei.append("/north.csv", "a\n")?
+        sfandrei.append("/north.csv", "b")?
+        sfandrei.append("/north.csv", "c\n")?
+        assert std.sys.Fs.read_text("/north.csv")? == "time,load,temperature,cloud\na\nb\nc\n"
+    }
+}

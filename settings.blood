@@ -18,6 +18,8 @@ pub struct Settings {
     pub journal: str,
     pub names: Vec<str>,
     pub model: str = "model/change.json",
+    /// A folder with `SITE.json` and `SITE.why.json` for the sites that have a model of their own.
+    pub models: Option<str> = .None,
     /// A second model that says why, if there is one.
     pub reasons: Option<str> = .None,
     pub limits: Limits,
@@ -70,6 +72,7 @@ pub fn read_settings(a: [str]) -> Result<Settings, str> needs { std.sys.Env } {
     // Our reasons say nothing about somebody else's model.
     if std.sys.Env.var("MODEL") is .Some(path) { s.model = path; s.reasons = .None }
     if std.sys.Env.var("MODEL_WHY") is .Some(path) { s.reasons = .Some(path) }
+    s.models = std.sys.Env.var("MODELS")
     let wrong: Option<str> = .None
     s.limits.grid = number("LIMIT_KW", 400, 1, 1000000, mut wrong)
     s.limits.battery = number("BATTERY_KW", 100, LEAST_KW, 1000000, mut wrong)

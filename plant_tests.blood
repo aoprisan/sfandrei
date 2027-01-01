@@ -5,6 +5,35 @@ fn quick(names: Vec<str>) -> sfandrei.Settings {
     sfandrei.Settings { server: sfandrei.Server { address: "", tls: false }, journal: "", names: names.clone(), limits: sfandrei.Limits {}, window: 40 * sfandrei.MS, patience: 300 * sfandrei.MS, hour: .Some(12) }
 }
 
+fn mind() -> sfandrei.Mind needs { std.sys.Fs } fails { std.sys.IoError, sfandrei.BadModel } { sfandrei.Mind { model: change()?, reasons: .None } }
+
+/// What `watch` says when it has to choose a model for north, with these files in the folder of the sites.
+fn chosen(files: Vec<(str, str)>) -> Result<bool, str> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let all = [("/common.json", std.sys.Fs.read("model/change.json")?), ("/common.why.json", std.sys.Fs.read("model/why.json")?)].to_vec()
+    for (name, from) in files { all.push(("/sites/$name", if from.is_empty() { std.bytes.of_str("{}") } else { std.sys.Fs.read(from)? })) }
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/sites")?
+        for (path, bytes) in all { std.sys.Fs.write(path, bytes)? }
+        let s = quick(["north"])
+        s.model = "/common.json"
+        s.reasons = .Some("/common.why.json")
+        s.models = .Some("/sites")
+        match move (try sfandrei.mind_of(s, "north")) { .Ok(m) => .Ok(m.reasons.is_some()), .Err(sfandrei.NoMind { path, .. }) => .Err(path.clone()) }
+    }
+}
+
+test "a site has a mind of its own, or that of all, and a broken one is no reason to take the other" {
+    provide { std.sys.SystemFs, std.sys.Stdio.Null } {
+        assert chosen([])? == .Ok(true)
+        // The reasons of the model for all say nothing about this one.
+        assert chosen([("north.json", "model/change.json")])? == .Ok(false)
+        assert chosen([("north.json", "model/change.json"), ("north.why.json", "model/why.json")])? == .Ok(true)
+        assert chosen([("north.json", "")])? == .Err("/sites/north.json")
+        assert chosen([("north.json", "model/load.json")])? == .Err("/sites/north.json")
+        assert chosen([("north.json", "model/change.json"), ("north.why.json", "")])? == .Err("/sites/north.why.json")
+    }
+}
+
 /// Feeds site 0 and waits until the plant says something for `topic` that contains `text`, for ten seconds at most.
 fn until(p: sfandrei.Plant, load: Option<i64>, topic: str, text: str) -> bool needs { std.sys.Clock } {
     let end = sfandrei.now() + 10 * sfandrei.SECOND
@@ -21,8 +50,7 @@ fn until(p: sfandrei.Plant, load: Option<i64>, topic: str, text: str) -> bool ne
 
 test "a high load calls the battery, and silence is noticed" {
     provide { std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.SystemFs } {
-        let m = change()?
-        let (ok, _) = sfandrei.with_plant(quick(["north", "south"]), m, .None) { p =>
+        let (ok, _) = sfandrei.with_plant(quick(["north", "south"]), [mind()?, mind()?]) { p =>
             until(p, .Some(500000), "andrei/north/need", "\"run\":\"north-") && until(p, .None, "andrei/north/forecast", "{\"silent\":[\"load\"")
         }
         assert ok
@@ -31,8 +59,7 @@ test "a high load calls the battery, and silence is noticed" {
 
 test "a crash is leikari's business, and the actor comes back" {
     provide { std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.SystemFs } {
-        let m = change()?
-        let (ok, exits) = sfandrei.with_plant(quick(["north"]), m, .None) { p =>
+        let (ok, exits) = sfandrei.with_plant(quick(["north"]), [mind()?]) { p =>
             let before = until(p, .Some(500000), "andrei/north/need", "north-")
             // With no reading on its way any more, nothing but the crash can take the need back within its hour.
             let calm = before && until(p, .None, "andrei/north/forecast", "{\"silent\":[\"load\"")
@@ -46,8 +73,7 @@ test "a crash is leikari's business, and the actor comes back" {
 
 test "more crashes than leikari allows end the plant" {
     provide { std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.SystemFs } {
-        let m = change()?
-        let (ended, _) = sfandrei.with_plant(quick(["north"]), m, .None) { p =>
+        let (ended, _) = sfandrei.with_plant(quick(["north"]), [mind()?]) { p =>
             for _ in 0..4u64 { let _ = p.offer(.Haunted { site: 0, how: .Crash }) }
             !until(p, .None, "nothing", "")
         }

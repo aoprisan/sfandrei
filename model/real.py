@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Is the forecast worth anything? Tries it on real buildings, against guesses that need no model. ADR 0014 says what came out.
 
-    pip install xgboost==3.5.0 numpy pandas && python3 model/real.py FOLDER [raw]
+    pip install xgboost==3.5.0 numpy pandas && python3 model/real.py FOLDER [raw] [weeks=13]
 
 It puts 190 MB into FOLDER: two years of hourly loads and the weather of the Building Data Genome Project 2 (Miller et al., Scientific Data 7,
 368, 2020, https://doi.org/10.1038/s41597-020-00712-x), which is CC BY-SA 4.0 and so stays out of this repository. `raw` takes the readings as
-the meters gave them. It takes a minute or two with 4 cores.
+the meters gave them, and `weeks` only learns from so many at the end of 2016, for the ways with a model. It takes a minute or two with 4 cores.
 
 Everything learns from 2016 and is judged by 2017. All numbers are for the next hour, in percent of a building's mean load.
 """
@@ -19,6 +19,8 @@ import urllib.request
 import numpy as np
 import pandas as pd
 import xgboost as xgb
+
+import learn as trainer
 
 SOURCE = "https://media.githubusercontent.com/media/buds-lab/building-data-genome-project-2/master/data/"
 FILES = {
@@ -58,7 +60,9 @@ def one(name):
     good = np.isfinite(load + then + day + week)
     old, new = good & (hours.year == 2016), good & (hours.year == 2017)
     old[np.nonzero(hours.year == 2016)[0][-1]] = False
-    mean, dice = load[old].mean(), np.random.default_rng(1)
+    mean, limit = load[old].mean(), np.quantile(load[old], 0.98)
+    dice = np.random.default_rng(1)
+    known = old & (hours >= hours[old][-1] - pd.Timedelta(weeks=WEEKS))
     def hide(x): return np.where(dice.random(x.shape) < 0.05, np.nan, x).astype("f4")
 
     said = {}
@@ -70,18 +74,21 @@ def one(name):
         m.set_param({"nthread": 1})
         return m
     said["before 0.19.0, our model, scaled"] = moved(ours("load.json"), mean / 300)
-    said["before 0.19.0, trained on it"] = moved(learn(hide(now[old]), load[old]), 1)
+    said["before 0.19.0, trained on it"] = moved(learn(hide(now[known]), load[known]), 1)
     for what, guess in {"as this hour": load, "as yesterday": ago(23), "as a week ago": ago(167), "this hour + yesterday's change": load + day, "this hour + last week's change": load + week}.items():
         band = np.quantile((then - guess)[old], QUANTILES)
         band[1] = 0
         said[what] = guess[new][:, None] + band
     # As the program does it: the load, and a model for its change.
     said["our model, scaled"] = load[new][:, None] + ask(ours("change.json"), later[new]) * mean / 300
-    said["our way, trained on it"] = load[new][:, None] + ask(learn(hide(later[old]), (then - load)[old]), later[new])
+    said["our way, trained on it"] = load[new][:, None] + ask(learn(hide(later[known]), (then - load)[known]), later[new])
+    seconds = hours.to_numpy("datetime64[s]").astype("i8")
+    model, _, _ = trainer.learn(seconds[known], later[known], (then - load)[known], 1)
+    said["model/learn.py, as it decides"] = load[new][:, None] + trainer.guess(model, later[new])
     past = (np.c_[load, day, week] / mean).astype("f4")
-    said["the same, and it knows the past"] = load[new][:, None] + ask(learn(np.c_[hide(later[old]), past[old]], (then - load)[old]), np.c_[later, past][new])
+    said["the same, and it knows the past"] = load[new][:, None] + ask(learn(np.c_[hide(later[known]), past[known]], (then - load)[known]), np.c_[later, past][new])
 
-    came, limit = then[new], np.quantile(load[old], 0.98)
+    came = then[new]
     rows = []
     for what, band in said.items():
         off = came[:, None] - band
@@ -96,7 +103,8 @@ def one(name):
 
 
 def main():
-    global LOADS, WEATHER, HERE
+    global LOADS, WEATHER, HERE, WEEKS
+    WEEKS = next((int(a[6:]) for a in sys.argv[2:] if a.startswith("weeks=")), 53)
     HERE = pathlib.Path(__file__).resolve().parent
     folder = pathlib.Path(sys.argv[1])
     folder.mkdir(parents=True, exist_ok=True)

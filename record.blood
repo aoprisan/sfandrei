@@ -1,0 +1,125 @@
+/// Writes down what the meters say, one line for each site and five minutes, so that model/learn.py can make a model for
+/// each site (ADR 0015). A program of its own, because `watch` remembers nothing and is not to wait for a disk.
+/// Everything up to [[record]] is pure.
+namespace sfandrei
+
+const HEAD: str = "time,load,temperature,cloud\n"
+
+/// Of one meter.
+@derive(Copy, Eq, Show)
+struct Sum { all: i64 = 0, count: i64 = 0 }
+
+/// What has come since the last lines. Sites go by their place in the list of names.
+pub struct Notes {
+    priv sites: u64,
+    /// Seconds for each line.
+    priv span: u64,
+    /// The span that is running, counted from 1970.
+    priv place: u64 = 0,
+    priv sums: Vec<Sum>,
+}
+
+/// A line for the file of a site.
+@derive(Eq, Show)
+pub struct Noted { pub site: u64, pub text: str }
+
+pub fn Notes.new(sites: u64, span: u64) -> Notes { Notes { sites, span, sums: [Sum {} for _ in 0..sites * KINDS] } }
+
+/// Takes a reading. Call [[Notes.turn]] before, or it counts for the span before.
+pub fn Notes.add(mut n: Notes, site: u64, kind: Kind, milli: i64) {
+    let i = site * KINDS + kind.place()
+    n.sums[i].all += milli
+    n.sums[i].count += 1
+}
+
+/// It is `second` now, counted from 1970. Answers the lines of the span that has ended, if one has.
+pub fn Notes.turn(mut n: Notes, second: u64) -> Vec<Noted> {
+    if second / n.span == n.place { return [] }
+    let out = n.close()
+    n.place = second / n.span
+    out
+}
+
+/// The lines of what there is, whether the span has ended or not. A site without a load gets none, since nobody can learn from that.
+pub fn Notes.close(mut n: Notes) -> Vec<Noted> {
+    let out: Vec<Noted> = []
+    for site in 0..n.sites {
+        if n.sums[site * KINDS].count > 0 {
+            let time = std.time.format_rfc3339(std.time.Timestamp { ns: (n.place * n.span).to_i64() * SECOND.to_i64() })
+            let cells = [cell(n.sums[site * KINDS + k]) for k in 0..KINDS]
+            out.push(Noted { site, text: "$time,${std.text.join(cells, ",")}\n" })
+        }
+    }
+    for i in 0..n.sums.len() { n.sums[i] = Sum {} }
+    out
+}
+
+/// The mean, or nothing if the meter was silent.
+priv fn cell(s: Sum) -> str {
+    if s.count == 0 { return "" }
+    let milli = s.all / s.count
+    let size = if milli < 0 { -milli } else { milli }
+    let rest = "${1000 + size % 1000}"
+    "${if milli < 0 { "-" } else { "" }}${size / 1000}.${rest[1..4]}"
+}
+
+/// Adds `text` to the end of a file, which begins with [[HEAD]] and is made if it is not there. A crash can leave half a line behind.
+/// Then the next one begins on a line of its own.
+pub fn append(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadWriteCreate)?
+    defer std.sys.Fs.close(move fd) ?? ()
+    let size = std.sys.Fs.size(fd)?
+    let start = HEAD
+    if size > 0 {
+        let last = std.bytes.Bytes.new()
+        let _ = std.sys.Fs.read_at(fd, size - 1, 1, mut last)?
+        start = if last.byte(0) == '\n' { "" } else { "\n" }
+    }
+    let bytes = std.bytes.of_str("$start$text")
+    let done: u64 = 0
+    while done < bytes.len() { done += std.sys.Fs.write_at(fd, size + done, bytes[done..bytes.len()])? }
+}
+
+/// Listens until a signal, and writes into `folder`.
+pub fn record(args: Vec<str>, signals: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Signals, skeyti.Store, std.sys.Fs, std.sys.TlsRoots, std.sys.Random }
+{
+    let server = match read_server(args[0]) { .Ok(s) => s.clone(), .Err(why) => { complain("record", why); return 2 } }
+    let (folder, names) = (args[1].clone(), args.slice(2, args.len()))
+    let filters: Vec<skeyti.Subscription> = []
+    for n in names {
+        if !is_site_name(n) { complain("record", "$n is no name for a site"); return 2 }
+        for k in [Kind.Load, Kind.Temperature, Kind.Cloud] { filters.push(skeyti.Subscription { filter: topic_of(n, k.word()), qos: 0 }) }
+    }
+    let wrong: Option<str> = .None
+    let span = number("RECORD_S", 300, 1, 3600, mut wrong).to_u64()
+    if wrong is .Some(name) { complain("record", "$name makes no sense"); return 2 }
+    std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { kind, .. } => { complain("record", "$folder: ${kind.message()}"); return FAILED } }
+    let w = Wire.overhear(server, "record", Login.read(), move filters) catch {
+        NoWire { why } => { complain("record", "cannot start: $why"); return FAILED },
+        std.os.Errno { .. } => { complain("record", "cannot start: no random numbers"); return FAILED },
+    }
+    let notes = Notes.new(names.len(), span)
+    while !w.is_stopped() && !is_asked(signals) {
+        w.turn()
+        write_down_all(folder, names, notes.turn((std.sys.Clock.wall().ns / SECOND.to_i64()).to_u64()))
+        while w.take() is .Some(h) {
+            match decode_reading(names, h.message) {
+                .Ok(.Reading { site, kind, milli }) => notes.add(site, kind, milli),
+                .Ok(_) => (),
+                // The payload is anybody's, and stays out of the log.
+                .Err(why) => complain("record", "ignored a message for ${h.message.topic}: $why"),
+            }
+            w.confirm(h)
+        }
+    }
+    let code = if w.is_stopped() { complain("record", "gave up on the server"); FAILED } else { 0 }
+    write_down_all(folder, names, notes.close())
+    w.close()
+    code
+}
+
+/// A line that cannot be written is lost, and the next one may fit.
+priv fn write_down_all(folder: str, names: Vec<str>, lines: Vec<Noted>) needs { std.sys.Fs, std.sys.Stdio } {
+    for l in lines { append("$folder/${names[l.site]}.csv", l.text) catch { std.sys.IoError { kind, .. } => complain("record", "$folder/${names[l.site]}.csv: ${kind.message()}") } }
+}

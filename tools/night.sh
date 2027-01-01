@@ -2,6 +2,7 @@
 # One night with everything that can go wrong, against a Mosquitto of our own on 127.0.0.1. It is the demo and
 # the test: it stops with an error as soon as something is not as it should be.
 # Needs curl, openssl, python3, mosquitto, its clients and nats-server, which may be elsewhere: NATS_SERVER=/path/to/it. QUIET=1 shows only the headings.
+# With xgboost (`PYTHON` names a python3 that has it) a site also gets a model of its own. LEARN=must makes that an error if it is not there.
 set -eu
 cd "$(dirname "$0")/.."
 port=${PORT:-18984}
@@ -12,9 +13,9 @@ room() { echo "tls://$1:$1-secret@localhost:$nats_port"; }
 export NATS_STORE="" DESK_PASSWORD=desk-secret ANA_PASSWORD=ana-secret BEN_PASSWORD=ben-secret VIEWER_PASSWORD=viewer-secret
 work=$(mktemp -d)
 NATS_STORE="$work/book"
-broker="" nats="" app="" panel="" world="" ear="" show=""
+broker="" nats="" app="" panel="" world="" ear="" show="" pen=""
 stop() {
-    for p in $app $panel; do kill "$p" 2>/dev/null || :; wait "$p" 2>/dev/null || :; done
+    for p in $app $panel $pen; do kill "$p" 2>/dev/null || :; wait "$p" 2>/dev/null || :; done
     for p in $world $ear $show $nats $broker; do kill "$p" 2>/dev/null || :; done
     rm -rf "$work"
 }
@@ -47,7 +48,7 @@ lives() { count "$work/log" "draculea: $1, life"; }
 { sed -e "s|room/|$work/|" -e "s|tools/mosquitto.acl|$work/acl|" -e "s|tools/sites.acl|$work/sites.acl|" -e "s|8883|$port|" -e "s|8884|$sites_port|" tools/mosquitto.conf; echo "user $(id -un)"; } > "$work/conf"
 { cat tools/mosquitto.acl; printf '\nuser tester\ntopic readwrite #\nuser sfandrei\ntopic read andrei/+/haunt\n'; } > "$work/acl"
 cp tools/sites.acl "$work/sites.acl"
-for who in sfandrei panel tester; do echo "$who:$who-secret"; done > "$work/passwords"
+for who in sfandrei panel recorder tester; do echo "$who:$who-secret"; done > "$work/passwords"
 for who in world north-meter north-battery; do echo "$who:$who-secret"; done > "$work/sites"
 chmod 600 "$work/acl" "$work/sites.acl" "$work/passwords" "$work/sites"
 mosquitto_passwd -U "$work/passwords"
@@ -65,11 +66,22 @@ start_broker
 start_ear
 start_nats
 
+title "East learns from its own readings: its load goes up by 80 kW every noon"
+mkdir "$work/models"
+if "${PYTHON:-python3}" -c 'import xgboost' 2> /dev/null; then
+    python3 tools/readings.py 35 > "$work/models/east.csv"
+    said=$("${PYTHON:-python3}" model/learn.py "$work/models" east 2>&1) || fail "no model for east: $said"
+    note "$said"
+    [ -s "$work/models/east.json" ] && [ -s "$work/models/east.why.json" ] || fail "no model for east"
+elif [ "${LEARN:-}" = must ]; then fail "no xgboost"
+else note "not tried, there is no xgboost"; fi
+
 title "The meters speak, and the forecast crosses the limit"
 export HAUNTED=1 HOUR=12 WINDOW_MS=400 PATIENCE_MS=2500 SILENCE_MS=2000 LIMIT_KW=400 NATS_URL="$(room desk)"
 export MQTT_CA="$work/ca.pem"
 MQTT_USER=world MQTT_PASSWORD=world-secret "$work/sfandrei" world "mqtts://localhost:$sites_port" north=430 south=440 east=300 2> "$work/world" & world=$!
-MQTT_USER=sfandrei MQTT_PASSWORD=sfandrei-secret "$work/sfandrei" "mqtts://localhost:$port" "$work/journal" north south east 2> "$work/log" & app=$!
+MODELS="$work/models" MQTT_USER=sfandrei MQTT_PASSWORD=sfandrei-secret "$work/sfandrei" "mqtts://localhost:$port" "$work/journal" north south east 2> "$work/log" & app=$!
+RECORD_S=1 MQTT_USER=recorder MQTT_PASSWORD=recorder-secret "$work/sfandrei" record "mqtts://localhost:$port" "$work/readings" north south east 2> "$work/pen" & pen=$!
 until_in "$work/seen" 'andrei/north/activation {"run":"north-' 
 until_in "$work/log" 'act: north-'
 until_in "$work/log" 'act: south-'
@@ -78,6 +90,12 @@ other=$(sed -n 's/.*act: \(south-[0-9]*\): asking.*/\1/p' "$work/log" | head -n 
 [ -n "$run" ] && [ -n "$other" ] || fail "nobody was asked"
 kept andrei/east/need | grep -q '"kw":0' || fail "east needs no battery"
 note "transilvania: $(kept andrei/north/forecast)"
+until_in "$work/log" "watch: north has no model in $work/models and goes by model/change.json"
+if [ -s "$work/models/east.json" ]; then
+    mid=$(kept andrei/east/forecast | sed 's/.*"mid":\([0-9]*\).*/\1/')
+    [ "$mid" -gt 365 ] && [ "$mid" -lt 395 ] || fail "east does not go by its own model: $(kept andrei/east/forecast)"
+    note "east knows its noon: $(kept andrei/east/why)"
+fi
 note "strigoi has the question on disk: $(kept andrei/north/activation)"
 
 title "Ghost 1: an actor crashes. leikari starts it over, and nobody else notices"
@@ -222,6 +240,13 @@ title "The desk's book has both runs, for whoever comes later"
 n=0; until get /api/flow | grep -q "\"past\":\[{\"run\":\"$run\",\"kw\":[0-9]*,\"stage\":\"settled\",\"by\":\"ana\".*\"past\":\[{\"run\":\"$other\",\"kw\":0,\"stage\":\"called off\",\"by\":\"ben\""; do n=$((n + 1)); [ $n -lt 300 ] || fail "nothing in the book: $(cat "$work/panel") $(tail -n 20 "$work/nats") $(get /api/flow | sed 's/.*"depths"//')"; sleep 0.1; done
 kept andrei/north/ledger | grep -q '"calls":1,"refusals":0' || fail "the ledger of north: $(kept andrei/north/ledger)"
 kept andrei/south/ledger | grep -q '"calls":0,"refusals":1' || fail "the ledger of south: $(kept andrei/south/ledger)"
+
+title "The recorder has written down what the meters said"
+kill -TERM "$pen"; end=0; wait "$pen" || end=$?; pen=""
+[ $end = 0 ] || fail "exit code $end of the recorder: $(cat "$work/pen")"
+head -n 1 "$work/readings/east.csv" | grep -qx 'time,load,temperature,cloud' || fail "no heading"
+[ "$(grep -cE '^20[0-9-]{8}T[0-9:]{8}Z,300.000,4.500,0.400$' "$work/readings/east.csv")" -ge 5 ] || fail "no readings: $(cat "$work/readings/east.csv")"
+note "$(tail -n 1 "$work/readings/north.csv")"
 
 title "Morning"
 kill -TERM "$app"; end=0; wait "$app" || end=$?; app=""
