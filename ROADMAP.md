@@ -120,7 +120,18 @@ fehu, a game economy server in Rust, has solved several of the things that taram
 - **The suspect was innocent.** Writing the whole state of an actor as JSON hardly shows. So receipts and offers under keys of their own would bring little.
 - **The first repair is made**, with strigoi 0.7.4: the search goes on where the last one ended. In three runs of `load.py` in turns, with 32 at once, the bank did some 280 commands a second in place of 190.
 - **The second repair is made, too**, with strigoi 0.8.0: all letters of a command reach the disk together, and no answer goes out before. A command makes 2.8 flushes in place of 9.4. In three runs in turns, with 32 at once, the bank did 479 to 567 commands a second in place of 228 to 323. That is some 1.7 times as many, and the goal was twice. Without any flush at all it was 2.8 times, on another day, so flushes are no longer most of what is left.
-- fehu's way, one flush for many commands, would come after that. It brings more, but then a command has to wait for others.
+- **fehu's way, one flush for many commands**, was tried in a copy on 1 January, and reaches the goal. The bank takes what waits, up to a number, puts all of it on disk together, and only then answers. Three runs in turns, 500 players and 32 commands at once, on a faster machine than above, so only the columns compare:
+
+| | Commands a second | Half within | 99% within |
+|---|---|---|---|
+| Before the second repair (0.16.0) | 519 to 587 | 53 to 60 ms | 80 to 108 ms |
+| 0.19.0 | 883 to 928 | 33 to 34 ms | 70 to 85 ms |
+| Up to 8 share a flush | 1,448 to 1,508 | 20 to 21 ms | 64 to 65 ms |
+| Up to 32 share a flush | 1,560 to 1,733 | 16 to 17 ms | 59 to 68 ms |
+
+- **Nobody waits longer for it**, because nobody waits for company: a command that comes alone is done alone, and as fast as before (1.2 to 1.3 ms, in one run).
+- **Where the time goes now**, in one run with 32 at once: 0.65 ms of work, 0.29 ms for the flush, 0.27 ms for the news, for each command. With 32 to a flush it is 0.48, 0.03 and 0.12 ms. The news gain because their letters share a flush, too. Each of them still waits for the answer of JetStream by itself.
+- **Before it is built:** a backup must not copy a folder in the middle of a batch, and `realm answered` has to kill a bank that has said yes to many at once.
 
 ## Later
 
