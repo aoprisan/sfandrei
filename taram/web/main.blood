@@ -22,12 +22,20 @@ pub struct Contest { title: str, prizes: Vec<u64>, left: u64, best: Vec<Leader>,
 pub struct Quote { price: u64 }
 @derive(std.Json, Default)
 pub struct Market { bids: Vec<Quote>, asks: Vec<Quote> }
+/// An auction. `next` is the least that the next bid has to be. `left` is filled in here, from `due`.
+@derive(std.Json)
+pub struct Lot { lot: u64, seller: str, n: u64, best: u64, next: u64, bids: u64, due: u64, left: u64 = 0 }
 @derive(std.Json, Default)
-pub struct Snapshot { bag: Bag, land: Land, quests: Vec<Quest>, contests: Vec<Contest>, market: Market }
+pub struct Auctions { lots: Vec<Lot> }
+@derive(std.Json, Default)
+pub struct Snapshot { bag: Bag, land: Land, quests: Vec<Quest>, contests: Vec<Contest>, market: Market, auctions: Auctions }
 @derive(std.Json)
-pub struct Problem { why: str }
+pub struct Problem { why: str = "", note: str = "" }
 @derive(std.Json)
-pub struct Order { id: str = "", x: u64 = 0, y: u64 = 0, n: u64 = 1, good: str = "", price: u64 = 0, recipe: str = "", order: str = "" }
+pub struct Order { id: str = "", x: u64 = 0, y: u64 = 0, n: u64 = 1, good: str = "", price: u64 = 0, recipe: str = "", order: str = "", lot: u64 = 0, seconds: u64 = 0 }
+
+/// How much wood one auction sells, and its least price.
+const HEAP: u64 = 5
 
 @derive(Default)
 pub struct Page {
@@ -57,6 +65,8 @@ pub enum Msg {
     Stop { order: str }
     Buy { price: u64 }
     Sell { price: u64 }
+    Auction
+    Bid { lot: u64, price: u64 }
     Read
     Send { act: str, order: Order }
     Loaded { data: Snapshot }
@@ -86,7 +96,7 @@ impl dreyri.Live<Msg> for Page {
     }
     fn accepts(m: Page, msg: Msg) -> bool {
         if m.admin { return msg is .Unlock || msg is .Search || msg is .Inspect || msg is .Prepare || msg is .Confirm || msg is .Cancel }
-        msg is .Walk || msg is .Gather || msg is .Saw || msg is .Brew || msg is .Kiln || msg is .Stop || msg is .Buy || msg is .Sell
+        msg is .Walk || msg is .Gather || msg is .Saw || msg is .Brew || msg is .Kiln || msg is .Stop || msg is .Buy || msg is .Sell || msg is .Auction || msg is .Bid
     }
     fn start(mut m: Page, mut fx: dreyri.Effects<Msg>) { refresh(mut m, mut fx) }
     fn tick(mut m: Page, mut fx: dreyri.Effects<Msg>) -> bool {
@@ -150,6 +160,11 @@ impl dreyri.Live<Msg> for Page {
                     send(mut fx, "buy", Order { good: "wood", price })
                 } else { m.note = "Price changed · check the new quote" }
             }
+            .Auction => send(mut fx, "auction", Order { good: "wood", n: HEAP, price: HEAP, seconds: 60 })
+            .Bid { lot, price } => {
+                if m.data.auctions.lots.any({ l => l.lot == lot && l.next == price }) { send(mut fx, "bid", Order { good: "wood", lot, price }) }
+                else { m.note = "Somebody was faster · check the new bid" }
+            }
             .Sell(price) => {
                 if m.data.market.bids.len() > 0 && price == m.data.market.bids[0].price {
                     send(mut fx, "sell", Order { good: "wood", price })
@@ -167,7 +182,14 @@ priv fn call(port: str, key: str, path: str, body: str = "") -> http.ClientRespo
     http.Client.execute(req.with_bearer(key)?)?
 }
 
-priv fn handle(port: str, key: str, msg: Msg) -> Msg needs { http.Client, std.sys.Random } fails { http.ClientError, http.InvalidHeader, std.os.Errno } {
+priv fn timed(a: Auctions, now: u64) -> Auctions {
+    let out = a.clone()
+    for i in 0..out.lots.len() { out.lots[i].left = std.u64.saturating_sub(out.lots[i].due, now) }
+    out
+}
+
+priv fn handle(port: str, key: str, msg: Msg) -> Msg needs { http.Client, std.sys.Random, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.os.Errno } {
+    let now = std.sys.Clock.wall().ns.to_u64() / 1_000_000
     match msg {
         .Read => Msg.Loaded { data: Snapshot {
             bag: call(port, key, "me")?.json<Bag>()?
@@ -175,6 +197,7 @@ priv fn handle(port: str, key: str, msg: Msg) -> Msg needs { http.Client, std.sy
             quests: call(port, key, "quests")?.json<Vec<Quest>>()?
             contests: call(port, key, "contests")?.json<Vec<Contest>>()?
             market: call(port, key, "market/wood")?.json<Market>()?
+            auctions: timed(call(port, key, "auctions/wood")?.json<Auctions>()?, now)
         } }
         .Send { act, order } => {
             let cmd = order.clone()
@@ -184,7 +207,9 @@ priv fn handle(port: str, key: str, msg: Msg) -> Msg needs { http.Client, std.sy
             let r = call(port, key, "act/$act", body)?
             if r.status == 503 || r.status == 504 { r = call(port, key, "act/$act", body)? }
             if r.is_ok() { return Msg.Notice { note: if act == "walk" { "Walking to ${cmd.x}, ${cmd.y}" } else { "Accepted · $act" } } }
-            Msg.Notice { note: r.json<Problem>()?.why }
+            // The gate says why, and the bank says it in a note.
+            let no = r.json<Problem>()?
+            Msg.Notice { note: if no.why != "" { no.why.clone() } else { no.note.clone() } }
         }
         _ => Msg.Failed
     }
@@ -237,6 +262,18 @@ test "a player can only take back work that is there" {
     let m: Page = Default.default()
     let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
     dreyri.Live.update(mut m, Msg.Stop { order: "x" }, dreyri.Input {}, mut fx)
+    assert m.note != ""
+}
+
+test "a bid that somebody has beaten is not sent, and the time is that of this moment" {
+    let m: Page = Default.default()
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    let all = Auctions { lots: [Lot { lot: 3, seller: "ana", n: 5, best: 20, next: 21, bids: 1, due: 9_000 }] }
+    m.data.auctions = timed(all, 4_000)
+    assert m.data.auctions.lots[0].left == 5_000 && timed(all, 10_000).lots[0].left == 0
+    dreyri.Live.update(mut m, Msg.Bid { lot: 3, price: 21 }, dreyri.Input {}, mut fx)
+    assert m.note == ""
+    dreyri.Live.update(mut m, Msg.Bid { lot: 3, price: 20 }, dreyri.Input {}, mut fx)
     assert m.note != ""
 }
 

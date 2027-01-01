@@ -19,7 +19,7 @@ just storm    # random deaths for 45 seconds, or as many as you say
 
 All four need `mosquitto` with its clients and `nats-server`. `taram` without arguments says how to start each part by hand.
 
-`just play` starts a temporary Meadow world. Select the tree, wait for the pawn to arrive, then gather wood. Two wood and one coin make three planks. The board shows 25 destinations near home. Market buttons place single-unit wood orders at the displayed price. Unfilled orders can stay on the book.
+`just play` starts a temporary Meadow world. Select the tree, wait for the pawn to arrive, then gather wood. Two wood and one coin make three planks. The board shows 25 destinations near home. Market buttons place single-unit wood orders at the displayed price. Below them are the auctions of wood: bid, or sell 5 wood for a minute. Unfilled orders can stay on the book.
 
 Open [Admin](http://127.0.0.1:8081/admin) and enter the separate admin key printed by `just play`. Set `WEB_PORT` to change the browser port. The local monitor reports supervisor status and observed process lives, samples simulated commands roughly once a second, and checks the bank and wood prices roughly every ten seconds. Audit timing includes the local command round trip. Admin can pause or resume the three simulated players after confirmation. Other services and human players continue. The monitor retains up to 80 events and 60 samples per chart in the temporary world.
 
