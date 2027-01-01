@@ -17,7 +17,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - `panel.blood` (pure): what the page shows and which answers are on their way. `traffic.blood` (pure): the messages that went by, for `/flow`. `day.blood` (pure): a day in other weather, for `/whatif`. `serve.blood`: its threads and its HTTP. `ui/`: the three pages, plain files without a build: `app.js`, `flow.js`, `whatif.js`, and `common.js` for all. `ui/demo.js` is a made-up plant for the web, never served by the program: change it with the JSON of `panel.blood` and `traffic.blood`.
 - `server.blood`, `room.blood`: the way to the MQTT and to the NATS server, and whom to trust. `tools/mosquitto.acl` (sfandrei), `tools/sites.acl` (meters and batteries), `tools/nats.conf`: their accounts. A new topic needs a line in the first two, or Mosquitto drops it without a word. `tools/certs.sh`: certificates for trying out.
 - `wire.blood`: the MQTT client with an outbox, for all sons. `father.blood`: draculea. `world.blood`: pretend meters and batteries.
-- `model/`: `load.json`, `why.json` and their answers in `*.txt` are made by `train.py`. Never edit them by hand.
+- `model/`: `change.json` (what the plant goes by), `why.json`, `load.json` (only for `/whatif`) and their answers in `*.txt` are made by `train.py`. Never edit them by hand. `real.py` tries the forecast on real buildings (ADR 0014): a change to the model or to `Site.outlook` has to show there that it is better. Its data, and what is trained on it, stays out of the repository.
 - `tools/night.sh`: the demo and the end-to-end test. `tools/storm.py`: random deaths, short in CI and an hour every night.
 - `tools/show.sh`: the whole haunted plant with its page, to look at. `tools/demo.sh`: the pages with the made-up plant, for the web. `tools/crowd.py` (300 questions at once) and `tools/sign.py` (one request with any subject): for the night. `tools/operators.sh`: the NATS rules with an account for each person.
 - `docs/index.html`: the picture book about the libraries. Change it when a library's features change. It loads nothing from outside, fonts included, and `pages.yml` publishes it from `main`.
@@ -33,6 +33,7 @@ A sample application for Blood on skeyti, kvisl, leikari, transilvania, strigoi,
 - **Never print `NATS_URL` or a password**, and send no password without TLS except to this machine (ADR 0006).
 - **The page can do no more than its MQTT and NATS accounts**, listens only on 127.0.0.1 and wants its key (ADR 0007). In `ui/*.js` everything from the network goes in with `textContent`, and nothing is inline, or the `content-security-policy` stops it. After a change look at it in a browser, dark, light, 390 px wide and with reduced motion: `just show`, and the demo.
 - **No `FileStore`.** skeyti would send an open order again behind strigoi's back.
+- **The forecast is the load of now and its change** (ADR 0014). Without a load there is none, and nobody guesses one.
 - **Beat only from the loop that does the work, and in `watch` only if `Plant.is_well`** (ADR 0003).
 - Confirm a message to the server only after its content is in the journal. The session is clean, so nothing unconfirmed comes back: whatever a new life must hear is retained or asked again.
 - **A verdict names its doubt** with `since`. Any answer may come late or twice.

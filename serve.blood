@@ -56,7 +56,7 @@ layer Glass.Pane(names: Vec<str>, who: str): Glass {
     fn is_over() -> bool { std.sync.Shared.with_mutex(over, { o => o }) }
 }
 
-/// What it takes to answer `/api/day`: the model that `watch` has, unless somebody gave this program another one.
+/// What it takes to answer `/api/day`: a model for the load in any weather. `watch` has another one, for the change to the next hour.
 pub struct Oracle { pub model: Option<transilvania.BandForest>, pub battery: i64, pub ahead: i64 }
 
 /// The files of the three pages, read once. `flow.css` and `whatif.css` come on top of `app.css`.
@@ -117,9 +117,9 @@ layer App(files: Files, port: u16, secret: str, oracle: Oracle): http.App needs 
             let .Some(w) = wished(req.query()) else { return refuse(400, "that is no weather to ask about") }
             let sites = Glass.look(now()).sites
             if w.site >= sites.len() { return refuse(404, "no such site") }
-            let .Some(model) = oracle.model else { return refuse(409, "this program has no model. MODEL names one") }
+            let .Some(model) = oracle.model else { return refuse(409, "this program has no model for the load. MODEL_LOAD names one") }
             let next = moment((std.sys.Clock.wall().ns / SECOND.to_i64() + oracle.ahead * 3600).to_u64(), .None).next(.None)
-            let .Some(day) = ahead(model, sites[w.site], next.weekday, w, oracle.battery) else { return refuse(409, "there is no forecast yet") }
+            let .Some(day) = ahead(model, sites[w.site], next.weekday, w, oracle.battery) else { return refuse(409, "there is no forecast at the moment") }
             return dressed(http.Response.json(200, day), "application/json")
         }
         let wish = std.json.decode_bytes<Wish>(req.body_bytes()) catch { std.json.Bad { .. } => return refuse(400, "that is no answer") }
@@ -252,12 +252,13 @@ pub fn panel(args: Vec<str>, signals: std.sys.SignalWatcher) -> u8
     let hours_ahead = number("UTC_OFFSET", 0, -12, 14, mut wrong)
     if wrong is .Some(name) { complain("panel", "$name makes no sense"); return 2 }
     // Without a model everything but the question about other weather goes on.
-    let path = std.sys.Env.var("MODEL") ?? "model/load.json"
+    // Ours says nothing about a plant with a model of its own.
+    let path = std.sys.Env.var("MODEL_LOAD") ?? if std.sys.Env.var("MODEL").is_some() { "" } else { "model/load.json" }
     let model: Option<transilvania.BandForest> = .None
-    match (try std.sys.Fs.read(path)) {
+    if path != "" { match (try std.sys.Fs.read(path)) {
         .Ok(raw) => { model = .Some(load_model(raw) catch { BadModel { why } => { complain("panel", "$path: $why"); return 2 } }) },
         .Err(_) => complain("panel", "cannot read $path, so nobody can ask about other weather"),
-    }
+    } }
     let dir = std.sys.Env.var("UI") ?? "ui"
     let files = try {
         Files { html: std.sys.Fs.read_text("$dir/index.html")?, css: std.sys.Fs.read_text("$dir/app.css")?, js: std.sys.Fs.read_text("$dir/app.js")?, common: std.sys.Fs.read_text("$dir/common.js")?,

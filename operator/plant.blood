@@ -24,7 +24,7 @@ fn site(mut v: dreyri.View<Msg>, s: Tile, enabled: bool) {
             line(mut v, "${f.low}–${f.high} kW", "Limit ${f.limit} kW")
             if f.high > f.limit { v.leaf("p", [("class", "bad")], "High estimate exceeds the limit by ${f.high - f.limit} kW") }
             if f.silent.len() > 0 { v.leaf("p", [], "Silent · ${std.text.join(f.silent, ", ")}") }
-        } else { v.leaf("p", [], "Waiting for a forecast") }
+        } else { v.leaf("p", [], if s.age > 10000 && s.load.is_some() { "No forecast without the load meter" } else { "Waiting for a forecast" }) }
         line(mut v, "Battery", if a.stage == "" { "All quiet" } else { a.stage.clone() })
         if a.by != "" { v.leaf("small", [], "Answered by ${a.by}") }
         if a.ask != "" { v.leaf("p", [], a.ask) }

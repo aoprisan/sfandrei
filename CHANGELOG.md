@@ -1,5 +1,14 @@
 # Changelog
 
+## Not released yet
+
+**The plant forecasts how the load changes, and no longer the load itself.** On 360 real buildings the old way was worse than no model. The new one is better in 98% of them if it is trained on the building, and then makes fewer than half as many calls as the old one trained on it.
+
+**Before you upgrade:** a `MODEL` or `MODEL_WHY` of your own has to be trained anew, for the change to the next hour, and `watch` refuses an old one. Give the old `MODEL` to `panel` as `MODEL_LOAD`. Whoever reads `SITE/forecast` has to expect `{"silent":["load"]}`, and `SITE/why` has `now` in place of `today`.
+
+- **Without its load meter a site has no forecast.** Before, the model guessed from the hour and the weather. So no battery is called for such a site until the meter speaks again.
+- The model that comes with the program still knows only made-up data, and is still worse than no model on real buildings. [ADR 0014](docs/adr/0014-the-forecast-on-real-buildings.md) has all numbers, and `model/real.py` measures them again.
+
 ## 0.18.0, 1 January 2027
 
 **In taram there are contests, and work that takes time can be seen and taken back.**

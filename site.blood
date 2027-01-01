@@ -30,6 +30,10 @@ pub struct Site {
     /// The hour for which the battery is needed, and how much. It stands for the whole hour: a forecast
     /// that wavers around the limit must not call the battery off and on again.
     pub needed: Option<(u64, u64)> = .None,
+    /// When this actor began. A new one has not heard its meters yet, and that is no silence.
+    pub born: u64 = 0,
+    /// Whether the load meter has been called silent, and not spoken since.
+    pub lost: bool = false,
 }
 
 pub fn Site.handle(mut s: Site, m: SiteMsg) {
@@ -41,7 +45,7 @@ pub fn Site.handle(mut s: Site, m: SiteMsg) {
 }
 
 priv fn Site.set(mut s: Site, kind: Kind, milli: Option<i64>) {
-    match kind { .Load => { s.load = milli }, .Temperature => { s.temperature = milli }, .Cloud => { s.cloud = milli } }
+    match kind { .Load => { s.load = milli; s.lost = milli.is_none() }, .Temperature => { s.temperature = milli }, .Cloud => { s.cloud = milli } }
 }
 
 /// The hour that is running, counted from 1970, and what the model calls it.
@@ -71,23 +75,31 @@ pub struct Limits {
 @derive(Copy, Eq, Show)
 pub struct Outlook { pub slot: u64, pub hour: u64, pub weekday: u64, pub low: i64, pub mid: i64, pub high: i64, pub limit: i64, pub silent: [bool; 3] }
 
-/// Asks the model about the next hour, and shifts its answer by how wrong it is about this one. A silent
-/// thermometer or cloud sensor is a missing value: the model was trained with those, and its band gets
-/// wider. A silent load meter means that there is nothing to shift by.
+/// Adds to the load of now what the model says that it will change by. A silent thermometer or cloud sensor is a missing
+/// value, and the model was trained with those.
 ///
-/// `.None` only if the model does not take our four columns, and [[load_model]] refuses such a one.
+/// `.None` without a load: there is nothing to add to, and nobody guesses one (ADR 0014).
 pub fn Site.outlook(s: Site, model: transilvania.BandForest, now: Moment, fixed: Option<u64>, limits: Limits) -> Option<Outlook> {
+    let load = s.load?.to_f64() / 1000.0
     let next = now.next(fixed)
-    let here = s.ask(model, now)?
-    let then = s.ask(model, next)?
-    let shift = if s.load is .Some(milli) { milli.to_f64() / 1000.0 - here.mid } else { 0.0 }
+    // Our models never fail here: [[load_change]] refuses one with other columns, and XGBoost's bands come in order.
+    let change = s.ask(model, next)?
     .Some(Outlook {
         slot: next.slot, hour: next.hour, weekday: next.weekday,
-        low: whole(then.low + shift), mid: whole(then.mid + shift), high: whole(then.high + shift),
+        low: whole(load + change.low), mid: whole(load + change.mid), high: whole(load + change.high),
         limit: limits.grid,
-        silent: [s.load.is_none(), s.temperature.is_none(), s.cloud.is_none()],
+        silent: s.silent(),
     })
 }
+
+/// Which meters say nothing, in the order of [[Kind]].
+pub fn Site.silent(s: Site) -> [bool; 3] { [s.load.is_none(), s.temperature.is_none(), s.cloud.is_none()] }
+
+/// Whether to say that there is no forecast. Before that the last one still stands, because a new life must not wipe it out.
+pub fn Site.is_blind(s: Site, now: u64, patience: u64) -> bool { s.load.is_none() && (s.lost || std.u64.saturating_sub(now, s.born) > patience) }
+
+/// Without a forecast: a need stands for its hour, and no longer.
+pub fn Site.wait(mut s: Site, next: Moment) { if s.needed is .Some((slot, _)) && slot != next.slot { s.needed = .None } }
 
 priv fn Site.ask(s: Site, model: transilvania.BandForest, at: Moment) -> Option<transilvania.Band> {
     let row: Vec<f32> = [at.hour.to_f32(), at.weekday.to_f32(), column(s.temperature), column(s.cloud)]
@@ -97,14 +109,14 @@ priv fn Site.ask(s: Site, model: transilvania.BandForest, at: Moment) -> Option<
 priv fn column(milli: Option<i64>) -> f32 { if milli is .Some(m) { (m.to_f64() / 1000.0).to_f32() } else { std.f32.NAN } }
 
 /// What moved the middle of `o`, which is a forecast that this site has just made. `reasons` is a model for the middle
-/// alone, because one for three quantiles cannot be taken apart. So `today` also holds what the two models disagree about.
+/// of the change alone, because one for three quantiles cannot be taken apart. So `usual` also holds what the two models disagree about.
 pub fn Site.why(s: Site, reasons: transilvania.Forest, o: Outlook) -> Option<Why> {
     let row: Vec<f32> = [o.hour.to_f32(), o.weekday.to_f32(), column(s.temperature), column(s.cloud)]
     let r = reasons.explain(row) catch { transilvania.Width { .. } => return .None, transilvania.NoReasons { .. } => return .None }
     let moved: Vec<i64> = [whole(m.to_f64()) for m in r.columns]
     if moved.len() != 4 { return .None }
-    let usual = whole(r.base.to_f64())
-    .Some(Why { mid: o.mid, usual, hour: moved[0], weekday: moved[1], temperature: moved[2], cloud: moved[3], today: o.mid - usual - moved[0] - moved[1] - moved[2] - moved[3] })
+    let now = whole(s.load?.to_f64() / 1000.0)
+    .Some(Why { mid: o.mid, now, usual: o.mid - now - moved[0] - moved[1] - moved[2] - moved[3], hour: moved[0], weekday: moved[1], temperature: moved[2], cloud: moved[3] })
 }
 
 /// To the nearest whole number.
@@ -122,6 +134,8 @@ pub fn Site.decide(mut s: Site, o: Outlook, limits: Limits) {
 @derive(Copy, Eq, Show)
 pub enum Body {
     Forecast { outlook: Outlook },
+    /// No forecast, because the load meter is silent.
+    Blind { silent: [bool; 3] },
     Why { why: Why },
     /// `kw` is 0 if there is no need.
     Need { slot: u64, kw: u64 },
@@ -132,29 +146,39 @@ pub struct Report { pub site: u64, pub body: Body }
 
 /// The columns that the model has to have.
 const COLUMNS: [str; 4] = ["hour", "weekday", "temperature", "cloud"]
+/// Those of a model for the change. They have other names, or a load could be added to a load.
+const NEXT: [str; 4] = ["next_hour", "next_weekday", "temperature", "cloud"]
 
 @derive(Eq, Show)
 pub struct BadModel { pub why: str }
 
-/// Reads the model, and refuses one that was trained on something else.
+/// Reads the model for the change to the next hour, and refuses one for something else.
+pub fn load_change(raw: [u8]) -> transilvania.BandForest fails { BadModel } {
+    let model = transilvania.load_xgboost_band(raw) catch { why => fail BadModel { why: "$why" } }
+    if !fits(model.names(), NEXT) { fail BadModel { why: NO_CHANGE } }
+    model
+}
+
+/// Reads the model for the load itself, which only `/whatif` asks.
 pub fn load_model(raw: [u8]) -> transilvania.BandForest fails { BadModel } {
     let model = transilvania.load_xgboost_band(raw) catch { why => fail BadModel { why: "$why" } }
-    if !fits(model.names()) { fail BadModel { why: OTHER_COLUMNS } }
+    if !fits(model.names(), COLUMNS) { fail BadModel { why: OTHER_COLUMNS } }
     model
 }
 
 /// Reads the model that says why, and refuses one that cannot.
 pub fn load_reasons(raw: [u8]) -> transilvania.Forest fails { BadModel } {
     let model = transilvania.load_xgboost(raw) catch { why => fail BadModel { why: "$why" } }
-    if !fits(model.names()) { fail BadModel { why: OTHER_COLUMNS } }
+    if !fits(model.names(), NEXT) { fail BadModel { why: NO_CHANGE } }
     let _ = model.explain([0.0, 0.0, 0.0, 0.0]) catch { _ => fail BadModel { why: "it cannot say why" } }
     model
 }
 
 const OTHER_COLUMNS: str = "its columns are not hour, weekday, temperature and cloud"
+const NO_CHANGE: str = "its columns are not next_hour, next_weekday, temperature and cloud. Since 0.19.0 it has to know the change to the next hour, and not the load"
 
-priv fn fits(names: [str]) -> bool {
+priv fn fits(names: [str], want: [str; 4]) -> bool {
     if names.len() != 4 { return false }
-    for i in 0..4u64 { if names[i] != COLUMNS[i] { return false } }
+    for i in 0..4u64 { if names[i] != want[i] { return false } }
     true
 }

@@ -140,7 +140,7 @@ pub fn Panel.note(mut p: Panel, m: skeyti.Message, at: u64) {
     match leaf {
         "forecast" => {
             let f: Option<Forecast> = try { .Some(std.json.decode_bytes<Forecast>(m.payload)?) } catch { std.json.Bad { .. } => .None }
-            if f is .Some(_) { p.seen[site].forecast = f }
+            if f is .Some(_) || (try std.json.decode_bytes<Blind>(m.payload)).is_ok() { p.seen[site].forecast = f }
         },
         "activation" => {
             let a = std.json.decode_bytes<Activation>(m.payload) catch { std.json.Bad { .. } => return }

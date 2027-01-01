@@ -108,7 +108,7 @@ say_as panel "$port" -t andrei/south/approval -m "{\"run\":\"$other\",\"yes\":tr
 
 title "The flow page gets every message once, and what the sons say about themselves"
 get /flow | grep -q '<title>sfandrei flow' || fail "no flow page"
-n=0; until get /api/flow | grep -q '"kind":"load".*"watch":{"lives":{"life":3,"died":"it hung".*"act":{"lives":{"life":1.*"desk":{"lives":.*"usual":277.*"name":"approval","state":"awaiting"'; do n=$((n + 1)); [ $n -lt 200 ] || fail "the flow is not complete: $(get /api/flow)"; sleep 0.05; done
+n=0; until get /api/flow | grep -q '"kind":"load".*"watch":{"lives":{"life":3,"died":"it hung".*"act":{"lives":{"life":1.*"desk":{"lives":.*"now":430.*"name":"approval","state":"awaiting"'; do n=$((n + 1)); [ $n -lt 200 ] || fail "the flow is not complete: $(get /api/flow)"; sleep 0.05; done
 last=$(get /api/flow | sed 's/.*"last":\([0-9]*\).*/\1/')
 get "/api/flow?after=$last" | grep -q "\"n\":$last," && fail "a message came twice"
 
@@ -212,10 +212,11 @@ until_in "$work/seen" "andrei/north/need {\"run\":\"$run\""
 sleep 1
 [ "$(count "$work/world" "battery north")" = 1 ] || fail "an old need started the run again"
 
-title "The meters go silent. The model goes on with less, and its band gets wider"
+title "The meters go silent. Without a load there is no forecast, and watch says so"
 kill "$world"; wait "$world" 2>/dev/null || :; world=""
 until_in "$work/seen" '"silent":["load","temperature","cloud"]'
-note "transilvania: $(kept andrei/east/forecast)"
+[ "$(kept andrei/east/forecast)" = '{"silent":["load","temperature","cloud"]}' ] || fail "a forecast without a load: $(kept andrei/east/forecast)"
+n=0; until get /api/state | grep -q '"name":"east",.*"forecast":null'; do n=$((n + 1)); [ $n -lt 100 ] || fail "the page still shows a forecast"; sleep 0.05; done
 
 title "The desk's book has both runs, for whoever comes later"
 n=0; until get /api/flow | grep -q "\"past\":\[{\"run\":\"$run\",\"kw\":[0-9]*,\"stage\":\"settled\",\"by\":\"ana\".*\"past\":\[{\"run\":\"$other\",\"kw\":0,\"stage\":\"called off\",\"by\":\"ben\""; do n=$((n + 1)); [ $n -lt 300 ] || fail "nothing in the book: $(cat "$work/panel") $(tail -n 20 "$work/nats") $(get /api/flow | sed 's/.*"depths"//')"; sleep 0.1; done

@@ -32,6 +32,9 @@ test "the page shows what the topics say, and leaves out what makes no sense" {
     let north = page.sites[0]
     assert north.load == .Some(431500) && north.age == 3000 && north.points.len() == 1 && north.points[0].ago == 3000
     assert north.forecast is .Some(f) && f.limit == 400
+    // Without the load meter there is none, and the old one goes.
+    p.note(from("andrei/north/forecast", "{\"silent\":[\"load\"]}", false), 3 * S)
+    assert p.page(3 * S).sites[0].forecast.is_none()
     assert north.now.stage == "asking" && north.since == 0
     assert page.sites[1].load.is_none() && page.sites[1].now.run == ""
 }

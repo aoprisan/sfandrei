@@ -345,9 +345,9 @@ function closerSite(s, depth, body) {
   fill(body, [s.name, w, c, l, depth.past, haunted, shut], () => {
     const out = []
     if (w) {
-      const parts = [['The hour', w.hour], ['The weekday', w.weekday], ['Temperature', w.temperature], ['Clouds', w.cloud], ['How wrong it is today', w.today]]
+      const parts = [['The hour', w.hour], ['The weekday', w.weekday], ['Temperature', w.temperature], ['Clouds', w.cloud], ['Any hour', w.usual]]
       const top = Math.max(...parts.map(p => Math.abs(p[1])), 1)
-      const grid = make('div', 'why', make('span', '', 'Usually'), make('span'), make('b', '', `${w.usual} kW`))
+      const grid = make('div', 'why', make('span', '', 'Now'), make('span'), make('b', '', `${w.now} kW`))
       for (const [name, v] of parts) {
         const bar = make('div', v < 0 ? 'bar less' : 'bar', make('i')), half = Math.abs(v) / top * 50
         bar.firstChild.style.width = `${half}%`; bar.firstChild.style.left = `${v < 0 ? 50 - half : 50}%`
