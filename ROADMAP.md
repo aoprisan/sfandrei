@@ -132,7 +132,8 @@ fehu, a game economy server in Rust, has solved several of the things that taram
 - **A model for each site**, and a way to train it from the readings of the site. *Done on 1 January.* `sfandrei record` keeps the readings and `model/learn.py` makes the models. On real buildings that beats no model in 91% of them after three months, see [ADR 0015](docs/adr/0015-a-model-for-each-site.md).
 - **Limits for each site**: one grid connection is not like the other. *Done on 1 January.* `LIMIT_KW=400,north=650`.
 - **The plant's streams**: a stream of kvisl that hangs was noticed by nobody. *Done on 1 January.* It has a pulse now ([ADR 0003](docs/adr/0003-who-may-beat.md)).
-- **Measure or drop** pricolici's moving limit at the desk. The kitchen found no gain in one, and a fixed limit is simpler.
+- **Measure or drop** pricolici's moving limit at the desk. *Measured on 1 January:* it stays. No fixed limit is good both for a crowd of questions and for answers over a slow server, see [ADR 0008](docs/adr/0008-the-waiting-room.md). It starts at the top now.
+- **Other weather for a site with a model of its own.** *Measured on 1 January, and not built:* such a model says more about the weather than is true, and is better than one without the weather in only 32 to 42% of the tries, see [ADR 0011](docs/adr/0011-what-if.md).
 
 ## Not now
 

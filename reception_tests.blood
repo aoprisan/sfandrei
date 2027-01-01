@@ -17,7 +17,7 @@ fn serve_one(mut r: sfandrei.Reception<u64>, well: bool, at: u64) -> Option<u64>
 test "a crowd of questions leaves room for the answers, and those go first" {
     let r = sfandrei.Reception.new<u64>()?
     let refused = crowd(mut r, 0, 500, false, SEC)
-    assert refused > 460 && r.waiting() == 500 - refused
+    assert refused > 400 && r.waiting() == 500 - refused
     assert crowd(mut r, 900, 905, true, SEC) == 0
     for i in 900..905 { assert serve_one(mut r, true, SEC) == .Some(i) }
     // Then the questions, in the order in which they came.
@@ -67,4 +67,49 @@ test "when the MQTT server is slow, fewer may wait, and when it is well again, m
     assert r.look().limit > low
     r.empty(at)
     assert sfandrei.Reception.close(move r) == 0
+}
+
+/// What became of the requests of two minutes.
+struct Tally { questions: u64 = 0, answers: u64 = 0, late: u64 = 0 }
+
+/// Plays two minutes at the desk as `serve` does it, sixteen requests in each turn: `crowd` questions every second, and `answers` that take
+/// `cost` each. Whoever gets a reply after five seconds has given up.
+fn two_minutes(move r: sfandrei.Reception<(u64, bool)>, crowd: u64, answers: u64, cost: u64) -> Tally {
+    let t = Tally {}
+    let (at, due) = (SEC, SEC)
+    while at < 121 * SEC {
+        while due <= at {
+            for _ in 0..crowd { let _ = r.come((due, false), false, at) }
+            for _ in 0..answers { let _ = r.come((due, true), true, at) }
+            due += SEC
+        }
+        for _ in 0..16 {
+            match move (try r.next()) {
+                .Ok(g) => {
+                    let (came, urgent) = g.what
+                    at += if urgent { cost } else { SEC / 5000 }
+                    let _ = r.leave(move g, true, at)
+                    if at - came > 5 * SEC { t.late += 1 } else if urgent { t.answers += 1 } else { t.questions += 1 }
+                },
+                .Err(_) => break,
+            }
+        }
+        at += SEC / 1000
+    }
+    r.empty(at)
+    let _ = sfandrei.Reception.close(move r)
+    t
+}
+
+test "the moving limit takes as many of a crowd as a fixed one, and does better when answers are slow (ADR 0008)" {
+    let moving = two_minutes(sfandrei.Reception.new<(u64, bool)>()?, 300, 1, SEC / 200)
+    let fixed = two_minutes(sfandrei.Reception.by<(u64, bool)>(.Fixed, 128)?, 300, 1, SEC / 200)
+    assert moving.questions == fixed.questions && moving.questions > 10000 && moving.answers >= 119 && moving.late == 0
+    // More answers than the MQTT server can take: 300 ms for each.
+    let slow = two_minutes(sfandrei.Reception.new<(u64, bool)>()?, 50, 6, SEC * 3 / 10)
+    let stubborn = two_minutes(sfandrei.Reception.by<(u64, bool)>(.Fixed, 128)?, 50, 6, SEC * 3 / 10)
+    assert slow.answers > 4 * stubborn.answers && slow.late < stubborn.late
+    // A small fixed one does best there, and pays for it with the crowd.
+    let small = two_minutes(sfandrei.Reception.by<(u64, bool)>(.Fixed, 16)?, 300, 1, SEC / 200)
+    assert small.questions * 9 < moving.questions
 }
