@@ -131,7 +131,7 @@ fehu, a game economy server in Rust, has solved several of the things that taram
 
 - **Nobody waits longer for it**, because nobody waits for company: a command that comes alone is done alone, and as fast as before (1.2 to 1.3 ms, in one run).
 - **Where the time goes now**, in one run with 32 at once: 0.65 ms of work, 0.29 ms for the flush, 0.27 ms for the news, for each command. With 32 to a flush it is 0.48, 0.03 and 0.12 ms. The news gain because their letters share a flush, too. Each of them still waits for the answer of JetStream by itself.
-- **Before it is built:** a backup must not copy a folder in the middle of a batch, and `realm answered` has to kill a bank that has said yes to many at once.
+- **It is built**, for up to 32: three runs in turns gave 1,572 to 1,694 commands a second with 32 at once, where 0.19.0 gave 827 to 953. A backup waits for the end of the round, and `realm answered` kills a bank that has said yes to many at once. Answers that went out a moment before the flush passed that check, because no kill is quick enough. So a test cuts the power at each write, and that one fails then.
 
 ## Later
 

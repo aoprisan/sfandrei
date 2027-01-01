@@ -224,7 +224,7 @@ players ─HTTP─▶ gate ─NATS─▶ world ──JetStream──▶ bank
 taram backup $NATS monday      # while everything runs
 ```
 
-Prices, contests, quests and the bank each copy their folder to `FOLDER.backups/monday`, in this order, and the command says how each went. It ends with 1 if one of them could not. Only contests may be away, because a realm can do without them: then it says `contests 503`, so look at that line if you have some. Every copy is from one moment between two commands. The bank waits some 15 ms for it, measured with 30 MB and with 700 files of 5.3 GB, because large files are only linked.
+Prices, contests, quests and the bank each copy their folder to `FOLDER.backups/monday`, in this order, and the command says how each went. It ends with 1 if one of them could not. Only contests may be away, because a realm can do without them: then it says `contests 503`, so look at that line if you have some. Every copy is from one moment between two commands, and the bank's has all that it had said yes to. The bank waits some 15 ms for it, measured with 30 MB and with 700 files of 5.3 GB, because large files are only linked.
 
 - **Carry the copies to another disk.** The links save nothing if this one breaks. `cp -r` does, also while the bank runs: a finished copy never changes.
 - **A key that was ended after the backup is good again.** The bank does not know any more that somebody ended it. So tell your players to ask for a new one with `POST /key`. Whose key came after the backup gets the good one with `POST /join`.
@@ -245,7 +245,7 @@ Whatever happened after the backup is gone, for everybody. Quests, contests and 
 `just realm` starts the real programs with real servers for each of these:
 
 - **The money adds up.** 24 players do whatever they like while all eight programs are killed, 29 times in all. After every death, and at the end, all coins in wallets, markets, wagers and the treasury are as many as there were at the start, and of each good there is as much as was made less what was used up.
-- **A yes stays.** The bank is killed right after it has answered, 6 times, and what it said yes to is there. With answers that go out before the flush, all of it was lost.
+- **A yes stays.** The bank is killed right after it has answered, 6 times, and 8 times while 60 ask at once and have only heard some of their answers. What it said yes to is there. Without a flush all of it was lost. A test also cuts the power at each write to a made-up disk, because a kill comes too late to notice a flush that is a moment behind the answer.
 - **A command that is sent again does nothing again.** At the end of that run the last ones are all sent a second time, and no wallet changes.
 - **A welcome cannot be given away.** A hundred false names try to pay one coin of it to somebody, also after an order that they took back, and nobody gets anything. Payments happen once, whoever died when.
 - **The news tells the same story as the wallets.** After that run its numbers have no gap, and each player has as much stone as the news says. Everybody who sold something to the merchant was greeted once, whoever died when.
@@ -303,15 +303,27 @@ Money rules that a player may want to know: you can also bid only with what you 
 
 Measured with `just load` on a shared virtual machine with 4 cores, where an fsync takes 0.1 to 0.2 ms: 500 players who trade, make and take back, sent straight to the bank. Release build, 5 seconds each, three runs with each strigoi in turns, on 31 December.
 
+On 1 January what waits began to share a flush, up to 32 commands. Three runs of 3 seconds each with and without it, in turns, on a faster machine than the table below:
+
+| Commands on their way at once | A flush for each command (0.19.0) | A flush for all that wait |
+|---|---|---|
+| 1 | 1085 to 1171 a second, half within 0.9 ms | 1014 to 1200, half within 0.9 ms |
+| 8 | 838 to 957, half within 8 to 9 ms | 1488 to 1743, half within 4 to 5 ms |
+| 32 | 827 to 953, half within 33 to 37 ms | 1572 to 1694, half within 17 to 19 ms |
+
+It slows down somewhat later: a run of 100,000 commands with 32 at once began with 1824 a second and was at 1185 to 1254 from 70,000 on, with tests running beside it. The folder never had more than 40 MB.
+
+And before that, on 31 December:
+
 | Commands on their way at once | strigoi 0.7.4 | strigoi 0.8.0, one flush for all letters of a command |
 |---|---|---|
 | 1 | 260 to 411 a second | 540 to 631 a second, half within about 1.6 ms |
 | 8 | 266 to 349 | 544 to 618, half within 12 to 14 ms |
 | 32 | 228 to 323 | 479 to 567, half within 54 to 65 ms |
 
-The same machine was up to a third faster on other days, so only numbers of one day can be compared. By these, a bank would be busy with some 2400 players who each do something every 5 seconds. That is arithmetic, not a test: gate and world were not part of it, and another disk gives other numbers.
+The same machine was up to a third faster on other days, so only numbers of one day can be compared. By the numbers of 31 December, a bank would be busy with some 2400 players who each do something every 5 seconds. That is arithmetic, not a test: gate and world were not part of it, and another disk gives other numbers.
 
-A command makes some 3 flushes now, where it made 9, counted with 32 at once. The [roadmap](../ROADMAP.md) says where the rest of the time goes.
+With strigoi 0.8.0 a command made some 3 flushes, where it had made 9, counted with 32 at once and before they shared any. The [roadmap](../ROADMAP.md) says where the rest of the time goes.
 
 The quests read about 1200 facts a second, measured on another day with the news that this test leaves behind. The bank made no more than some 400 commands a second then, so they keep up. `taram prices` reads about 2200 facts a second, measured twice. Before it kept the book it read only sales, and 4100 to 4800 of them.
 

@@ -934,8 +934,34 @@ def answered():
             assert code == 200, (who, w)
             # A father gives up after 5 deaths in a short time.
             if n == 2: r.kill("bank"), r.start("bank"), r.until(lambda: r.ask("bank", "Audit")[0] == 200, "the bank")
+        # Now many at once. They share a flush, so many hear their yes together, and the death comes right after the first of them.
+        # This finds a flush that is missing or late. One that is less than a millisecond late is for the power cuts in `bank_tests.blood`.
+        yes, rounds = 0, []
+        for n in range(8):
+            line, asked = Line(r, "in.*"), {}
+            # No father gives up here: this counts as five deaths a minute, so a new one comes before.
+            if n % 4 == 0: r.kill("bank"), r.start("bank"), r.until(lambda: r.ask("bank", "Audit")[0] == 200, "the bank")
+            for k in range(60): asked[f"in.{line.ask('taram.bank', {'Join': {'who': f'q{n}-{k}', 'claim': 'x'}})}"] = f"q{n}-{k}"
+            got = []
+            while len(got) < 2 + 5 * n: got += line.heard(10)
+            lives = r.log("bank").count("bank: open")
+            os.kill(r.son("bank"), 9)
+            # What was on its way when it died was said, too.
+            while more := line.heard(0.3): got += more
+            assert all(x["status"] == 200 for _, x in got), got
+            r.until(lambda: r.log("bank").count("bank: open") > lives, "the bank")
+            line.s.close()
+            line, them = Line(r, "in.*"), [asked[to] for to, _ in got]
+            for who in them: line.ask("taram.bank", {"Me": {"who": who}})
+            there = []
+            while len(there) < len(them): there += (some := line.heard(10)) or [("", {"status": "no answer"})]
+            line.s.close()
+            assert all(x["status"] == 200 for _, x in there), f"{len(them)} heard yes, and only {sum(x['status'] == 200 for _, x in there)} of them are there"
+            yes += len(them)
+            rounds.append(len(them))
+        assert min(rounds) < 60, f"the bank was always done before it died: {rounds}"
         r.audit()
-        return "6 newcomers were there although the bank was killed right after each yes"
+        return f"6 newcomers were there although the bank was killed right after each yes, and so were {yes} of 480 who asked many at a time and had heard theirs when it died"
 
 
 def late_gifts():

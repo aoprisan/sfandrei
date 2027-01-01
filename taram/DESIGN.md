@@ -14,6 +14,16 @@ Every holder of value is an undead actor of strigoi with a small state: `p.NAME`
 
 strigoi's own loop, `vigil`, looks at every actor after each letter, and nothing else can come in meanwhile. The bank has its own loop, which wakes only those who got a letter.
 
+## Many commands, one flush
+
+Waiting for the disk takes longer than most commands. So the bank does whatever waits in one round, puts it on disk together, and answers after that.
+
+- **Nobody waits for company.** A round takes what is there, up to 32 commands, and nobody new joins after 50 ms. A command that comes alone is done alone, as fast as before.
+- **No answer before the flush.** `round` returns the answers only when everything is on disk, so the loop has nothing to send before. Until then only the bank itself sees what it did, and a sudden end takes back what nobody has heard of.
+- **A backup waits for the end of its round.** What was done in the middle may not be in the folder yet.
+- **The bank beats after each command**, and not once for each round. Paying out a large wager takes a while, and a round may have several. It also beats before each letter of news, because a slow stream may take a second for one. If a thread of it hangs it does none of this, however busy it is, or nobody would ever replace it.
+- The news get 8 letters for each command, as before, or a busy bank would leave them further and further behind.
+
 ## Coins are finite, goods are not
 
 All coins are in the treasury at the start. Welcome and rewards come out of it, fees and the rake go back. An empty treasury pays nothing. Goods come into the world by gathering, recipes and gifts, and go out of it by recipes and charges, and the wallets count both.
@@ -42,7 +52,7 @@ A program that is told of a sale after the bank has written it down can miss it:
 
 ## A backup
 
-The program that writes to a folder copies it, between two pieces of work. So no snapshot of the store is needed: the copy is what a sudden death at that moment would leave, and the storm shows that a bank gets up again from that. `kv` writes tables and blobs once and aside, so they are linked, and only the log, the manifest and strigoi's mark are copied. Link the log too, and the copy goes on changing: a test fails then.
+The program that writes to a folder copies it, between two pieces of work, and the bank between two rounds. So no snapshot of the store is needed: the copy is what a sudden death at that moment would leave, and the storm shows that a bank gets up again from that. `kv` writes tables and blobs once and aside, so they are linked, and only the log, the manifest and strigoi's mark are copied. Link the log too, and the copy goes on changing: a test fails then.
 
 The bank comes last. What quests, contests or prices know and the bank does not would never have happened, and they would take the next facts with these numbers for old and leave them out. The other way round they only miss a moment.
 
