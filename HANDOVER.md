@@ -10,11 +10,7 @@ For whoever goes on from here in a new session. Delete this file when its list i
 
 ## Next
 
-One thing is open, and the owner decides:
-
-- **The news, several letters at a time.** Each letter still waits for JetStream by itself (`Vault.tell_news` and `tell_all`).
-  - Do not expect much: with 32 commands to a flush, the news took some 0.12 ms of 0.63 ms for each command. So at most a fifth more commands a second. Try it in a copy first, and build it only if it shows.
-  - The facts have to keep their numbers and their order, without a gap, also if the bank dies in the middle of a batch or the stream takes only a part of it. A letter is over only when all its facts are in the stream.
+Nothing is open. The news, several letters at a time, were measured and are not built: 13% more commands a second with 32 at once, and nothing for one at a time. The numbers and the way it was done are in `ROADMAP.md`.
 
 ## What was learned about the gate
 
