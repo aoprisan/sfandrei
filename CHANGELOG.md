@@ -5,6 +5,7 @@
 - **The browser game has auctions for every good**, and not only for wood. Players choose the good, how many, the lowest price and how long, see the open auctions of all goods in one list, and read why the bank refused something. Before, a button to bid was there also for who had nothing to bid with.
 - **`just play` takes a game file**: `just play games/valley.json`. Goods, recipes and places come from the file, and where trading works only at a market the page shows the way.
 - **The page works without quests and contests.** Before, it showed nothing new when one of them was away. It asks for what is away once a minute and not every second, because the gate takes each "closed at the moment" for too much work and then refuses other requests, too.
+- **kvisl 0.3.0** in both applications, in place of 0.2.3. No code changed for it. Its new parts, such as `save` and `restore`, are not used here.
 
 ## 0.20.0, 1 January 2027
 
