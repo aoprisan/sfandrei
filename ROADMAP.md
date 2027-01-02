@@ -156,10 +156,10 @@ fehu, a game economy server in Rust, has solved several of the things that taram
 - **The plant's streams**: a stream of kvisl that hangs was noticed by nobody. *Done on 1 January.* It has a pulse now ([ADR 0003](docs/adr/0003-who-may-beat.md)).
 - **Measure or drop** pricolici's moving limit at the desk. *Measured on 1 January:* it stays. No fixed limit is good both for a crowd of questions and for answers over a slow server, see [ADR 0008](docs/adr/0008-the-waiting-room.md). It starts at the top now.
 - **Other weather for a site with a model of its own.** *Measured on 1 January, and not built:* such a model says more about the weather than is true, and is better than one without the weather in only 32 to 42% of the tries, see [ADR 0011](docs/adr/0011-what-if.md).
+- **More applications.** Until 2 January this file ruled out a fourth one. It no longer does. The first step is a starter, `just new` in [dreyri](https://github.com/aoprisan/dreyri): a web app with accounts, a database and an API that stands on its own.
 
 ## Not now
 
-- **No fourth application.** Two are enough to show what the libraries do.
 - **Real money in taram.** Coins stay play money. Wagers with coins that can be bought are a question for a lawyer before they are one for us, and fehu's research says to decide on separate wallets for bought and earned coins before the first payment.
 - **Paid random rewards.** fehu's [research](https://github.com/aoprisan/fehu/blob/main/docs/feature-research.md) has the studies: spending on them goes with problem gambling, r = 0.26 over 15 studies in one meta-analysis.
 - **fehu's economy API as another server in Blood.** Three servers speak it already (fehu, bifrost and galdr), and taram has a design of its own.
