@@ -6,7 +6,7 @@ Package {
     caps: [.Net, .Clock, .Env, .Process, .Stdio, .Random, .Scheduler, .Fs]
     deps: [
         Dep { name: "skeyti", source: .Git { url: "https://github.com/aoprisan/skeyti.git", tag: "v0.3.4" }, caps: [.Net, .Clock, .Fs, .Random] }
-        Dep { name: "kvisl", source: .Git { url: "https://github.com/aoprisan/kvisl.git", tag: "v0.2.3" } }
+        Dep { name: "kvisl", source: .Git { url: "https://github.com/aoprisan/kvisl.git", tag: "v0.3.0" } }
         Dep { name: "leikari", source: .Git { url: "https://github.com/aoprisan/leikari.git", tag: "v0.2.3" }, caps: [.Clock, .Random, .Scheduler] }
         Dep { name: "draculea", source: .Git { url: "https://github.com/aoprisan/draculea.git", tag: "v0.3.4" }, caps: [.Clock, .Process, .Scheduler, .Stdio] }
         Dep { name: "strigoi", source: .Git { url: "https://github.com/aoprisan/strigoi.git", tag: "v0.8.1", path: "lib" }, caps: [.Fs, .Clock, .Random] }
