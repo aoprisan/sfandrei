@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.21.0, 2 January 2027
+
+**The browser game has auctions for every good and takes other game files**, and both applications use kvisl 0.3.0.
+
+**Upgrading** needs no conversion. Besides kvisl, which writes nothing to disk, neither application has changed: the rest is the page of the game and its tools.
 
 - **The browser game has auctions for every good**, and not only for wood. Players choose the good, how many, the lowest price and how long, see the open auctions of all goods in one list, and read why the bank refused something. Before, a button to bid was there also for who had nothing to bid with.
 - **`just play` takes a game file**: `just play games/valley.json`. Goods, recipes and places come from the file, and where trading works only at a market the page shows the way.
